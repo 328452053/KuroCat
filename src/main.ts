@@ -78,6 +78,11 @@ import type { PlazaCharacter3DInput } from './plazaCharacter3d';
 import type { DesktopFishingController } from './fishingDesktop';
 import type { DesktopFishingController2D } from './fishingDesktop2d';
 import type { DesktopCafeController } from './catCafeDesktop';
+import type {
+  DesktopPianoCallbacks,
+  DesktopPianoController,
+  StoredMcpPianoScore,
+} from './piano/catPianoDesktop';
 import {
   FISHING_STORAGE_KEY,
   cloneFishingSnapshot,
@@ -1839,7 +1844,24 @@ function handleFishingMenuCommand(cmd: FishingMenuCommand): void {
       if (cafeModeActive) stopCafeDesktop();
       else void startCafeDesktop();
       break;
+    case 'piano-start':
+      void startPianoDesktop();
+      break;
+    case 'piano-stop':
+      stopPianoDesktop();
+      break;
+    case 'piano-toggle':
+      if (pianoModeActive) stopPianoDesktop();
+      else void startPianoDesktop();
+      break;
   }
+}
+
+let exclusiveModeLaunchSeq = 0;
+function syncExclusiveSceneActiveToBackend(): void {
+  if (!isTauriRuntime) return;
+  const active = Boolean(fishingSnapshot.active || cafeModeActive || pianoModeActive);
+  void invoke('set_fishing_active', { active }).catch(() => {});
 }
 
 // ---- Desktop 3D Cat Café Mode (Fishing-Style Seamless 3D Diorama) ----
@@ -1883,10 +1905,8 @@ function disposeCafeController(): void {
   }
   cafeModeActive = false;
   cafePendingStart = false;
-  if (wasActive && !fishingSnapshot.active && isTauriRuntime) {
-    void invoke('set_fishing_active', { active: false }).catch(() => {});
-  }
   if (wasActive) {
+    syncExclusiveSceneActiveToBackend();
     broadcastCafeState();
     agentCompanion.syncExternalActivityState();
   }
@@ -1899,12 +1919,10 @@ function stopCafeDesktop(): void {
     cafeController.stop();
   }
   cafeModeActive = false;
-  if (!fishingSnapshot.active) {
+  if (!fishingSnapshot.active && !pianoModeActive) {
     engine3d?.setExternalRenderHook(null);
-    if (wasActive && isTauriRuntime) {
-      void invoke('set_fishing_active', { active: false }).catch(() => {});
-    }
   }
+  syncExclusiveSceneActiveToBackend();
   broadcastCafeState();
   agentCompanion.syncExternalActivityState();
   syncSantaHatBubbleUI();
@@ -1968,6 +1986,7 @@ async function startCafeDesktop(): Promise<void> {
   if (tailPickerOpen) closeTailPicker();
   if (treatModeActive) cleanupTreatModeDesktop(true);
   if (fishingSnapshot.active) stopFishingDesktop();
+  if (pianoModeActive) stopPianoDesktop();
   if (
     currentPeekEdge !== 'none' ||
     (engine?.getPeekEdge() ?? 'none') !== 'none' ||
@@ -2000,6 +2019,438 @@ async function startCafeDesktop(): Promise<void> {
   broadcastCafeState();
   agentCompanion.syncExternalActivityState();
   syncSantaHatBubbleUI();
+}
+
+// ---- Desktop 3D / 2D Concert Grand Piano Hall (`cat-piano`) ----
+const pianoRhythmCanvasEl = document.getElementById('piano-rhythm-canvas') as HTMLCanvasElement | null;
+const pianoTopBarEl = document.getElementById('piano-top-bar') as HTMLElement | null;
+const PIANO_ACTIVE_STORAGE_KEY = 'kurocat_piano_active_v1';
+try {
+  localStorage.setItem(PIANO_ACTIVE_STORAGE_KEY, '0');
+} catch {
+  // ignore storage errors
+}
+
+let pianoModeActive = false;
+let pianoController: DesktopPianoController | null = null;
+let pianoControllerKind: '3d' | '2d' | null = null;
+let pianoControllerEngine: KuroCatEngine3D | KuroCatEngine | null = null;
+let pianoLoading3dPromise: Promise<DesktopPianoController | null> | null = null;
+let pianoLoading2dPromise: Promise<DesktopPianoController | null> | null = null;
+let pianoPendingStart = false;
+let pianoPendingPieceKey: string | undefined = undefined;
+let latestMcpPianoScores: StoredMcpPianoScore[] = [];
+let lastHandledMcpPianoNonce = 0;
+
+interface BackendPianoScoreStore {
+  scores?: StoredMcpPianoScore[];
+  playRequestId?: string | null;
+  playRequestNonce?: number;
+}
+
+function handleBackendPianoScoreStore(store: BackendPianoScoreStore | null | undefined, allowAutoPlay: boolean): void {
+  if (!store || typeof store !== 'object') return;
+  const list = Array.isArray(store.scores) ? store.scores : [];
+  latestMcpPianoScores = list;
+  pianoController?.applyStoredMcpScores(list);
+
+  const nonce = typeof store.playRequestNonce === 'number' && Number.isFinite(store.playRequestNonce)
+    ? store.playRequestNonce
+    : 0;
+  if (!allowAutoPlay) {
+    lastHandledMcpPianoNonce = Math.max(lastHandledMcpPianoNonce, nonce);
+    return;
+  }
+  if (nonce > lastHandledMcpPianoNonce) {
+    lastHandledMcpPianoNonce = nonce;
+    const targetId = typeof store.playRequestId === 'string' && store.playRequestId.trim()
+      ? store.playRequestId.trim()
+      : undefined;
+    if (targetId) {
+      if (pianoModeActive && pianoController) {
+        pianoController.playPieceKey(targetId);
+      } else {
+        void startPianoDesktop(targetId);
+      }
+    }
+  }
+}
+
+function isPianoUnsupportedBreedNow(): boolean {
+  return isActiveOpenCharacter(settings.catBreed);
+}
+
+function isPianoNeckSuppressedNow(): boolean {
+  if (!pianoModeActive) return false;
+  const attire = pianoController?.getSnapshot().attire ?? 'white-tie';
+  return attire !== 'none';
+}
+
+let lastPianoNeckSuppressed = false;
+function syncPianoNeckAccessories(force = false): void {
+  const next = isPianoNeckSuppressedNow();
+  if (!force && next === lastPianoNeckSuppressed) return;
+  lastPianoNeckSuppressed = next;
+  const activeCat = catList.find((c) => c.id === settings.catBreed) ?? catList[0];
+  const isNonCat = isNonCatBreedId(activeCat?.id);
+  const collar: CollarColorId =
+    settings.collarColor === 'red' ||
+    settings.collarColor === 'blue' ||
+    settings.collarColor === 'pink' ||
+    settings.collarColor === 'green'
+      ? settings.collarColor
+      : 'none';
+  if (engine3d) {
+    const effectiveAcc = filterWardrobeLoadoutForBreed(activeCat?.id, getRenderWardrobeLoadout());
+    const hasPlazaNeck = Boolean(
+      effectiveAcc.neck ||
+        effectiveAcc.customSlotAccessories?.neck?.dataUrl ||
+        effectiveAcc.customSlotMeta?.neck ||
+        effectiveAcc.communitySlotAccessories?.neck?.spec ||
+        effectiveAcc.communitySlotMeta?.neck,
+    );
+    if (wardrobeAcc3d) {
+      wardrobeAcc3d.apply({
+        ...effectiveAcc,
+        headset: isNonCat ? false : shouldWearHeadphonesNow(),
+      });
+    }
+    const suppressCollar = isNonCat || hasPlazaNeck || next;
+    engine3d.setCollar(suppressCollar ? 'none' : collar);
+    engine3d.setNameTag(
+      suppressCollar
+        ? { enabled: false, name: '' }
+        : buildNameTagConfigForCat({
+            catId: activeCat?.id ?? settings.catBreed,
+            customCatName: activeCat?.name,
+            builtin: activeCat?.builtin !== false,
+            collarColor: collar,
+            catNameTags: settings.catNameTags,
+          }),
+    );
+  }
+  if (engine) {
+    const nextCatId = activeCat?.id || 'black';
+    const plazaSprite2d = isNonCatBreedId(nextCatId) ? null : getActivePlazaSprite2D();
+    const isOpen2d = Boolean(plazaSprite2d) || isActiveOpenCharacter(nextCatId);
+    const effectiveAcc2d = getRenderWardrobeLoadout();
+    const hasPlazaNeck2d = Boolean(
+      effectiveAcc2d.neck ||
+        effectiveAcc2d.customSlotAccessories?.neck?.dataUrl ||
+        effectiveAcc2d.customSlotMeta?.neck ||
+        effectiveAcc2d.communitySlotAccessories?.neck?.spec ||
+        effectiveAcc2d.communitySlotMeta?.neck,
+    );
+    engine.setNameTag(
+      isOpen2d || hasPlazaNeck2d || next
+        ? { enabled: false, name: '' }
+        : buildNameTagConfigForCat({
+            catId: activeCat?.id ?? settings.catBreed,
+            customCatName: activeCat?.name,
+            builtin: activeCat?.builtin !== false,
+            collarColor: collar,
+            catNameTags: settings.catNameTags,
+          }),
+    );
+  }
+}
+
+function broadcastPianoState(): void {
+  try {
+    localStorage.setItem(PIANO_ACTIVE_STORAGE_KEY, pianoModeActive ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+  const pieceTitle = pianoController?.getSnapshot().pieceTitle ?? '';
+  if (isTauriRuntime) {
+    void emit('kuro-piano-state', { active: pianoModeActive, pieceTitle }).catch(() => {});
+  }
+}
+
+function disposePianoController(): void {
+  const wasActive = pianoModeActive;
+  const prevKind = pianoControllerKind;
+  exclusiveModeLaunchSeq += 1;
+  if (pianoController) {
+    try {
+      pianoController.dispose();
+    } catch {
+      // ignore dispose errors
+    }
+    pianoController = null;
+    pianoControllerKind = null;
+    pianoControllerEngine = null;
+  }
+  if (!fishingSnapshot.active && !cafeModeActive) {
+    if (prevKind === '3d' || prevKind === null) {
+      engine3d?.setExternalRenderHook(null);
+    }
+    if (prevKind === '2d' || prevKind === null) {
+      engine?.setFishing2DHook(null);
+    }
+  }
+  pianoModeActive = false;
+  pianoPendingStart = false;
+  syncExclusiveSceneActiveToBackend();
+  if (wasActive) {
+    broadcastPianoState();
+    agentCompanion.syncExternalActivityState();
+    scheduleAgentBubbleLayout();
+    requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+  }
+}
+
+function stopPianoDesktop(): void {
+  pianoPendingStart = false;
+  pianoPendingPieceKey = undefined;
+  disposePianoController();
+  syncPianoNeckAccessories(true);
+  syncSantaHatBubbleUI();
+  scheduleAgentBubbleLayout();
+  requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+}
+
+function buildPianoCallbacks(): DesktopPianoCallbacks {
+  return {
+    onExitRequested: () => stopPianoDesktop(),
+    onDragWindowRequested: () => requestFishingWindowDrag?.(),
+    isSoundMuted: () => Boolean(settings.soundMuted),
+    getSoundVolume: () => normalizeVolume(settings.soundVolume),
+    isPrivacyActive: () => privacyActive,
+    getCurrentBreedId: () => settings.catBreed || 'black',
+    getCurrentBreedLabel: () => {
+      const activeCat = catList.find((c) => c.id === settings.catBreed);
+      return activeCat
+        ? localizeBreedName(activeCat.id, activeCat.name, activeCat.builtin)
+        : settings.catBreed || 'KuroCat';
+    },
+    onSnapshotChange: () => {
+      if (pianoModeActive) broadcastPianoState();
+      syncPianoNeckAccessories(false);
+      scheduleAgentBubbleLayout();
+      requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+    },
+    onLayoutChange: () => {
+      scheduleAgentBubbleLayout();
+      requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+    },
+  };
+}
+
+async function ensurePianoController3D(): Promise<DesktopPianoController | null> {
+  if (!engine3d || !pianoRhythmCanvasEl || !pianoTopBarEl) return null;
+  if (pianoController && pianoControllerKind === '3d' && pianoControllerEngine === engine3d) {
+    return pianoController;
+  }
+  if (pianoController) {
+    disposePianoController();
+  }
+  if (!pianoLoading3dPromise) {
+    const targetEngine = engine3d;
+    pianoLoading3dPromise = Promise.all([
+      import('./piano/catPianoDesktop'),
+      import('./piano/pianoStage3d'),
+    ])
+      .then(([{ DesktopPianoController }, { PianoStage3D }]) => {
+        if (!engine3d || engine3d !== targetEngine || engine3d.isContextLost()) {
+          return null;
+        }
+        const ctrl = new DesktopPianoController(
+          {
+            kind: '3d',
+            canvas: canvas3d,
+            createStage: (perf) => new PianoStage3D(targetEngine, canvas3d, perf),
+          },
+          pianoRhythmCanvasEl,
+          pianoTopBarEl,
+          buildPianoCallbacks(),
+        );
+        pianoController = ctrl;
+        pianoControllerKind = '3d';
+        pianoControllerEngine = targetEngine;
+        if (latestMcpPianoScores.length > 0) {
+          ctrl.applyStoredMcpScores(latestMcpPianoScores);
+        }
+        return ctrl;
+      })
+      .catch((err) => {
+        console.error('[KuroCat-Piano] failed to load 3D desktop piano module:', err);
+        return null;
+      })
+      .finally(() => {
+        pianoLoading3dPromise = null;
+      });
+  }
+  return await pianoLoading3dPromise;
+}
+
+async function ensurePianoController2D(): Promise<DesktopPianoController | null> {
+  if (!engine || !pianoRhythmCanvasEl || !pianoTopBarEl) return null;
+  if (pianoController && pianoControllerKind === '2d' && pianoControllerEngine === engine) {
+    return pianoController;
+  }
+  if (pianoController) {
+    disposePianoController();
+  }
+  if (!pianoLoading2dPromise) {
+    const targetEngine = engine;
+    pianoLoading2dPromise = Promise.all([
+      import('./piano/catPianoDesktop'),
+      import('./piano/pianoStage2d'),
+    ])
+      .then(([{ DesktopPianoController }, { PianoStage2D }]) => {
+        if (!engine || engine !== targetEngine) {
+          return null;
+        }
+        const ctrl = new DesktopPianoController(
+          {
+            kind: '2d',
+            canvas,
+            createStage: (perf) => new PianoStage2D(targetEngine, canvas, perf),
+          },
+          pianoRhythmCanvasEl,
+          pianoTopBarEl,
+          buildPianoCallbacks(),
+        );
+        pianoController = ctrl;
+        pianoControllerKind = '2d';
+        pianoControllerEngine = targetEngine;
+        if (latestMcpPianoScores.length > 0) {
+          ctrl.applyStoredMcpScores(latestMcpPianoScores);
+        }
+        return ctrl;
+      })
+      .catch((err) => {
+        console.error('[KuroCat-Piano] failed to load 2D desktop piano module:', err);
+        return null;
+      })
+      .finally(() => {
+        pianoLoading2dPromise = null;
+      });
+  }
+  return await pianoLoading2dPromise;
+}
+
+async function startPianoDesktop(preferredPieceKey?: string): Promise<void> {
+  if (privacyActive || isPianoUnsupportedBreedNow()) {
+    syncExclusiveSceneActiveToBackend();
+    return;
+  }
+  closeContextMenu();
+  engine3d?.cancelHandover();
+  if (tailPickerOpen) closeTailPicker();
+  if (treatModeActive) cleanupTreatModeDesktop(true);
+  if (fishingSnapshot.active) stopFishingDesktop();
+  if (cafeModeActive) stopCafeDesktop();
+  const launchSeq = ++exclusiveModeLaunchSeq;
+  if (
+    currentPeekEdge !== 'none' ||
+    (engine?.getPeekEdge() ?? 'none') !== 'none' ||
+    (engine3d?.getPeekEdge() ?? 'none') !== 'none'
+  ) {
+    setAllPeekEdge('none');
+    scheduleAgentBubbleLayout();
+    void invoke('set_peek_edge', { edge: 'none' }).catch(() => {});
+  }
+
+  const use3d = wants3DNow();
+  if (use3d) {
+    if (!engine3d || !active3d) {
+      pianoPendingStart = true;
+      pianoPendingPieceKey = preferredPieceKey;
+      activateRenderEngine();
+      return;
+    }
+    const ctrl = await ensurePianoController3D();
+    if (
+      launchSeq !== exclusiveModeLaunchSeq ||
+      privacyActive ||
+      isPianoUnsupportedBreedNow() ||
+      fishingSnapshot.active ||
+      cafeModeActive ||
+      treatModeActive ||
+      tailPickerOpen ||
+      !ctrl ||
+      !engine3d ||
+      !active3d
+    ) {
+      pianoPendingStart = false;
+      pianoPendingPieceKey = undefined;
+      syncExclusiveSceneActiveToBackend();
+      return;
+    }
+    pianoPendingStart = false;
+    pianoPendingPieceKey = undefined;
+    pianoModeActive = true;
+    if (isTauriRuntime) {
+      void getCurrentWindow().show().catch(() => {});
+    }
+    syncExclusiveSceneActiveToBackend();
+    ctrl.start(preferredPieceKey);
+    syncPianoNeckAccessories(true);
+    broadcastPianoState();
+    agentCompanion.syncExternalActivityState();
+    syncSantaHatBubbleUI();
+    scheduleAgentBubbleLayout();
+    return;
+  }
+
+  if (active3d || !engine) {
+    activateRenderEngine();
+    const loaded = await ensureEngine2D();
+    if (
+      launchSeq !== exclusiveModeLaunchSeq ||
+      privacyActive ||
+      isPianoUnsupportedBreedNow() ||
+      fishingSnapshot.active ||
+      cafeModeActive ||
+      treatModeActive ||
+      tailPickerOpen ||
+      !loaded ||
+      wants3DNow()
+    ) {
+      pianoPendingStart = false;
+      pianoPendingPieceKey = undefined;
+      syncExclusiveSceneActiveToBackend();
+      return;
+    }
+    canvas3d.classList.add('hidden');
+    canvas.classList.remove('hidden');
+    syncEngine2DState();
+    loaded.start();
+  }
+  const ctrl2d = await ensurePianoController2D();
+  if (
+    launchSeq !== exclusiveModeLaunchSeq ||
+    privacyActive ||
+    isPianoUnsupportedBreedNow() ||
+    fishingSnapshot.active ||
+    cafeModeActive ||
+    treatModeActive ||
+    tailPickerOpen ||
+    !ctrl2d ||
+    !engine ||
+    active3d
+  ) {
+    pianoPendingStart = false;
+    pianoPendingPieceKey = undefined;
+    syncExclusiveSceneActiveToBackend();
+    return;
+  }
+  pianoPendingStart = false;
+  pianoPendingPieceKey = undefined;
+  pianoModeActive = true;
+  if (isTauriRuntime) {
+    void getCurrentWindow().show().catch(() => {});
+  }
+  syncExclusiveSceneActiveToBackend();
+  ctrl2d.start(preferredPieceKey);
+  syncPianoNeckAccessories(true);
+  broadcastPianoState();
+  agentCompanion.syncExternalActivityState();
+  syncSantaHatBubbleUI();
+  scheduleAgentBubbleLayout();
+  requestAnimationFrame(() => syncWin7OverlayFn?.(false));
 }
 
 // Lazy-loaded Three.js 3D engine (NEVER imported when user stays in 2D mode -> +0 MB overhead!)
@@ -2584,7 +3035,7 @@ const agentCompanion = new AgentCompanionController({
     settings.soundEnabled !== false &&
     !settings.soundMuted &&
     normalizeVolume(settings.soundVolume) > 0.001,
-  isTypingBlocked: () => Boolean(fishingSnapshot.active || fishingController?.isActive() || treatModeActive || cafeModeActive),
+  isTypingBlocked: () => Boolean(fishingSnapshot.active || fishingController?.isActive() || treatModeActive || cafeModeActive || pianoModeActive),
   onLayoutChange: () => scheduleAgentBubbleLayout(),
 });
 
@@ -3174,6 +3625,12 @@ function activateRenderEngine(): void {
       cafePendingStart = false;
       void startCafeDesktop();
     }
+    if (pianoPendingStart) {
+      const pendingPiece = pianoPendingPieceKey;
+      pianoPendingStart = false;
+      pianoPendingPieceKey = undefined;
+      void startPianoDesktop(pendingPiece);
+    }
     schedule2dDisposeIf3D();
     return;
   }
@@ -3265,14 +3722,27 @@ function activateRenderEngine(): void {
           cafePendingStart = false;
           void startCafeDesktop();
         }
+        if (pianoPendingStart) {
+          const pendingPiece = pianoPendingPieceKey;
+          pianoPendingStart = false;
+          pianoPendingPieceKey = undefined;
+          void startPianoDesktop(pendingPiece);
+        }
       })
       .catch((err) => {
         console.warn('[KuroCat-3D] unavailable, falling back to 2D mode:', err);
         webgl3dUnavailable = true;
         cafePendingStart = false;
+        const pendingPiano = pianoPendingStart;
+        const pendingPiece = pianoPendingPieceKey;
+        pianoPendingStart = false;
+        pianoPendingPieceKey = undefined;
         active3d = false;
         replaceCanvas3d();
         canvas3d.classList.remove('webgl-probe-init');
+        if (pendingPiano) {
+          void startPianoDesktop(pendingPiece);
+        }
         canvas3d.classList.add('hidden');
         canvas.classList.remove('hidden');
         activateRenderEngine();
@@ -3489,6 +3959,9 @@ function syncMenuUI(): void {
   }
   if (isNonCat && cafeModeActive) {
     stopCafeDesktop();
+  }
+  if (pianoModeActive && isPianoUnsupportedBreedNow()) {
+    stopPianoDesktop();
   }
 
   if (menuEl) {
@@ -3779,6 +4252,7 @@ function syncMenuUI(): void {
   catAudio.setMasterVolume(normalizeVolume(settings.soundVolume));
   catAudio.setMuted(Boolean(settings.soundMuted));
   cafeController?.syncAudioSettings();
+  pianoController?.syncAudioSettings();
   catAudio.setEnabled(settings.soundEnabled);
   catAudio.setIdlePurrEnabled(nextCatId === 'naiwa' ? false : Boolean(settings.idlePurrEnabled));
   catAudio.setTypingSoundEnabled(Boolean(settings.typingSoundEnabled));
@@ -4622,38 +5096,51 @@ async function bootstrap(): Promise<void> {
           else if (!e.repeat) cafeController?.onTypingActivity();
           return;
         }
+        if (pianoModeActive) {
+          const vk = mapCodeToVk(e);
+          pianoController?.onGlobalKeyDown(vk, e.repeat, e.code, e.key);
+          return;
+        }
         const vk = mapCodeToVk(e);
         if (vk && engine3d) engine3d.onKeyDown(vk, e.repeat, false);
       });
       window.addEventListener('keyup', (e) => {
         if (cafeModeActive) return;
+        if (pianoModeActive) {
+          const vk = mapCodeToVk(e);
+          pianoController?.onGlobalKeyUp(vk, e.code);
+          return;
+        }
         const vk = mapCodeToVk(e);
         if (vk && engine3d) engine3d.onKeyUp(vk);
       });
       const isInsideOverlayUi = (target: EventTarget | null): boolean =>
-        Boolean(target instanceof HTMLElement && target.closest('#update-toast, #cafe-top-bar'));
+        Boolean(target instanceof HTMLElement && target.closest('#update-toast, #cafe-top-bar, #piano-top-bar'));
       window.addEventListener('pointermove', (e) => {
-        if (!engine3d || cafeModeActive || isInsideOverlayUi(e.target)) return;
+        if (!engine3d || cafeModeActive || pianoModeActive || isInsideOverlayUi(e.target)) return;
         const nx = e.clientX / Math.max(1, window.innerWidth);
         const ny = e.clientY / Math.max(1, window.innerHeight);
         engine3d.onGlobalMouseMove(nx, ny);
       });
       window.addEventListener('mousedown', (e) => {
-        if (!engine3d || cafeModeActive || isInsideOverlayUi(e.target)) return;
+        if (!engine3d || cafeModeActive || pianoModeActive || isInsideOverlayUi(e.target)) return;
         if (e.button === 0) engine3d.onMouseDown('left');
         if (e.button === 2) engine3d.onMouseDown('right');
       });
       window.addEventListener('mouseup', (e) => {
-        if (!engine3d || cafeModeActive || isInsideOverlayUi(e.target)) return;
+        if (!engine3d || cafeModeActive || pianoModeActive || isInsideOverlayUi(e.target)) return;
         if (e.button === 0) engine3d.onMouseUp('left');
         if (e.button === 2) engine3d.onMouseUp('right');
       });
       window.addEventListener('click', (e) => {
-        if (!engine3d || fishingSnapshot.active || cafeModeActive || isInsideOverlayUi(e.target)) return;
+        if (!engine3d || fishingSnapshot.active || cafeModeActive || pianoModeActive || isInsideOverlayUi(e.target)) return;
         engine3d.onCatTapAtClientPoint(e.clientX, e.clientY);
       });
       if (q.get('cafe') === '1') {
         void startCafeDesktop();
+      }
+      if (q.get('piano') === '1') {
+        void startPianoDesktop();
       }
       if (q.get('fishing') === '1') {
         void startFishingDesktop().then(() => {
@@ -5064,6 +5551,14 @@ async function bootstrap(): Promise<void> {
       catAudio.setMuted(ev.payload.muted);
     }
     cafeController?.syncAudioSettings();
+    pianoController?.syncAudioSettings();
+  });
+
+  void invoke<BackendPianoScoreStore>('piano_list_scores')
+    .then((store) => handleBackendPianoScoreStore(store, false))
+    .catch(() => {});
+  await listen<BackendPianoScoreStore>('kuro-piano-scores-updated', (ev) => {
+    handleBackendPianoScoreStore(ev.payload, true);
   });
 
   btnTailDoneEl.addEventListener('click', (e) => {
@@ -5267,6 +5762,12 @@ async function bootstrap(): Promise<void> {
           }
           break;
         }
+        if (pianoModeActive) {
+          if (!privacyActive) {
+            pianoController?.onGlobalKeyDown(p.vk, p.repeat);
+          }
+          break;
+        }
         agentCompanion.notifyRealUserInput();
         if (treatModeActive && p.vk === 27) {
           cleanupTreatModeDesktop(true);
@@ -5289,6 +5790,10 @@ async function bootstrap(): Promise<void> {
         break;
       }
       case 'keyUp':
+        if (pianoModeActive) {
+          pianoController?.onGlobalKeyUp(p.vk);
+          break;
+        }
         if (fishingSnapshot.active || cafeModeActive) {
           break;
         }
@@ -5301,7 +5806,7 @@ async function bootstrap(): Promise<void> {
         }
         break;
       case 'trackpad':
-        if (fishingSnapshot.active || cafeModeActive) {
+        if (fishingSnapshot.active || cafeModeActive || pianoModeActive) {
           break;
         }
         lastPadPoints = p.points;
@@ -5309,7 +5814,7 @@ async function bootstrap(): Promise<void> {
         else engine?.onTrackpad(p.points);
         break;
       case 'mouseMove': {
-        if (fishingSnapshot.active || cafeModeActive) {
+        if (fishingSnapshot.active || cafeModeActive || pianoModeActive) {
           break;
         }
         const moveNow = performance.now();
@@ -5346,7 +5851,7 @@ async function bootstrap(): Promise<void> {
         if (!isFishingSelfClick) {
           recordFocusFishingInput({ kind: 'mouse' });
         }
-        if (fishingSnapshot.active || cafeModeActive) {
+        if (fishingSnapshot.active || cafeModeActive || pianoModeActive) {
           if (cafeModeActive && !privacyActive && !document.hasFocus()) {
             cafeController?.onTypingActivity();
           }
@@ -5445,6 +5950,9 @@ async function bootstrap(): Promise<void> {
       if (cafeModeActive) {
         stopCafeDesktop();
       }
+      if (pianoModeActive) {
+        stopPianoDesktop();
+      }
     }
     engine?.setPrivacyMode(privacyActive);
     engine3d?.setPrivacyMode(privacyActive);
@@ -5464,6 +5972,9 @@ async function bootstrap(): Promise<void> {
     }
     if (cafeModeActive) {
       stopCafeDesktop();
+    }
+    if (pianoModeActive) {
+      stopPianoDesktop();
     }
     if (tailPickerOpen) {
       closeTailPicker();
@@ -5985,7 +6496,7 @@ async function bootstrap(): Promise<void> {
       setAllPeekEdge('none');
       scheduleAgentBubbleLayout();
     }
-    const isFishingDrag = fishingSnapshot.active || cafeModeActive;
+    const isFishingDrag = fishingSnapshot.active || cafeModeActive || pianoModeActive;
     if (!isFishingDrag) {
       if (active3d && engine3d) engine3d.setDragging(true);
       else engine?.setDragging(true);
@@ -6040,7 +6551,7 @@ async function bootstrap(): Promise<void> {
       if (usedFallbackDrag) {
         void invoke('set_dragging', { dragging: false });
       }
-      if (isFishingDrag || fishingSnapshot.active || cafeModeActive) {
+      if (isFishingDrag || fishingSnapshot.active || cafeModeActive || pianoModeActive) {
         setAllPeekEdge('none');
         scheduleAgentBubbleLayout();
         void invoke('save_window_pos').catch(() => {});
@@ -6319,13 +6830,14 @@ async function bootstrap(): Promise<void> {
     if (tailPickerOpen) {
       closeTailPicker();
     }
-    if (settings.clickThroughLocked && !altOverride && !e.altKey && !fishingSnapshot.active && !cafeModeActive) return;
+    if (settings.clickThroughLocked && !altOverride && !e.altKey && !fishingSnapshot.active && !cafeModeActive && !pianoModeActive) return;
     openContextMenu(e.clientX, e.clientY);
   };
   canvas3dContextMenuListener = handleCanvasContextMenu;
   canvas.addEventListener('contextmenu', handleCanvasContextMenu);
   fishingHudCanvasEl?.addEventListener('contextmenu', handleCanvasContextMenu);
   cafeHudCanvasEl?.addEventListener('contextmenu', handleCanvasContextMenu);
+pianoRhythmCanvasEl?.addEventListener('contextmenu', handleCanvasContextMenu);
   const handleCanvasDblClick = () => {
     if (currentPeekEdge !== 'none' || (engine?.getPeekEdge() ?? 'none') !== 'none' || (engine3d?.getPeekEdge() ?? 'none') !== 'none') {
       setAllPeekEdge('none');
@@ -6369,6 +6881,8 @@ async function bootstrap(): Promise<void> {
         cleanupTreatModeDesktop(true);
       } else if (cafeModeActive) {
         stopCafeDesktop();
+      } else if (pianoModeActive) {
+        pianoController?.onGlobalKeyDown(27, false, 'Escape', 'Escape');
       } else {
         closeContextMenu();
       }

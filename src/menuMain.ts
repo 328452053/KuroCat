@@ -2,6 +2,7 @@ import './style.css';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { CAT_PIANO_SKILL_ID } from './piano/catPianoSkillMeta';
 import { DEFAULT_TAIL_KEY_IDS, type KeyboardOrientation, type TailKeyMode } from './tailKeyTypes';
 import { DEFAULT_BUILTIN_CATS, isNonCatBreedId, type CatSkinConfig } from './catSkins';
 import {
@@ -18,6 +19,7 @@ import {
   initInlineSkills,
   isSkillTextInputFocused,
   notifyInlineSkillsCafeState,
+  notifyInlineSkillsPianoState,
   refreshInlineSkills,
   shouldStayOnInteractTab,
 } from './menuInlineSkills';
@@ -55,6 +57,7 @@ import { isKeyboardLayoutId, normalizeKeyboardLayout, type KeyboardLayoutId } fr
 import { normalizeObsEyeAnchor, type ObsEyeAnchor } from './obsEyeAnchor';
 import {
   applyDomTranslations,
+  getActiveLocale,
   isMacPlatform,
   isWindowsPlatform,
   localizeBreedName,
@@ -168,6 +171,7 @@ type InteractSectionId =
   | 'style'
   | 'fishing'
   | 'treat'
+  | 'piano'
   | 'keyboard'
   | 'peripherals'
   | 'emotions'
@@ -183,6 +187,7 @@ const DEFAULT_INTERACT_COLLAPSED: Record<InteractSectionId, boolean> = {
   style: false,
   fishing: true,
   treat: true,
+  piano: true,
   keyboard: true,
   peripherals: true,
   emotions: true,
@@ -551,6 +556,19 @@ let cafeActive = (() => {
   }
 })();
 let cafeTodayCups = 0;
+const tileModePianoEl = document.getElementById('tile-mode-piano') as HTMLDivElement | null;
+const btnTilePianoEl = document.getElementById('btn-tile-piano') as HTMLButtonElement | null;
+const tilePianoTitleEl = document.getElementById('tile-piano-title') as HTMLSpanElement | null;
+const tilePianoSubEl = document.getElementById('tile-piano-sub') as HTMLSpanElement | null;
+const PIANO_ACTIVE_STORAGE_KEY = 'kurocat_piano_active_v1';
+let pianoActive = (() => {
+  try {
+    return localStorage.getItem(PIANO_ACTIVE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+})();
+let pianoPieceTitle = '';
 const treatSummaryPillEl = document.getElementById('treat-summary-pill') as HTMLSpanElement | null;
 const styleSummaryPillEl = document.getElementById('style-summary-pill') as HTMLSpanElement | null;
 const audioCardTitleEl = document.getElementById('audio-card-title') as HTMLSpanElement | null;
@@ -1017,6 +1035,7 @@ function simulateFishingCommandPreview(cmd: FishingMenuCommand): void {
     case 'cafe-start':
       cafeActive = true;
       fishingState.active = false;
+      pianoActive = false;
       break;
     case 'cafe-stop':
       cafeActive = false;
@@ -1025,6 +1044,22 @@ function simulateFishingCommandPreview(cmd: FishingMenuCommand): void {
       cafeActive = !cafeActive;
       if (cafeActive) {
         fishingState.active = false;
+        pianoActive = false;
+      }
+      break;
+    case 'piano-start':
+      pianoActive = true;
+      fishingState.active = false;
+      cafeActive = false;
+      break;
+    case 'piano-stop':
+      pianoActive = false;
+      break;
+    case 'piano-toggle':
+      pianoActive = !pianoActive;
+      if (pianoActive) {
+        fishingState.active = false;
+        cafeActive = false;
       }
       break;
   }
@@ -1086,7 +1121,7 @@ function syncFishingUI(): void {
   const activeFlavor: FishingTreatFlavor = normalizeTreatFlavor(settings.treatFlavor);
 
   if (tabFishingLiveDotEl) {
-    tabFishingLiveDotEl.classList.toggle('hidden', !fishingState.active && !cafeActive);
+    tabFishingLiveDotEl.classList.toggle('hidden', !fishingState.active && !cafeActive && !pianoActive);
   }
 
   if (fishingCardEl) {
@@ -1292,6 +1327,40 @@ function syncFishingUI(): void {
 
   // Keep installed KCS-CAT-CAFE skill tile synced with active 3D Cat Café state
   notifyInlineSkillsCafeState();
+
+  // Hero Tile 3: Built-in Default Concert Grand Piano (permanent, non-removable)
+  const pianoUnsupported = isOpenCharacterSkinId(settings.catBreed);
+  const isZhLoc = getActiveLocale().toLowerCase().startsWith('zh');
+  if (tileModePianoEl) {
+    tileModePianoEl.classList.toggle('is-active', pianoActive && !pianoUnsupported);
+    tileModePianoEl.classList.toggle('is-disabled', pianoUnsupported);
+  }
+  if (btnTilePianoEl) {
+    btnTilePianoEl.disabled = pianoUnsupported;
+    btnTilePianoEl.setAttribute('aria-pressed', pianoActive && !pianoUnsupported ? 'true' : 'false');
+  }
+  if (tilePianoTitleEl) {
+    tilePianoTitleEl.textContent =
+      pianoActive && !pianoUnsupported
+        ? isZhLoc ? '退出钢琴厅' : 'Exit Piano'
+        : isZhLoc ? '猫猫钢琴厅' : 'Cat Piano';
+  }
+  if (tilePianoSubEl) {
+    const is2DPianoNow =
+      settings.catBreed === 'dafeiyu' ||
+      (settings.renderMode === '2d' && settings.catBreed !== 'naiwa');
+    if (pianoUnsupported) {
+      tilePianoSubEl.textContent = isZhLoc ? '暂不支持开放角色' : 'Open skins unsupported';
+    } else if (pianoActive) {
+      tilePianoSubEl.textContent = pianoPieceTitle
+        ? isZhLoc ? `演奏中 · ${pianoPieceTitle}` : `Playing · ${pianoPieceTitle}`
+        : isZhLoc ? '演奏中 · 点此退出' : 'Playing · Exit';
+    } else {
+      tilePianoSubEl.textContent = is2DPianoNow
+        ? isZhLoc ? '2D 沙龙钢琴' : '2D Salon Piano'
+        : isZhLoc ? '3D 三角钢琴' : '3D Grand Piano';
+    }
+  }
 }
 
 function syncInteractCollapseUI(): void {
@@ -1394,6 +1463,9 @@ function syncInteractCollapseUI(): void {
       'is-drawer-open',
       !isNonCatBreedId(settings.catBreed) && !interactCollapsed.treat,
     );
+  }
+  if (tileModePianoEl) {
+    tileModePianoEl.classList.toggle('is-drawer-open', !interactCollapsed.piano);
   }
 }
 
@@ -2372,6 +2444,15 @@ async function bootstrap(): Promise<void> {
           if (isNonCatBreedId(settings.catBreed) || isOpenCharacterSkinId(settings.catBreed)) break;
           void sendFishingCommand({ action: cafeActive ? 'cafe-stop' : 'cafe-start' });
           break;
+        case 'toggle-piano':
+          if (isOpenCharacterSkinId(settings.catBreed)) break;
+          void sendFishingCommand({ action: pianoActive ? 'piano-stop' : 'piano-start' });
+          break;
+        case 'open-piano-guide':
+          if (inTauriMode) {
+            void invoke('skills_open_window', { id: CAT_PIANO_SKILL_ID }).catch(() => {});
+          }
+          break;
         case 'toggle-fishing-typing': {
           const nextMode: FishingRuleMode = fishingState.ruleMode === 'focus' ? 'casual' : 'focus';
           fishingState.ruleMode = nextMode;
@@ -2960,6 +3041,18 @@ async function bootstrap(): Promise<void> {
         void sendFishingCommand({ action: 'cafe-stop' });
       }
     },
+    isPianoUnsupportedBreed: () => isOpenCharacterSkinId(settings.catBreed),
+    isPianoActive: () => pianoActive,
+    getPianoPieceTitle: () => pianoPieceTitle,
+    onTogglePianoDesktop: () => {
+      if (isOpenCharacterSkinId(settings.catBreed)) return;
+      void sendFishingCommand({ action: pianoActive ? 'piano-stop' : 'piano-start' });
+    },
+    onStopPianoDesktop: () => {
+      if (pianoActive) {
+        void sendFishingCommand({ action: 'piano-stop' });
+      }
+    },
   });
   await setActiveLocaleAsync(settings.language, resolvedBackendLocale);
   onLocaleLoaded(() => {
@@ -3286,6 +3379,15 @@ async function bootstrap(): Promise<void> {
       cafeTodayCups = ev.payload.todayCups;
     }
     syncFishingUI();
+  });
+
+  await listen<{ active?: boolean; pieceTitle?: string }>('kuro-piano-state', (ev) => {
+    pianoActive = Boolean(ev.payload?.active);
+    if (typeof ev.payload?.pieceTitle === 'string') {
+      pianoPieceTitle = ev.payload.pieceTitle;
+    }
+    syncFishingUI();
+    notifyInlineSkillsPianoState();
   });
 
   await listen<CatSkinConfig[]>('kuro-cats', (ev) => {

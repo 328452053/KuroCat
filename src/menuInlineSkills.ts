@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getActiveLocale, onLocaleChange, t } from './i18n';
+import { CAT_PIANO_SKILL_ID } from './piano/catPianoSkillMeta';
 
 export interface InstalledSkillMeta {
   id: string;
@@ -39,10 +40,15 @@ export interface InlineSkillsHost {
   onLayoutChanged?: () => void;
   onSwitchToInteractTab?: () => void;
   isNonCatBreed?: () => boolean;
+  isPianoUnsupportedBreed?: () => boolean;
   isCafeActive?: () => boolean;
   getCafeTodayCups?: () => number;
   onToggleCafeDesktop?: () => void;
   onStopCafeDesktop?: () => void;
+  isPianoActive?: () => boolean;
+  getPianoPieceTitle?: () => string;
+  onTogglePianoDesktop?: () => void;
+  onStopPianoDesktop?: () => void;
 }
 
 let host: InlineSkillsHost | null = null;
@@ -55,6 +61,10 @@ let pendingDeleteTimer: number | null = null;
 let lastSkillWorkflowAt = loadSkillWorkflowAt();
 
 export function notifyInlineSkillsCafeState(): void {
+  renderSkillsList();
+}
+
+export function notifyInlineSkillsPianoState(): void {
   renderSkillsList();
 }
 
@@ -129,9 +139,11 @@ function setStatus(msg: string, kind: 'info' | 'ok' | 'err' = 'info'): void {
 
 function renderSkillsList(): void {
   if (!sectionEl || !listEl || !countEl) return;
-  countEl.textContent = String(installedSkills.length);
+  // Built-in default permanent skill `cat-piano` lives in the top Hero Interactive Grid and cannot be uninstalled.
+  const visibleSkills = installedSkills.filter((s) => s.id !== CAT_PIANO_SKILL_ID);
+  countEl.textContent = String(visibleSkills.length);
 
-  if (installedSkills.length === 0) {
+  if (visibleSkills.length === 0) {
     sectionEl.classList.add('hidden');
     listEl.innerHTML = '';
     host?.onLayoutChanged?.();
@@ -141,7 +153,7 @@ function renderSkillsList(): void {
   sectionEl.classList.remove('hidden');
   listEl.innerHTML = '';
 
-  if (openDrawerSkillId && !installedSkills.some((s) => s.id === openDrawerSkillId)) {
+  if (openDrawerSkillId && !visibleSkills.some((s) => s.id === openDrawerSkillId)) {
     openDrawerSkillId = null;
   }
 
@@ -183,6 +195,9 @@ function renderSkillsList(): void {
           installedSkills = Array.isArray(nextList) ? nextList : [];
           if (skill.id === 'cat-cafe' && !nextEnabled) {
             host?.onStopCafeDesktop?.();
+          }
+          if (skill.id === CAT_PIANO_SKILL_ID && !nextEnabled) {
+            host?.onStopPianoDesktop?.();
           }
           renderSkillsList();
         })
@@ -256,8 +271,8 @@ function renderSkillsList(): void {
     return drawer;
   };
 
-  for (let i = 0; i < installedSkills.length; i += 2) {
-    const rowPair = installedSkills.slice(i, i + 2);
+  for (let i = 0; i < visibleSkills.length; i += 2) {
+    const rowPair = visibleSkills.slice(i, i + 2);
     const isSingleRow = rowPair.length === 1;
     let openSkillInRow: { skill: InstalledSkillMeta; openFn: () => void } | null = null;
 

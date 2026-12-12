@@ -65,7 +65,10 @@ export type FishingMenuCommand =
   | { action: 'summon-test'; catchId?: FishingCatchId }
   | { action: 'cafe-start' }
   | { action: 'cafe-stop' }
-  | { action: 'cafe-toggle' };
+  | { action: 'cafe-toggle' }
+  | { action: 'piano-start' }
+  | { action: 'piano-stop' }
+  | { action: 'piano-toggle' };
 
 export interface DesktopFishingCallbacks {
   onSnapshotChange(snapshot: FishingSnapshot): void;

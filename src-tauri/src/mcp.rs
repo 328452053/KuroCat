@@ -2610,6 +2610,50 @@ fn tool_definitions() -> Value {
                     "ttlMs": { "type": "integer", "minimum": 1000, "maximum": 60000 }
                 }
             }
+        },
+        {
+            "name": "get_piano_score_schema",
+            "description": "Return the KuroCat 3D Piano score format guide (kurocat-piano-v2 chord+melody auto-arranger JSON & Standard MIDI import workflow) before calling learn_piano_song.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "learn_piano_song",
+            "description": "Teach the running KuroCat 3D desktop pet a new piano song in the background (accepts kurocat-piano-v2/v1 JSON in scoreJson, raw .mid Base64 in midiBase64, or a local .mid file path in midiPath). Automatically pushes the song to the live desktop pet and starts performing when playNow=true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Song title shown in the piano repertoire." },
+                    "composer": { "type": "string", "description": "Optional composer / arrangement subtitle." },
+                    "scoreJson": {
+                        "description": "Compact kurocat-piano-v2 (recommended: bars with chord + mel) or v1 JSON object/string. Call get_piano_score_schema first for exact format."
+                    },
+                    "midiBase64": { "type": "string", "description": "Base64-encoded Standard MIDI File (.mid, max 512 KB)." },
+                    "midiPath": { "type": "string", "description": "Absolute local path to a Standard MIDI File (.mid/.midi, max 512 KB)." },
+                    "playNow": { "type": "boolean", "description": "Immediately open 3D Piano Hall (if needed) and start playing this song (default: true)." }
+                }
+            }
+        },
+        {
+            "name": "list_piano_songs",
+            "description": "List all custom piano songs taught via AI / MCP currently stored in KuroCat.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "delete_piano_song",
+            "description": "Delete a custom AI/MCP-learned piano song by its id.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["id"],
+                "properties": {
+                    "id": { "type": "string", "description": "Custom song id returned by learn_piano_song or list_piano_songs." }
+                }
+            }
         }
     ])
 }
@@ -2971,6 +3015,60 @@ fn execute_tool(
                 "event": ev
             }))
         }
+        "get_piano_score_schema" => ok_text(crate::piano_scores::piano_score_schema_guide()),
+        "learn_piano_song" => match crate::piano_scores::learn_piano_song_from_mcp(args) {
+            Ok((entry, total, play_now)) => {
+                on_change();
+                ok_text(json!({
+                    "status": "learned",
+                    "id": entry.id,
+                    "title": entry.title,
+                    "composer": entry.composer,
+                    "kind": entry.kind,
+                    "playNow": play_now,
+                    "customSongsCount": total
+                }))
+            }
+            Err(e) => err_text(&e),
+        },
+        "list_piano_songs" => {
+            let store = crate::piano_scores::load_piano_score_store();
+            let list: Vec<Value> = store
+                .scores
+                .iter()
+                .map(|s| {
+                    json!({
+                        "id": s.id,
+                        "title": s.title,
+                        "composer": s.composer,
+                        "kind": s.kind,
+                        "createdAt": s.created_at,
+                        "source": s.source,
+                    })
+                })
+                .collect();
+            ok_text(json!({
+                "count": list.len(),
+                "songs": list,
+                "storagePath": crate::piano_scores::piano_scores_path().to_string_lossy()
+            }))
+        }
+        "delete_piano_song" => {
+            let Some(id) = args.get("id").and_then(|v| v.as_str()) else {
+                return err_text("Missing 'id' argument.");
+            };
+            match crate::piano_scores::delete_piano_score(id) {
+                Ok(store) => {
+                    on_change();
+                    ok_text(json!({
+                        "status": "deleted",
+                        "id": id,
+                        "remaining": store.scores.len()
+                    }))
+                }
+                Err(e) => err_text(&e),
+            }
+        }
         _ => err_text(&format!("Unknown tool: {}", name)),
     }
 }
@@ -3009,7 +3107,7 @@ pub fn handle_jsonrpc(
                     "name": SERVER_NAME,
                     "version": SERVER_VERSION
                 },
-                "instructions": "Use get_cat_schema to inspect the custom cat skin format (including faceShape, jawSquareness, earShape, eyeSquint, and spots[]), upsert_cat or patch_cat to customize the live desktop pet in 2D & 3D, and set_agent_status / trigger_action to animate the pet as a real-time AI coding companion."
+                "instructions": "Use get_cat_schema to inspect the custom cat skin format (including faceShape, jawSquareness, earShape, eyeSquint, and spots[]), upsert_cat or patch_cat to customize the live desktop pet in 2D & 3D, set_agent_status / trigger_action to animate the pet as a real-time AI coding companion, and get_piano_score_schema / learn_piano_song to teach the 3D cat new piano songs (via kurocat-piano-v2 JSON or Standard MIDI .mid) and play them live on the desktop."
             }))
         }
         "ping" => Ok(json!({})),

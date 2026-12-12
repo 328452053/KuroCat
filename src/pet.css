@@ -21,12 +21,22 @@ html.win7-ulw-mode .santa-hat-bubble,
 html.win7-ulw-mode .tail-picker-bar,
 html.win7-ulw-mode .treat-hud-pill,
 html.win7-ulw-mode .kc-fish-topbar-inner,
-html.win7-ulw-mode .kc-crown-choice-inner {
+html.win7-ulw-mode .kc-crown-choice-inner,
+html.win7-ulw-mode .kc-piano-topbar-inner,
+html.win7-ulw-mode .kc-piano-rhythm-tip,
+html.win7-ulw-mode .kc-piano-rhythm-bar,
+html.win7-ulw-mode .kc-piano-free-deck,
+html.win7-ulw-mode .kc-piano-popover,
+html.win7-ulw-mode .kc-piano-result-card {
   background: #14161c;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   box-shadow: none;
   animation: none;
+}
+
+html.win7-ulw-mode .kc-piano-rhythm-tip::after {
+  background: #14161c;
 }
 
 .pet-stage {
@@ -1747,4 +1757,1544 @@ html.win7-ulw-mode .santa-hat-bubble::after {
   filter: brightness(1.08);
 }
 
+/* ---- Desktop 3D Concert Grand Piano Mode ---- */
+.piano-rhythm-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 13;
+  pointer-events: auto;
+  cursor: pointer;
+}
 
+.piano-rhythm-canvas.hidden,
+.piano-top-bar.hidden,
+.kc-piano-popover.hidden,
+.kc-piano-file-input {
+  display: none !important;
+}
+
+.piano-top-bar {
+  position: absolute;
+  bottom: calc(clamp(16px, 10%, 44px) + var(--piano-bottom-lift-y, 0px));
+  top: auto;
+  left: 50%;
+  transform: translate(-50%, 0);
+  z-index: 17;
+  width: calc(100% - 10px);
+  max-width: 416px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  opacity: 1;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 0.18s ease;
+}
+
+/* Proposal A: Default auto-hide when idle outside Rhythm Mode; glides back on hover! */
+html.piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide {
+  opacity: 0;
+  transform: translate(-50%, 6px);
+  pointer-events: none;
+}
+
+html.piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide .kc-piano-topbar-inner,
+html.piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide .kc-piano-rhythm-tip {
+  pointer-events: none;
+}
+
+html.piano-rhythm-active .piano-top-bar {
+  top: calc(4px - var(--piano-rhythm-lift-y, 0px) + var(--piano-topbar-push-y, 0px));
+  bottom: auto;
+  flex-direction: column-reverse;
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+html.piano-mode-active .companion-gift-chip {
+  display: none !important;
+}
+
+.kc-piano-topbar-inner {
+  box-sizing: border-box;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: rgba(15, 16, 24, 0.88);
+  border: 1px solid rgba(245, 206, 128, 0.36);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.kc-piano-pill-btn {
+  appearance: none;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 241, 212, 0.14);
+  background: rgba(255, 242, 218, 0.08);
+  color: #f7eedd;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.kc-piano-pill-btn:hover {
+  background: rgba(245, 206, 128, 0.2);
+  border-color: rgba(245, 206, 128, 0.5);
+}
+
+.kc-piano-drag-btn {
+  cursor: grab;
+  padding: 3px 6px;
+  color: #d8c8a8;
+}
+
+.kc-piano-drag-btn:active {
+  cursor: grabbing;
+}
+
+.kc-piano-cam-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3.5px 7px;
+  color: #f6ddb0;
+}
+
+.kc-piano-cam-btn.is-orbit {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(125, 211, 252, 0.65);
+  color: #e0f2fe;
+}
+
+.kc-piano-rhythm-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.kc-piano-rhythm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3.5px;
+  padding: 3px 8px 3px 7px;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  background: linear-gradient(135deg, #ff4f7b 0%, #ff8d3b 100%);
+  border-color: rgba(255, 224, 180, 0.78);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(122, 18, 44, 0.34);
+  box-shadow:
+    0 0 12px rgba(255, 114, 118, 0.42),
+    inset 0 1px 0 rgba(255, 245, 232, 0.34);
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.12s ease,
+    color 0.14s ease;
+}
+
+.kc-piano-rhythm-btn:hover {
+  background: linear-gradient(135deg, #ff638a 0%, #ffa04e 100%);
+  border-color: rgba(255, 238, 208, 0.95);
+  box-shadow:
+    0 0 16px rgba(255, 122, 116, 0.58),
+    inset 0 1px 0 rgba(255, 250, 240, 0.44);
+  transform: translateY(-0.5px);
+}
+
+.kc-piano-rhythm-btn:active {
+  transform: translateY(0.5px) scale(0.97);
+}
+
+.kc-piano-rhythm-ico {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.kc-piano-rhythm-ico-spark {
+  fill: #fef08a;
+}
+
+.kc-piano-rhythm-ico-dot {
+  fill: #ff586e;
+}
+
+.kc-piano-rhythm-label {
+  display: inline-block;
+  line-height: 1.15;
+}
+
+.kc-piano-rhythm-btn.is-on {
+  background: linear-gradient(135deg, #fcd34d 0%, #f59e0b 100%);
+  border-color: #fef3c7;
+  color: #1a1207;
+  text-shadow: none;
+  box-shadow:
+    0 0 14px rgba(251, 191, 36, 0.56),
+    inset 0 1px 0 rgba(255, 252, 235, 0.55);
+}
+
+.kc-piano-rhythm-btn.is-on:hover {
+  background: linear-gradient(135deg, #fde047 0%, #fbbf24 100%);
+  border-color: #fffbeb;
+  box-shadow:
+    0 0 18px rgba(251, 191, 36, 0.72),
+    inset 0 1px 0 rgba(255, 253, 240, 0.65);
+}
+
+.kc-piano-rhythm-btn.is-on .kc-piano-rhythm-ico-spark {
+  fill: #7c2d12;
+}
+
+.kc-piano-rhythm-btn.is-on .kc-piano-rhythm-ico-dot {
+  fill: #fbbf24;
+}
+
+.kc-piano-rhythm-tip {
+  position: absolute;
+  bottom: calc(100% + 9px);
+  right: -10px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 5px 4px 9px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(28, 17, 30, 0.96), rgba(34, 18, 24, 0.96));
+  border: 1px solid rgba(255, 146, 120, 0.78);
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.48),
+    0 0 14px rgba(255, 108, 122, 0.34),
+    inset 0 1px 0 rgba(255, 224, 196, 0.2);
+  color: #fff3e4;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: auto;
+  animation: kcPianoTipFloat 2.4s ease-in-out infinite;
+}
+
+.kc-piano-rhythm-tip.hidden {
+  display: none !important;
+}
+
+.kc-piano-rhythm-tip::after {
+  content: '';
+  position: absolute;
+  bottom: -4.5px;
+  right: 34px;
+  width: 8px;
+  height: 8px;
+  background: #20121a;
+  border-right: 1px solid rgba(255, 146, 120, 0.78);
+  border-bottom: 1px solid rgba(255, 146, 120, 0.78);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.kc-piano-rhythm-tip-main {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  color: #fff3e4;
+  letter-spacing: 0.01em;
+  transition: color 0.14s ease;
+}
+
+.kc-piano-rhythm-tip-main:hover {
+  color: #fef08a;
+}
+
+.kc-piano-rhythm-tip-close {
+  position: relative;
+  z-index: 1;
+  appearance: none;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  color: rgba(255, 232, 214, 0.84);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.kc-piano-rhythm-tip-close:hover {
+  background: rgba(255, 114, 126, 0.34);
+  color: #ffffff;
+}
+
+@keyframes kcPianoTipFloat {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.kc-piano-mode-btn {
+  padding: 3px 7px;
+  font-size: 10.5px;
+  letter-spacing: -0.01em;
+}
+
+.kc-piano-mode-btn.is-listen {
+  background: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #a7f3d0;
+}
+
+.kc-piano-mode-btn.is-typing {
+  background: rgba(245, 184, 72, 0.22);
+  border-color: rgba(245, 206, 128, 0.56);
+  color: #fde68a;
+}
+
+.kc-piano-exit-btn {
+  padding: 3px 7px;
+  color: #fca5a5;
+}
+
+.kc-piano-exit-btn:hover {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(244, 63, 94, 0.55);
+}
+
+.kc-piano-status-pill {
+  position: relative;
+  appearance: none;
+  flex: 1 1 68px;
+  min-width: 48px;
+  overflow: hidden;
+  border: 1px solid rgba(245, 206, 128, 0.36);
+  background: rgba(255, 245, 224, 0.07);
+  color: #fff7e8;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  max-width: 185px;
+}
+
+.kc-piano-status-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: linear-gradient(90deg, rgba(217, 155, 58, 0.45), rgba(245, 206, 128, 0.54));
+  transition: width 0.22s linear;
+  pointer-events: none;
+}
+
+.kc-piano-status-txt {
+  position: relative;
+  z-index: 1;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kc-piano-popover {
+  box-sizing: border-box;
+  pointer-events: auto;
+  width: min(334px, 100%);
+  max-height: calc(
+    var(--pet-stage-h, calc(100vh - var(--bubble-headroom, 0px))) - var(--piano-topbar-push-y, 0px) - 54px
+  );
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: rgba(14, 15, 23, 0.96);
+  border: 1px solid rgba(245, 206, 128, 0.4);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #fbf4e6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 206, 128, 0.4) transparent;
+}
+
+.kc-piano-popover::-webkit-scrollbar {
+  width: 4px;
+}
+
+.kc-piano-popover::-webkit-scrollbar-thumb {
+  background: rgba(245, 206, 128, 0.42);
+  border-radius: 999px;
+}
+
+.kc-piano-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #f5d898;
+}
+
+.kc-piano-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kc-piano-import-hint {
+  font-size: 10px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+}
+
+.kc-piano-import-hint.is-err {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fecdd3;
+}
+
+.kc-piano-ai-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px;
+  border-radius: 10px;
+  background: rgba(245, 206, 128, 0.06);
+  border: 1px solid rgba(245, 206, 128, 0.26);
+}
+
+.kc-piano-ai-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(7, 8, 13, 0.62);
+  border: 1px solid rgba(245, 206, 128, 0.16);
+}
+
+.kc-piano-ai-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(245, 232, 208, 0.68);
+  border-radius: 6px;
+  padding: 3.5px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.kc-piano-ai-tab:hover {
+  color: #fff6dc;
+  background: rgba(245, 206, 128, 0.09);
+}
+
+.kc-piano-ai-tab.active {
+  background: rgba(245, 194, 92, 0.24);
+  border-color: rgba(245, 206, 128, 0.56);
+  color: #fff8e4;
+}
+
+.kc-piano-ai-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  line-height: 1.25;
+}
+
+.kc-piano-ai-step-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4.5px;
+  min-width: 0;
+  color: #f3e2c0;
+  font-weight: 700;
+}
+
+.kc-piano-step-num {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(245, 200, 104, 0.2);
+  border: 1px solid rgba(245, 200, 104, 0.45);
+  color: #f7d484;
+  font-size: 8.5px;
+  font-weight: 800;
+}
+
+.kc-piano-step-meta {
+  flex-shrink: 0;
+  font-size: 9px;
+  color: rgba(245, 232, 208, 0.5);
+  white-space: nowrap;
+}
+
+.kc-piano-prompt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.kc-piano-prompt-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
+  min-width: 0;
+  width: 100%;
+  text-align: left;
+  padding: 5.5px 7px;
+  border-radius: 8px;
+  border: 1px dashed rgba(245, 206, 128, 0.36);
+  background: rgba(10, 11, 18, 0.62);
+  color: #fbf2df;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.kc-piano-prompt-card:hover {
+  border-style: solid;
+  border-color: rgba(245, 206, 128, 0.72);
+  background: rgba(245, 206, 128, 0.11);
+}
+
+.kc-piano-prompt-card.copied {
+  border-style: solid;
+  border-color: rgba(52, 211, 153, 0.72);
+  background: rgba(16, 185, 129, 0.16);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.22);
+}
+
+.kc-piano-prompt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+}
+
+.kc-piano-prompt-name {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff6e0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.kc-piano-copy-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 1px 4.5px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 206, 128, 0.28);
+  background: rgba(245, 206, 128, 0.1);
+  color: #f3d28b;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.kc-piano-copy-badge svg {
+  width: 9.5px;
+  height: 9.5px;
+  flex-shrink: 0;
+  display: block;
+}
+
+.kc-piano-prompt-card:hover .kc-piano-copy-badge {
+  border-color: rgba(245, 206, 128, 0.65);
+  background: rgba(245, 206, 128, 0.22);
+  color: #fff6dc;
+}
+
+.kc-piano-prompt-card.copied .kc-piano-copy-badge {
+  border-color: rgba(52, 211, 153, 0.6);
+  background: rgba(16, 185, 129, 0.26);
+  color: #a7f3d0;
+}
+
+.kc-piano-prompt-sub {
+  font-size: 9px;
+  line-height: 1.25;
+  color: rgba(245, 232, 208, 0.6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kc-piano-prompt-card.copied .kc-piano-prompt-sub {
+  color: #a7f3d0;
+}
+
+.kc-piano-ai-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: none;
+  border: 1px solid rgba(245, 206, 128, 0.24);
+  background: rgba(8, 9, 14, 0.72);
+  color: #fff7e8;
+  border-radius: 7px;
+  padding: 5px 7px;
+  font-size: 10px;
+  line-height: 1.35;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.kc-piano-ai-textarea:focus {
+  border-color: rgba(245, 206, 128, 0.65);
+}
+
+.kc-piano-ai-textarea.nudge {
+  border-color: rgba(52, 211, 153, 0.62);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.14);
+}
+
+.kc-piano-ai-submit {
+  appearance: none;
+  border: 1px solid #f5c868;
+  background: linear-gradient(135deg, #f5c868, #d99b3a);
+  color: #15120d;
+  border-radius: 8px;
+  padding: 4.5px 8px;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.kc-piano-ai-submit:hover {
+  filter: brightness(1.06);
+}
+
+.kc-piano-file-drop {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 13px 8px;
+  border-radius: 9px;
+  border: 1.5px dashed rgba(245, 206, 128, 0.36);
+  background: rgba(10, 11, 18, 0.56);
+  color: #fbf2df;
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.kc-piano-file-drop:hover,
+.kc-piano-file-drop.drag-over {
+  border-style: solid;
+  border-color: rgba(245, 206, 128, 0.78);
+  background: rgba(245, 206, 128, 0.12);
+}
+
+.kc-piano-file-drop-icon {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.kc-piano-file-drop-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fff6e0;
+}
+
+.kc-piano-file-drop-sub {
+  font-size: 9px;
+  color: rgba(245, 232, 208, 0.58);
+}
+
+.kc-piano-seg-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.kc-piano-seg-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 240, 212, 0.14);
+  background: rgba(255, 245, 224, 0.06);
+  color: #ede2ce;
+  border-radius: 8px;
+  padding: 4px 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kc-piano-seg-btn.active {
+  background: rgba(245, 194, 92, 0.24);
+  border-color: #f5c868;
+  color: #fff6dc;
+}
+
+.kc-piano-stage-row,
+.kc-piano-rhythm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.kc-piano-mini-chip {
+  appearance: none;
+  flex-shrink: 0;
+  border: 1px solid rgba(245, 206, 128, 0.28);
+  background: rgba(255, 244, 222, 0.07);
+  color: #f3e4c6;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.kc-piano-mini-chip.active,
+.kc-piano-mini-chip.accent {
+  background: rgba(245, 194, 92, 0.24);
+  border-color: #f5c868;
+  color: #fff6dc;
+}
+
+.kc-piano-vol-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: 10px;
+}
+
+.kc-piano-vol-wrap input[type='range'] {
+  width: 58px;
+  height: 4px;
+  accent-color: #f5c868;
+  cursor: pointer;
+}
+
+.kc-piano-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.kc-piano-cat-pill {
+  appearance: none;
+  border: 1px solid rgba(255, 240, 212, 0.12);
+  background: rgba(255, 244, 224, 0.05);
+  color: rgba(245, 232, 208, 0.78);
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.kc-piano-cat-pill.active {
+  background: #f5c868;
+  border-color: #f5c868;
+  color: #16141a;
+}
+
+.kc-piano-search {
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid rgba(245, 206, 128, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff7e8;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 10.5px;
+  outline: none;
+}
+
+.kc-piano-search:focus {
+  border-color: rgba(245, 206, 128, 0.65);
+}
+
+.kc-piano-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 5px;
+  max-height: 158px;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 206, 128, 0.35) transparent;
+}
+
+.kc-piano-piece-item {
+  box-sizing: border-box;
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid rgba(255, 238, 208, 0.12);
+  background: rgba(255, 244, 224, 0.05);
+  color: #f6ecda;
+  border-radius: 8px;
+  padding: 4px 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.kc-piano-piece-item:hover {
+  border-color: rgba(245, 206, 128, 0.52);
+  background: rgba(255, 242, 218, 0.13);
+}
+
+.kc-piano-piece-item.selected {
+  border-color: #f5c868;
+  background: rgba(245, 194, 92, 0.22);
+}
+
+.kc-pp-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kc-pp-sub {
+  font-size: 9px;
+  color: rgba(245, 232, 208, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kc-piano-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  font-size: 10.5px;
+  color: rgba(245, 232, 208, 0.55);
+  padding: 10px 0;
+}
+
+@media (max-width: 280px) {
+  .kc-piano-topbar-inner {
+    gap: 3px;
+    padding: 3px 5px;
+  }
+
+  .kc-piano-pill-btn {
+    padding: 2.5px 5.5px;
+    font-size: 10px;
+  }
+
+  .kc-piano-rhythm-btn {
+    padding: 2.5px 6px 2.5px 5.5px;
+    gap: 2.5px;
+    font-size: 9.5px;
+  }
+
+  .kc-piano-rhythm-tip {
+    right: -6px;
+    font-size: 10px;
+    padding: 3.5px 4px 3.5px 8px;
+  }
+
+  .kc-piano-rhythm-tip::after {
+    right: 26px;
+  }
+
+  .kc-piano-status-pill {
+    padding: 2.5px 7px;
+    font-size: 10px;
+  }
+}
+
+/* Always-visible Rhythm Mode Quick Switcher Bar */
+.kc-piano-rhythm-bar {
+  box-sizing: border-box;
+  pointer-events: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(13, 14, 22, 0.86);
+  border: 1px solid rgba(245, 206, 128, 0.34);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.kc-piano-rhythm-bar.hidden {
+  display: none !important;
+}
+
+.kc-piano-rq-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 240, 212, 0.16);
+  background: rgba(255, 244, 224, 0.07);
+  color: #f5e8d0;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.15;
+  padding: 2.5px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.kc-piano-rq-btn:hover {
+  background: rgba(245, 206, 128, 0.22);
+  border-color: rgba(245, 206, 128, 0.56);
+}
+
+.kc-piano-rq-btn.active {
+  background: linear-gradient(135deg, rgba(245, 184, 72, 0.34), rgba(245, 210, 128, 0.22));
+  border-color: rgba(245, 206, 128, 0.84);
+  color: #fef08a;
+}
+
+/* Interactive 30-Key Free-Play Keymap Guide Deck (shown only in Free Play mode) */
+.kc-piano-free-deck {
+  box-sizing: border-box;
+  pointer-events: auto;
+  width: min(388px, 100%);
+  padding: 5px 6px 6px;
+  border-radius: 12px;
+  background: rgba(13, 14, 22, 0.92);
+  border: 1px solid rgba(245, 206, 128, 0.38);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 244, 214, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  user-select: none;
+}
+
+.kc-piano-free-deck.hidden {
+  display: none !important;
+}
+
+.kc-piano-free-deck.is-collapsed {
+  width: auto;
+  padding: 4px 8px;
+  border-radius: 999px;
+}
+
+.kc-piano-free-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kc-piano-free-head-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.kc-piano-free-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #f6d99a;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kc-piano-free-note {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(240, 232, 216, 0.78);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 241, 212, 0.14);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kc-piano-free-note.is-lit {
+  color: #fef08a;
+  background: rgba(245, 195, 96, 0.18);
+  border-color: rgba(245, 206, 128, 0.48);
+}
+
+.kc-piano-free-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.kc-piano-free-mini-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 240, 212, 0.16);
+  background: rgba(255, 244, 224, 0.07);
+  color: #e8decb;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  padding: 2px 6px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.kc-piano-free-mini-btn:hover {
+  background: rgba(245, 206, 128, 0.22);
+  border-color: rgba(245, 206, 128, 0.56);
+}
+
+.kc-piano-free-mini-btn.active {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.62);
+  color: #a7f3d0;
+}
+
+.kc-piano-free-keys {
+  position: relative;
+  width: 100%;
+  height: 60px;
+  touch-action: none;
+}
+
+.kc-piano-free-keys.hidden {
+  display: none !important;
+}
+
+.kc-piano-fk-whites {
+  display: grid;
+  grid-template-columns: repeat(18, minmax(0, 1fr));
+  gap: 1.5px;
+  width: 100%;
+  height: 100%;
+}
+
+.kc-piano-fk-white {
+  appearance: none;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 246, 224, 0.22);
+  border-radius: 3px 3px 5px 5px;
+  background: linear-gradient(180deg, #faf7f0 0%, #ede6d8 100%);
+  color: #201c16;
+  padding: 0 0 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1px;
+  cursor: pointer;
+  min-width: 0;
+  transition: transform 0.06s ease, background 0.08s ease, box-shadow 0.08s ease;
+}
+
+.kc-piano-fk-white.is-low {
+  background: linear-gradient(180deg, #f0f8ff 0%, #dbeafe 100%);
+  border-bottom: 2px solid #38bdf8;
+}
+
+.kc-piano-fk-white.is-high {
+  background: linear-gradient(180deg, #fffdf6 0%, #fef3c7 100%);
+  border-bottom: 2px solid #f59e0b;
+}
+
+.kc-piano-fk-white.is-c .kc-piano-fk-deg {
+  color: #b45309;
+  font-weight: 900;
+}
+
+.kc-piano-fk-white.is-low.is-c .kc-piano-fk-deg {
+  color: #0369a1;
+}
+
+.kc-piano-fk-white.active {
+  transform: translateY(1.5px);
+}
+
+.kc-piano-fk-white.is-low.active {
+  background: linear-gradient(180deg, #7dd3fc 0%, #38bdf8 100%);
+  color: #042136;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.72);
+}
+
+.kc-piano-fk-white.is-high.active {
+  background: linear-gradient(180deg, #fde68a 0%, #f59e0b 100%);
+  color: #241602;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.72);
+}
+
+.kc-piano-fk-deg {
+  font-size: 7.5px;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0.62;
+  letter-spacing: -0.02em;
+}
+
+.kc-piano-fk-cap {
+  font-family: ui-monospace, Consolas, "Segoe UI", sans-serif;
+  font-size: 9.5px;
+  font-weight: 900;
+  line-height: 1.05;
+}
+
+.kc-piano-fk-blacks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.kc-piano-fk-black {
+  appearance: none;
+  pointer-events: auto;
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  width: 4.35%;
+  min-width: 12px;
+  height: 34px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-top: none;
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(180deg, #272733 0%, #11121a 100%);
+  color: #f8fafc;
+  padding: 0 0 3px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.56);
+  z-index: 2;
+  transition: transform 0.06s ease, background 0.08s ease, box-shadow 0.08s ease;
+}
+
+.kc-piano-fk-black.is-low {
+  border-bottom: 1.5px solid rgba(56, 189, 248, 0.65);
+}
+
+.kc-piano-fk-black.is-high {
+  border-bottom: 1.5px solid rgba(245, 195, 96, 0.65);
+}
+
+.kc-piano-fk-black .kc-piano-fk-cap {
+  font-size: 8.5px;
+  font-weight: 800;
+}
+
+.kc-piano-fk-black.active {
+  transform: translateX(-50%) translateY(1.5px);
+}
+
+.kc-piano-fk-black.is-low.active {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  color: #031926;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.78);
+}
+
+.kc-piano-fk-black.is-high.active {
+  background: linear-gradient(180deg, #facc15 0%, #d97706 100%);
+  color: #1c1002;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.78);
+}
+
+/* Post-Game Rhythm Result Card Overlay */
+.kc-piano-result-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 58px 10px 10px;
+  background: radial-gradient(circle at 50% 44%, rgba(16, 14, 24, 0.72), rgba(8, 9, 14, 0.84));
+  pointer-events: auto;
+}
+
+.kc-piano-result-overlay.hidden {
+  display: none !important;
+}
+
+.kc-piano-result-card {
+  box-sizing: border-box;
+  width: min(334px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 11px 12px 10px;
+  border-radius: 16px;
+  background: linear-gradient(165deg, rgba(19, 18, 29, 0.97), rgba(11, 12, 18, 0.98));
+  border: 1px solid rgba(245, 206, 128, 0.46);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 244, 214, 0.14);
+  color: #fbf4e6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kc-pr-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kc-pr-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kc-pr-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fbe6b5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kc-pr-sub {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(245, 232, 208, 0.7);
+}
+
+.kc-pr-close {
+  appearance: none;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 240, 212, 0.16);
+  background: rgba(255, 242, 218, 0.08);
+  color: #e2d4bc;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.kc-pr-close:hover {
+  background: rgba(244, 63, 94, 0.24);
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #fecdd3;
+}
+
+.kc-pr-hero {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: 9px;
+  align-items: center;
+}
+
+.kc-pr-shot {
+  position: relative;
+  width: 116px;
+  height: 92px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 42%, rgba(245, 206, 128, 0.2), rgba(15, 14, 22, 0.96) 72%);
+  border: 1px solid rgba(245, 206, 128, 0.34);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kc-pr-shot img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.kc-pr-shot-empty {
+  font-size: 28px;
+  opacity: 0.7;
+}
+
+.kc-pr-shot-tag {
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(10, 11, 16, 0.78);
+  border: 1px solid rgba(245, 206, 128, 0.35);
+  color: #f6d99a;
+  font-size: 8.5px;
+  font-weight: 800;
+}
+
+.kc-pr-scorebox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kc-pr-grade-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kc-pr-grade {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  border: 1.5px solid rgba(245, 206, 128, 0.72);
+  background: radial-gradient(circle at 30% 25%, rgba(254, 240, 138, 0.32), rgba(217, 155, 58, 0.14));
+  color: #fde68a;
+  text-shadow: 0 2px 12px rgba(245, 194, 92, 0.55);
+  flex-shrink: 0;
+}
+
+.kc-pr-grade.grade-splus {
+  border-color: #fde047;
+  color: #fef08a;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.34);
+}
+
+.kc-pr-grade.grade-a {
+  border-color: rgba(192, 132, 252, 0.75);
+  background: radial-gradient(circle at 30% 25%, rgba(216, 180, 254, 0.28), rgba(147, 51, 234, 0.14));
+  color: #e9d5ff;
+}
+
+.kc-pr-grade.grade-b {
+  border-color: rgba(96, 165, 250, 0.75);
+  background: radial-gradient(circle at 30% 25%, rgba(147, 197, 253, 0.26), rgba(37, 99, 235, 0.14));
+  color: #bfdbfe;
+}
+
+.kc-pr-grade.grade-c {
+  border-color: rgba(148, 163, 184, 0.6);
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+}
+
+.kc-pr-acc-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kc-pr-acc-val {
+  font-size: 21px;
+  font-weight: 900;
+  line-height: 1.05;
+  color: #fff8ea;
+  font-variant-numeric: tabular-nums;
+}
+
+.kc-pr-acc-lbl {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(245, 216, 152, 0.72);
+}
+
+.kc-pr-kpi-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10.5px;
+  color: rgba(245, 232, 208, 0.74);
+  font-variant-numeric: tabular-nums;
+}
+
+.kc-pr-kpi-row b {
+  color: #fff7e6;
+  font-weight: 800;
+}
+
+.kc-pr-judges {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.kc-pr-jcell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 3px;
+  border-radius: 8px;
+  background: rgba(255, 246, 228, 0.05);
+  border: 1px solid rgba(255, 240, 212, 0.1);
+}
+
+.kc-pr-jnum {
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.kc-pr-jlbl {
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  opacity: 0.74;
+}
+
+.kc-pr-jcell.is-p .kc-pr-jnum {
+  color: #fcd34d;
+}
+
+.kc-pr-jcell.is-gr .kc-pr-jnum {
+  color: #7dd3fc;
+}
+
+.kc-pr-jcell.is-go .kc-pr-jnum {
+  color: #6ee7b7;
+}
+
+.kc-pr-jcell.is-m .kc-pr-jnum {
+  color: #fda4af;
+}
+
+.kc-pr-status {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+  word-break: break-all;
+}
+
+.kc-pr-status.is-err {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fecdd3;
+}
+
+.kc-pr-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.kc-pr-actions.secondary {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.kc-pr-btn {
+  appearance: none;
+  border: 1px solid rgba(245, 206, 128, 0.36);
+  background: rgba(255, 244, 224, 0.08);
+  color: #fbf3e4;
+  border-radius: 9px;
+  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+
+.kc-pr-btn:hover:not(:disabled) {
+  background: rgba(245, 206, 128, 0.22);
+  border-color: rgba(245, 206, 128, 0.72);
+}
+
+.kc-pr-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.kc-pr-btn.primary {
+  background: linear-gradient(135deg, #f3c462, #d89634);
+  border-color: #fde68a;
+  color: #191309;
+  box-shadow: 0 4px 14px rgba(243, 196, 98, 0.34);
+}
+
+.kc-pr-btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #fad47d, #e4a33f);
+}
+
+.kc-pr-btn.subtle {
+  padding: 5px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  border-color: rgba(255, 240, 212, 0.14);
+  background: rgba(255, 245, 226, 0.05);
+  color: rgba(247, 236, 214, 0.88);
+}

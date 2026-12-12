@@ -23,6 +23,7 @@ mod privacy;
 mod progress;
 mod skills;
 mod skills_image;
+mod piano_scores;
 mod tray;
 #[cfg(target_os = "macos")]
 mod trackpad;
@@ -1367,6 +1368,8 @@ pub struct AppState {
     pub menu_anchor_tray: Arc<AtomicBool>,
     tail_picker_bounds: Arc<Mutex<Option<TailPickerBounds>>>,
     pub menu_creating: Arc<AtomicBool>,
+    pub piano_menu_open: Arc<AtomicBool>,
+    pub piano_menu_creating: Arc<AtomicBool>,
     pub wardrobe_creating: Arc<AtomicBool>,
     pub wardrobe_keep_open: Arc<AtomicBool>,
     pub live_creating: Arc<AtomicBool>,
@@ -2216,6 +2219,17 @@ fn compute_side_menu_pos(
     gap: i32,
     pad: i32,
 ) -> (i32, i32) {
+    compute_side_menu_pos_preferring(pet_rect, work_area, menu_size, gap, pad, false)
+}
+
+fn compute_side_menu_pos_preferring(
+    pet_rect: (i32, i32, i32, i32),
+    work_area: (i32, i32, i32, i32),
+    menu_size: (i32, i32),
+    gap: i32,
+    pad: i32,
+    prefer_right: bool,
+) -> (i32, i32) {
     let (px, py, pw, ph) = pet_rect;
     let (wx, wy, ww, wh) = work_area;
     let (mw, mh) = menu_size;
@@ -2228,15 +2242,28 @@ fn compute_side_menu_pos(
     let space_left = (px - gap) - min_x;
     let space_right = (wx + ww - pad) - (px + pw + gap);
 
-    if space_left >= mw {
-        let mx = px - mw - gap;
-        let my = (py + ph - mh).clamp(min_y, max_y);
-        return (mx.clamp(min_x, max_x), my);
-    }
-    if space_right >= mw {
-        let mx = px + pw + gap;
-        let my = (py + ph - mh).clamp(min_y, max_y);
-        return (mx.clamp(min_x, max_x), my);
+    if prefer_right {
+        if space_right >= mw {
+            let mx = px + pw + gap;
+            let my = (py + ph - mh).clamp(min_y, max_y);
+            return (mx.clamp(min_x, max_x), my);
+        }
+        if space_left >= mw {
+            let mx = px - mw - gap;
+            let my = (py + ph - mh).clamp(min_y, max_y);
+            return (mx.clamp(min_x, max_x), my);
+        }
+    } else {
+        if space_left >= mw {
+            let mx = px - mw - gap;
+            let my = (py + ph - mh).clamp(min_y, max_y);
+            return (mx.clamp(min_x, max_x), my);
+        }
+        if space_right >= mw {
+            let mx = px + pw + gap;
+            let my = (py + ph - mh).clamp(min_y, max_y);
+            return (mx.clamp(min_x, max_x), my);
+        }
     }
 
     // Tight horizontal screen fallback: try placing directly above the cat
@@ -3072,6 +3099,232 @@ async fn open_wardrobe_window(
     }
     let _ = app.emit("kuro-wardrobe-opened", ());
     Ok(())
+}
+
+const PIANO_MENU_LOGICAL_W: f64 = 362.0;
+
+fn piano_menu_geometry(app: &AppHandle) -> Option<(i32, i32, f64, f64, u32, u32)> {
+    let (pet_rect, work_area, sf) = current_pet_rect_and_monitor(app)?;
+    let mon_logical_h = work_area.3 as f64 / sf.max(0.5);
+    let logical_w = PIANO_MENU_LOGICAL_W;
+    let logical_h = (mon_logical_h - 32.0).clamp(390.0, 512.0);
+    let mw = (logical_w * sf).round() as i32;
+    let mh = (logical_h * sf).round() as i32;
+    let gap = (12.0 * sf).round() as i32;
+    let pad = (10.0 * sf).round() as i32;
+    let (mx, my) =
+        compute_side_menu_pos_preferring(pet_rect, work_area, (mw, mh), gap, pad, true);
+    Some((
+        mx,
+        my,
+        logical_w,
+        logical_h,
+        mw.max(1) as u32,
+        mh.max(1) as u32,
+    ))
+}
+
+fn close_piano_menu_inner(app: &AppHandle) {
+    app.state::<AppState>()
+        .piano_menu_open
+        .store(false, Ordering::Release);
+    if let Some(piano_win) = app.get_webview_window("piano-menu") {
+        let _ = piano_win.hide();
+    }
+    #[cfg(target_os = "macos")]
+    macos_window::on_menu_closed(app);
+}
+
+fn reposition_piano_menu_if_open(app: &AppHandle) {
+    if !app.state::<AppState>().piano_menu_open.load(Ordering::Acquire) {
+        return;
+    }
+    let Some(piano_win) = app.get_webview_window("piano-menu") else {
+        return;
+    };
+    if !piano_win.is_visible().unwrap_or(false) {
+        return;
+    }
+    let Some((mx, my, lw, lh, phys_w, phys_h)) = piano_menu_geometry(app) else {
+        return;
+    };
+    #[cfg(windows)]
+    let _ = (lw, lh);
+    #[cfg(not(windows))]
+    let _ = (phys_w, phys_h);
+
+    let needs_move = match piano_win.outer_position() {
+        Ok(cur) => (cur.x - mx).abs() > 1 || (cur.y - my).abs() > 1,
+        Err(_) => true,
+    };
+    #[cfg(windows)]
+    let needs_resize = match piano_win.outer_size() {
+        Ok(sz) => {
+            (sz.width as i32 - phys_w as i32).abs() > 2
+                || (sz.height as i32 - phys_h as i32).abs() > 2
+        }
+        Err(_) => true,
+    };
+    #[cfg(not(windows))]
+    let needs_resize = true;
+
+    if needs_move {
+        let _ = piano_win.set_position(PhysicalPosition::new(mx, my));
+    }
+    if needs_resize {
+        #[cfg(windows)]
+        let _ = piano_win.set_size(Size::Physical(tauri::PhysicalSize::new(phys_w, phys_h)));
+        #[cfg(not(windows))]
+        let _ = piano_win.set_size(Size::Logical(LogicalSize::new(lw, lh)));
+        let _ = piano_win.set_position(PhysicalPosition::new(mx, my));
+    }
+}
+
+#[tauri::command]
+async fn open_piano_menu(app: AppHandle) -> Result<bool, String> {
+    let Some((mx, my, lw, lh, phys_w, phys_h)) = piano_menu_geometry(&app) else {
+        return Err("piano_menu_geometry returned None".into());
+    };
+    #[cfg(not(windows))]
+    let _ = (phys_w, phys_h);
+
+    struct ResetFlag(Arc<AtomicBool>);
+    impl Drop for ResetFlag {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+
+    let piano_win = if let Some(existing) = app.get_webview_window("piano-menu") {
+        existing
+    } else {
+        let creating_flag = app.state::<AppState>().piano_menu_creating.clone();
+        if creating_flag
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Ok(true);
+        }
+        let _reset_guard = ResetFlag(creating_flag);
+
+        if let Some(existing) = app.get_webview_window("piano-menu") {
+            existing
+        } else {
+            #[cfg(windows)]
+            let use_transparent = !win_needs_win7_ulw();
+            #[cfg(not(windows))]
+            let use_transparent = true;
+
+            let created = match tauri::WebviewWindowBuilder::new(
+                &app,
+                "piano-menu",
+                tauri::WebviewUrl::App("piano-menu.html".into()),
+            )
+            .title("KuroCat Piano Hall")
+            .inner_size(lw, lh)
+            .decorations(false)
+            .resizable(false)
+            .transparent(use_transparent)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible(false)
+            .additional_browser_args(WEBVIEW_BROWSER_ARGS)
+            .build()
+            {
+                Ok(w) => {
+                    #[cfg(windows)]
+                    win_apply_webview_low_memory(&w);
+                    #[cfg(target_os = "macos")]
+                    macos_window::apply_webview_low_memory(&w);
+                    #[cfg(target_os = "linux")]
+                    linux_webview::apply_low_memory(&w);
+                    w
+                }
+                Err(err) => {
+                    eprintln!(
+                        "[kurocat] open_piano_menu: failed to build piano-menu window: {err}"
+                    );
+                    return Err(err.to_string());
+                }
+            };
+
+            let app_ev = app.clone();
+            created.on_window_event(move |event| match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let handle = app_ev.clone();
+                    let _ = app_ev.run_on_main_thread(move || {
+                        close_piano_menu_inner(&handle);
+                        let _ = handle.emit("kuro-piano-panel-closed", ());
+                    });
+                }
+                tauri::WindowEvent::Destroyed => {
+                    app_ev
+                        .state::<AppState>()
+                        .piano_menu_open
+                        .store(false, Ordering::Release);
+                    if !APP_SHUTTING_DOWN.load(Ordering::Acquire) {
+                        let _ = app_ev.emit("kuro-piano-panel-closed", ());
+                    }
+                }
+                _ => {}
+            });
+            created
+        }
+    };
+
+    app.state::<AppState>()
+        .piano_menu_open
+        .store(true, Ordering::Release);
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = piano_win.set_size(Size::Logical(LogicalSize::new(lw, lh)));
+        let _ = piano_win.set_position(PhysicalPosition::new(mx, my));
+        macos_window::present_menu_window(&app, &piano_win, None);
+    }
+    #[cfg(windows)]
+    {
+        let _ = piano_win.set_position(PhysicalPosition::new(mx, my));
+        let _ = piano_win.set_size(Size::Physical(tauri::PhysicalSize::new(phys_w, phys_h)));
+        let _ = piano_win.set_position(PhysicalPosition::new(mx, my));
+        let _ = piano_win.set_always_on_top(true);
+        let _ = piano_win.show();
+        let _ = piano_win.set_focus();
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = piano_win.set_size(Size::Logical(LogicalSize::new(lw, lh)));
+        let _ = piano_win.set_position(PhysicalPosition::new(mx, my));
+        let _ = piano_win.set_always_on_top(true);
+        let _ = piano_win.show();
+        let _ = piano_win.set_focus();
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+fn close_piano_menu(app: AppHandle) {
+    close_piano_menu_inner(&app);
+    let _ = app.emit("kuro-piano-panel-closed", ());
+}
+
+#[tauri::command]
+fn reposition_piano_menu(app: AppHandle) {
+    reposition_piano_menu_if_open(&app);
+}
+
+#[tauri::command]
+fn piano_list_scores() -> piano_scores::PianoScoreStore {
+    piano_scores::load_piano_score_store()
+}
+
+#[tauri::command]
+fn piano_delete_score(app: AppHandle, id: String) -> Result<piano_scores::PianoScoreStore, String> {
+    let store = piano_scores::delete_piano_score(&id)?;
+    let _ = app.emit("kuro-piano-scores-updated", &store);
+    Ok(store)
 }
 
 #[tauri::command]
@@ -4012,26 +4265,19 @@ async fn fishing_command_from_menu(app: AppHandle, cmd: serde_json::Value) {
     let _ = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let action = cmd.get("action").and_then(|v| v.as_str());
-        if matches!(action, Some("start" | "feed-treat" | "summon-test")) {
+        if matches!(
+            action,
+            Some("start" | "feed-treat" | "summon-test" | "cafe-start" | "piano-start")
+        ) {
             close_context_menu_inner(&app);
             if !state.paused_guard.load(Ordering::Relaxed) {
                 set_pet_visible(&app, true);
             }
             handover_stage::cancel(&app);
         }
-        match action {
-            Some("start") => {
-                state.fishing_active.store(true, Ordering::Release);
-            }
-            Some("stop") => {
-                state.fishing_active.store(false, Ordering::Release);
-                #[cfg(windows)]
-                if win_needs_win7_ulw() {
-                    win7_layered::release_fishing_capture();
-                }
-            }
-            _ => {}
-        }
+        // Note: `state.fishing_active` is solely controlled by the frontend's unified
+        // `syncExclusiveSceneActiveToBackend()` via `set_fishing_active`, preventing stuck
+        // click-through flags on early bailouts and cross-mode clobbering across Piano/Fishing/Cafe.
         let _ = app.emit("kuro-fishing-cmd", cmd);
     })
     .await;
@@ -6200,6 +6446,8 @@ pub fn reload_and_emit_all(app: &AppHandle) {
         let _ = app.emit("kuro-wardrobe", w_snap);
     }
     let _ = app.emit("kuro-settings", disk_settings);
+    let p_store = piano_scores::load_piano_score_store();
+    let _ = app.emit("kuro-piano-scores-updated", &p_store);
 }
 
 fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {
@@ -6219,12 +6467,14 @@ fn start_storage_watcher(app: AppHandle) {
     std::thread::spawn(move || {
         let c_path = cats_path();
         let s_path = config_path();
+        let p_path = piano_scores::piano_scores_path();
         #[cfg(unix)]
         let wake_path = config::app_data_dir().join("kurocat.wake");
         #[cfg(unix)]
         let mut last_wake_m = file_mtime(&wake_path);
         let mut last_cats_m = file_mtime(&c_path);
         let mut last_settings_m = file_mtime(&s_path);
+        let mut last_piano_m = file_mtime(&p_path);
 
         loop {
             std::thread::sleep(Duration::from_millis(400));
@@ -6242,9 +6492,11 @@ fn start_storage_watcher(app: AppHandle) {
             }
             let cur_c = file_mtime(&c_path);
             let cur_s = file_mtime(&s_path);
-            if cur_c != last_cats_m || cur_s != last_settings_m {
+            let cur_p = file_mtime(&p_path);
+            if cur_c != last_cats_m || cur_s != last_settings_m || cur_p != last_piano_m {
                 last_cats_m = cur_c;
                 last_settings_m = cur_s;
+                last_piano_m = cur_p;
                 reload_and_emit_all(&app);
             }
         }
@@ -10908,6 +11160,8 @@ pub fn run() {
             menu_anchor_tray: Arc::new(AtomicBool::new(false)),
             tail_picker_bounds: Arc::new(Mutex::new(None)),
             menu_creating,
+            piano_menu_open: Arc::new(AtomicBool::new(false)),
+            piano_menu_creating: Arc::new(AtomicBool::new(false)),
             wardrobe_creating: Arc::new(AtomicBool::new(false)),
             wardrobe_keep_open: Arc::new(AtomicBool::new(false)),
             live_creating: Arc::new(AtomicBool::new(false)),
@@ -11430,6 +11684,11 @@ pub fn run() {
             set_autostart_mode,
             open_context_menu,
             close_context_menu,
+            open_piano_menu,
+            close_piano_menu,
+            reposition_piano_menu,
+            piano_list_scores,
+            piano_delete_score,
             open_wardrobe_window,
             close_wardrobe_window,
             get_wardrobe_state,

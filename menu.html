@@ -765,6 +765,71 @@
               </div>
               </div>
             </section>
+
+            <!-- Hero Row 2: Built-in Default Concert Grand Piano -->
+            <div class="interact-mode-tile" id="tile-mode-piano">
+              <button
+                class="interact-tile-main"
+                id="btn-tile-piano"
+                data-action="toggle-piano"
+                type="button"
+                aria-pressed="false"
+              >
+                <span class="interact-tile-icon" aria-hidden="true">🎹</span>
+                <span class="interact-tile-text">
+                  <span class="interact-tile-title" id="tile-piano-title">猫猫钢琴厅</span>
+                  <span class="interact-tile-sub" id="tile-piano-sub">3D 三角钢琴</span>
+                </span>
+              </button>
+              <button
+                class="interact-tile-gear"
+                data-collapse-toggle="piano"
+                type="button"
+                aria-expanded="false"
+                data-i18n-title="menu.tile_settings_title"
+                title="展开详细设置"
+                aria-label="Piano options"
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 9l6 6 6-6"></path>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Drawer 3: Built-in Default Concert Grand Piano Options -->
+            <section class="menu-card collapsible-section interact-inline-drawer is-collapsed" id="piano-card" data-collapse-card="piano">
+              <button
+                class="card-head section-collapse-head"
+                data-collapse-toggle="piano"
+                type="button"
+                aria-expanded="false"
+                data-i18n-title="menu.section_toggle_title"
+                title="展开 / 折叠"
+              >
+                <span class="card-title-group">
+                  <span class="card-title" id="piano-card-title">🎹 猫猫钢琴厅</span>
+                  <span class="inline-skill-code-tag" id="piano-builtin-badge">内置默认技能 · 不可卸载</span>
+                </span>
+                <span class="card-head-right">
+                  <svg class="section-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 9l6 6 6-6"></path>
+                  </svg>
+                </span>
+              </button>
+              <div class="section-collapse-body">
+                <div class="inline-skill-drawer-actions">
+                  <button
+                    type="button"
+                    class="inline-skill-drawer-open-btn"
+                    id="btn-piano-open-guide"
+                    data-action="open-piano-guide"
+                  >
+                    <span id="piano-guide-btn-label">演奏指南与玩法说明</span>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>
+                  </button>
+                </div>
+              </div>
+            </section>
           </div>
 
           <!-- Installed Skills Tiles (auto-hidden when 0 skills installed; matches Fishing/Treat tile UI) -->
