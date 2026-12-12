@@ -23,9 +23,18 @@ import {
   type PianoPanelCommand,
   type PianoPanelStatePayload,
 } from './pianoMenuTypes';
+import {
+  PIANO_HISTORY_CHANGED_EVENT,
+  clearPianoHistory,
+  deletePianoHistory,
+  formatHistoryTime,
+  listPianoHistory,
+  type PianoHistoryRecord,
+} from './pianoHistory';
 
 type CatalogCategoryFilter = 'all' | BuiltinPieceEntry['category'] | 'custom';
-type MainPanelTab = 'songs' | 'ai' | 'stage';
+type MainPanelTab = 'songs' | 'ai' | 'stage' | 'history';
+type HistoryFilter = 'all' | 'current' | 'best';
 
 const isTauriRuntime =
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -127,6 +136,12 @@ const countBadgeEl = document.getElementById('pm-count-badge') as HTMLSpanElemen
 const navSongsEl = document.getElementById('pm-nav-songs') as HTMLButtonElement;
 const navAiEl = document.getElementById('pm-nav-ai') as HTMLButtonElement;
 const navStageEl = document.getElementById('pm-nav-stage') as HTMLButtonElement;
+const navHistoryEl = document.getElementById('pm-nav-history') as HTMLButtonElement;
+const viewHistoryEl = document.getElementById('pm-view-history') as HTMLDivElement;
+const histSummaryEl = document.getElementById('pm-hist-summary') as HTMLDivElement;
+const histFiltersEl = document.getElementById('pm-hist-filters') as HTMLDivElement;
+const histListEl = document.getElementById('pm-hist-list') as HTMLDivElement;
+const histClearEl = document.getElementById('pm-hist-clear') as HTMLButtonElement;
 const closeBtnEl = document.getElementById('pm-close-btn') as HTMLButtonElement;
 const hintEl = document.getElementById('pm-hint') as HTMLDivElement;
 const shellEl = document.querySelector<HTMLDivElement>('.kc-pm-shell');
@@ -278,9 +293,29 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+/**
+ * Picking a song / switching mode / tweaking rhythm options from this panel must NOT leave the
+ * panel holding OS foreground in keyboard-driven modes (Rhythm / Free play): otherwise the pet's
+ * global D/F/J/K and pet clicks stop responding until the user clicks the desktop. Hand focus back.
+ */
+function shouldReleaseFocusAfter(cmd: PianoPanelCommand): boolean {
+  const targetMode = cmd.type === 'set-mode' ? cmd.mode : state.mode;
+  if (targetMode !== 'rhythm' && targetMode !== 'free') return false;
+  return cmd.type === 'select-piece' || cmd.type === 'set-mode' || cmd.type.startsWith('rhythm-');
+}
+
 function emitCmd(cmd: PianoPanelCommand): void {
   if (!isTauriRuntime) return;
   void emit(PIANO_PANEL_CMD_EVENT, cmd).catch(() => {});
+  if (shouldReleaseFocusAfter(cmd)) {
+    // Let the click finish (button :active / row highlight) before releasing foreground.
+    window.setTimeout(() => {
+      const ae = document.activeElement;
+      if (ae instanceof HTMLInputElement || ae instanceof HTMLTextAreaElement) return;
+      if (ae instanceof HTMLElement) ae.blur();
+      void invoke('release_piano_menu_focus').catch(() => {});
+    }, 60);
+  }
 }
 
 function closePanel(): void {
@@ -350,6 +385,9 @@ function setMainTab(next: MainPanelTab): void {
   if (next === 'ai') {
     dismissAiGuide();
   }
+  if (next === 'history') {
+    void loadHistory();
+  }
   if (next !== 'songs' && isEditMode) {
     isEditMode = false;
     renderHeader();
@@ -377,6 +415,7 @@ function renderNavTabs(): void {
   navSongsEl.textContent = zh ? '🎵 曲库' : '🎵 Songs';
   navAiEl.textContent = zh ? '✨ AI教歌' : '✨ AI';
   navStageEl.textContent = zh ? '⚙️ 舞台' : '⚙️ Stage';
+  navHistoryEl.textContent = zh ? '🏆 战绩' : '🏆 Records';
 
   const setActive = (el: HTMLButtonElement, active: boolean) => {
     el.classList.toggle('active', active);
@@ -385,11 +424,175 @@ function renderNavTabs(): void {
   setActive(navSongsEl, activeMainTab === 'songs');
   setActive(navAiEl, activeMainTab === 'ai');
   setActive(navStageEl, activeMainTab === 'stage');
+  setActive(navHistoryEl, activeMainTab === 'history');
 
   viewSongsEl.classList.toggle('hidden', activeMainTab !== 'songs');
   viewAiEl.classList.toggle('hidden', activeMainTab !== 'ai');
   viewStageEl.classList.toggle('hidden', activeMainTab !== 'stage');
+  viewHistoryEl.classList.toggle('hidden', activeMainTab !== 'history');
   syncAiGuideBubble();
+}
+
+// ---------------------------------------------------------------------------
+// 🏆 历史战绩 (Rhythm play history — text stats only, no images stored)
+// ---------------------------------------------------------------------------
+let historyRecords: PianoHistoryRecord[] = [];
+let historyFilter: HistoryFilter = 'all';
+let historyClearConfirmUntil = 0;
+let historyLoadSeq = 0;
+
+const GRADE_RANK: Record<string, number> = { 'S+': 5, S: 4, A: 3, B: 2, C: 1 };
+
+async function loadHistory(): Promise<void> {
+  const seq = ++historyLoadSeq;
+  const list = await listPianoHistory();
+  if (seq !== historyLoadSeq) return;
+  historyRecords = list;
+  renderHistory();
+}
+
+function historyChipText(r: PianoHistoryRecord, zh: boolean): string {
+  const lanes = r.laneCount === 2 ? (zh ? '2K卷轴' : '2K') : `${r.laneCount}K`;
+  const diff = shortDifficultyChip((r.difficulty as RhythmDifficulty) || 'easy', zh).replace(/^\S+\s/, '');
+  const clip = r.isClipped ? (zh ? '精华' : 'Short') : zh ? '完整' : 'Full';
+  const fc = r.fullCombo ? ' · ✨FC' : '';
+  const unfinished =
+    r.finished === false ? (zh ? ` · ⏸未完成 ${Math.round(r.progress * 100)}%` : ` · ⏸${Math.round(r.progress * 100)}%`) : '';
+  return `${lanes} · ${diff} · ${clip} · ${Math.round(r.score).toLocaleString()}${zh ? '分' : ''}${fc}${unfinished}`;
+}
+
+function renderHistory(): void {
+  const zh = isZh();
+  const all = historyRecords;
+
+  // Summary strip
+  const plays = all.length;
+  const bestGrade = all.reduce<string>((g, r) => ((GRADE_RANK[r.grade] ?? 0) > (GRADE_RANK[g] ?? 0) ? r.grade : g), '—');
+  const avgAcc = plays ? all.reduce((s, r) => s + r.accuracy, 0) / plays : 0;
+  const fcCount = all.filter((r) => r.fullCombo).length;
+  const stats: Array<[string, string]> = [
+    [String(plays), zh ? '总局数' : 'Plays'],
+    [bestGrade, zh ? '最高评级' : 'Top Grade'],
+    [plays ? `${avgAcc.toFixed(1)}%` : '—', zh ? '平均准度' : 'Avg Acc'],
+    [String(fcCount), zh ? '全连 FC' : 'Full Combo'],
+  ];
+  histSummaryEl.innerHTML = '';
+  for (const [val, lbl] of stats) {
+    const cell = document.createElement('div');
+    cell.className = 'kc-pm-hist-stat';
+    const b = document.createElement('b');
+    b.textContent = val;
+    const s = document.createElement('span');
+    s.textContent = lbl;
+    cell.append(b, s);
+    histSummaryEl.appendChild(cell);
+  }
+
+  // Filters
+  const filters: Array<[HistoryFilter, string]> = [
+    ['all', zh ? '全部' : 'All'],
+    ['current', zh ? '当前曲目' : 'This Song'],
+    ['best', zh ? '🏆 个人最佳' : '🏆 Bests'],
+  ];
+  histFiltersEl.innerHTML = '';
+  for (const [id, label] of filters) {
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'kc-pm-cat-pill' + (historyFilter === id ? ' active' : '');
+    pill.textContent = label;
+    pill.addEventListener('click', () => {
+      historyFilter = id;
+      renderHistory();
+    });
+    histFiltersEl.appendChild(pill);
+  }
+
+  const confirming = Date.now() < historyClearConfirmUntil;
+  histClearEl.textContent = confirming ? (zh ? '确认清空？' : 'Confirm?') : zh ? '清空' : 'Clear';
+  histClearEl.classList.toggle('confirm', confirming);
+  histClearEl.disabled = plays === 0;
+
+  // List
+  const shown = all.filter((r) =>
+    historyFilter === 'current' ? r.pieceKey === state.pieceKey : historyFilter === 'best' ? r.isBest : true,
+  );
+  histListEl.innerHTML = '';
+  if (!shown.length) {
+    const empty = document.createElement('div');
+    empty.className = 'kc-pm-empty';
+    empty.textContent = plays
+      ? zh
+        ? '这个筛选下还没有战绩'
+        : 'No records for this filter'
+      : zh
+        ? '还没有战绩～切到「🎮 音游」开始打就会自动记录，没打完也会记（只存成绩，不存图片）'
+        : 'No records yet — play in 🎮 Rhythm mode; unfinished runs count too (stats only, no images)';
+    histListEl.appendChild(empty);
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const r of shown) {
+    const row = document.createElement('div');
+    row.className = 'kc-pm-piece-item kc-pm-hist-item';
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    row.title = zh ? '查看战绩卡 / 生成战绩图' : 'Open result card / poster';
+
+    const grade = document.createElement('span');
+    grade.className = `kc-pm-hist-grade g-${r.grade.replace('+', 'plus').toLowerCase()}`;
+    grade.textContent = r.grade || '—';
+
+    const info = document.createElement('div');
+    info.className = 'kc-pm-track-info';
+    const name = document.createElement('div');
+    name.className = 'kc-pm-piece-name';
+    name.textContent = r.pieceTitle || r.pieceKey;
+    if (r.isBest) {
+      const best = document.createElement('span');
+      best.className = 'kc-pm-hist-best';
+      best.textContent = zh ? '🏆 最佳' : '🏆 Best';
+      name.appendChild(best);
+    }
+    const sub = document.createElement('div');
+    sub.className = 'kc-pm-piece-sub';
+    sub.textContent = historyChipText(r, zh);
+    info.append(name, sub);
+
+    const right = document.createElement('div');
+    right.className = 'kc-pm-hist-right';
+    const acc = document.createElement('span');
+    acc.className = 'kc-pm-hist-acc';
+    acc.textContent = `${r.accuracy.toFixed(1)}%`;
+    const time = document.createElement('span');
+    time.className = 'kc-pm-hist-time';
+    time.textContent = formatHistoryTime(r.playedAt, zh);
+    right.append(acc, time);
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'kc-pm-hist-del';
+    del.textContent = '✕';
+    del.title = zh ? '删除这条战绩' : 'Delete this record';
+    del.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      historyRecords = historyRecords.filter((x) => x.id !== r.id);
+      renderHistory();
+      void deletePianoHistory(r.id).then(() => loadHistory());
+    });
+
+    const open = () => emitCmd({ type: 'open-history', record: r });
+    row.addEventListener('click', open);
+    row.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        open();
+      }
+    });
+    row.append(grade, info, right, del);
+    frag.appendChild(row);
+  }
+  histListEl.appendChild(frag);
 }
 
 function renderHeader(): void {
@@ -949,6 +1152,7 @@ function renderAll(): void {
   syncSearchPlaceholder();
   renderPieceGrid(false);
   renderFooter();
+  if (activeMainTab === 'history') renderHistory();
 }
 
 function applyIncomingState(payload: PianoPanelStatePayload): void {
@@ -1068,6 +1272,22 @@ function bindEvents(): void {
   navSongsEl.addEventListener('click', () => setMainTab('songs'));
   navAiEl.addEventListener('click', () => setMainTab('ai'));
   navStageEl.addEventListener('click', () => setMainTab('stage'));
+  navHistoryEl.addEventListener('click', () => setMainTab('history'));
+  histClearEl.addEventListener('click', () => {
+    if (!historyRecords.length) return;
+    if (Date.now() < historyClearConfirmUntil) {
+      historyClearConfirmUntil = 0;
+      historyRecords = [];
+      renderHistory();
+      void clearPianoHistory().then(() => loadHistory());
+      return;
+    }
+    historyClearConfirmUntil = Date.now() + 3000;
+    renderHistory();
+    window.setTimeout(() => {
+      if (activeMainTab === 'history') renderHistory();
+    }, 3100);
+  });
 
   aiGuideMainEl?.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -1379,6 +1599,9 @@ async function init(): Promise<void> {
       isEditMode = false;
       isVolDragging = false;
       flushVolumeEmit();
+    }),
+    listen(PIANO_HISTORY_CHANGED_EVENT, () => {
+      if (activeMainTab === 'history') void loadHistory();
     }),
   ]);
 

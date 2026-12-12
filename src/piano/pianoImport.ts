@@ -68,7 +68,7 @@ export const AGENT_AUTOTEACH_PROMPT = `请帮我用 KuroCat 内置 MCP（http://
    - ① **华语流行歌**：优先查开源学术集 POP909：请求 \`https://api.github.com/repos/music-x-lab/POP909-Dataset/contents/POP909/index.xlsx\` 解 Base64 查歌名对应 song_id，再请求 \`.../contents/POP909/{id}/{id}.mid\` 直接拿到 Base64。
    - ② **古典钢琴曲**：优先查开源古典数据集 \`https://api.github.com/repos/cheriell/ClassicalPianoMIDI-dataset/git/trees/HEAD?recursive=1\`（337 首经典古典，再按路径调 \`.../contents/{path}\` 拿 Base64），或顺手查免登录快站 mfiles.co.uk。
    - ③ **其他未命中歌曲**：直接调 \`https://api.github.com/search/repositories?q=<歌名或作曲家>+piano+midi&sort=stars&per_page=8\` 找公开 MIDI 仓，拉 \`/git/trees/HEAD?recursive=1\`（跳过超大/截断仓）本地筛文件名，再用 Contents API 拿 Base64；也可顺手查 bitmidi.com。
-   - ④ **验真与直推**：解码校验前 4 字节为 MThd 且体积 > 500 字节后，直接调 learn_piano_song(midiBase64=... 或 midiPath=..., title="歌名", composer="原唱/作曲 · 原版钢琴 MIDI", playNow=true)。
+   - ④ **验真与直推**：解码校验前 4 字节为 MThd 且体积 > 500 字节后，直接调 learn_piano_song(midiBase64=... 或 midiPath=..., title="纯净歌名", composer="原唱或作曲家", playNow=true)（title 与 composer 会直接印在音游 9:16 战绩海报上：title 只填纯净曲名，composer 只填歌手或作曲家名如 "周杰伦" / "肖邦"，不要带 .mid、POP909 #编号 或「原版钢琴 MIDI」等技术后缀）。
    - **60 秒止损 & 宁缺毋滥铁律**：若以上快查总计 60 秒内仍找不到免登录 .mid（如 MidiShow 403 需登录），**立即止损并把下载页链接发我（我手动拖进钢琴厅即可）**，严禁擅自用 kurocat-piano-v2 凭记忆脑补一首跑调假歌推给小猫！
 3. 原创/氛围曲才走路径 B · kurocat-piano-v2 JSON：
    - 仅当我让你「自由创作/写一首氛围小曲」，或我明确同意要「AI 简编版」时，才调 get_piano_score_schema 并推送 scoreJson。
@@ -93,13 +93,14 @@ export const AI_COMPOSER_PROMPT = `你现在是我的桌面宠物黑猫「KuroCa
 请只输出一个标准 \`\`\`json 代码块（不要写 // 注释或尾逗号，方便我直接粘贴进 KuroCat 钢琴厅）：
 - style 可选："waltz"（3/4 华尔兹）| "ballad"（4/4 抒情分解）| "arpeggio"（流动琶音）| "pop"（4/4 流行律动）| "musicbox"（八音盒）
 - bars 每项含 chord（或半小节切和弦用 chords:["Ebm7","Ab7"]）、mel（右手主旋律 [["音名或R休止", 拍数], ...]）、可选 dyn("pp"|"p"|"mp"|"mf"|"f")、rit(尾奏渐慢如 1.15)、bliss(true 让小猫陶醉闭眼)
+- title 只填纯净曲名，composer 只填原唱/作曲家或简短署名（不加冗长技术后缀，直接适配音游 9:16 战绩海报）；每 4～8 小节乐句收束处可加 bliss: true，让小猫陶醉闭眼并辅助音游智能分段
 
 格式示例：
 \`\`\`json
 {
   "format": "kurocat-piano-v2",
   "title": "窗台月色华尔兹",
-  "composer": "AI 教猫学会 · 治愈华尔兹",
+  "composer": "KuroCat AI 编曲",
   "bpm": 112,
   "timeSig": "3/4",
   "keySignature": "Db Major",
@@ -523,11 +524,11 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
   }
   const tpq = Math.max(1, division);
 
-  let tempoBpm = 108;
-  let tempoFound = false;
   let timeSig: '3/4' | '4/4' | '3/8' = '4/4';
   let trackTitle = '';
 
+  const rawTempoEvents: Array<{ tick: number; usPerBeat: number; seq: number }> = [];
+  let tempoSeq = 0;
   const allNotes: RawMidiNote[] = [];
 
   for (let trk = 0; trk < trackCount && cur.pos < cur.length; trk++) {
@@ -562,11 +563,14 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
         const metaType = cur.readU8();
         const metaLen = cur.readVlq();
         const metaStart = cur.pos;
-        if (metaType === 0x51 && metaLen === 3 && !tempoFound) {
+        if (metaType === 0x51 && metaLen === 3) {
           const usPerBeat = (cur.readU8() << 16) | (cur.readU8() << 8) | cur.readU8();
           if (usPerBeat > 0) {
-            tempoBpm = Math.max(45, Math.min(200, Math.round(60_000_000 / usPerBeat)));
-            tempoFound = true;
+            rawTempoEvents.push({
+              tick: absTick,
+              usPerBeat: Math.max(200_000, Math.min(3_000_000, usPerBeat)),
+              seq: tempoSeq++,
+            });
           }
         } else if (metaType === 0x58 && metaLen >= 2) {
           const num = cur.readU8();
@@ -633,6 +637,84 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
   // Sort chronologically and normalize start tick to 0
   allNotes.sort((a, b) => a.tick - b.tick || a.midi - b.midi);
   const firstTick = allNotes[0].tick;
+  const lastEndTick = allNotes.reduce((mx, n) => Math.max(mx, n.endTick), firstTick + tpq);
+
+  // Build piecewise-linear tempo map so expressive human MIDIs (e.g. POP909 rubato intros)
+  // convert exact real-time stepSec / durSec instead of locking to the first 0x51 event.
+  const tempoSegs: Array<{ tick: number; usPerBeat: number; cumSec: number }> = [];
+  if (rawTempoEvents.length === 0) {
+    tempoSegs.push({ tick: 0, usPerBeat: Math.round(60_000_000 / 108), cumSec: 0 });
+  } else {
+    rawTempoEvents.sort((a, b) => a.tick - b.tick || a.seq - b.seq);
+    const deduped: Array<{ tick: number; usPerBeat: number }> = [];
+    for (const ev of rawTempoEvents) {
+      const last = deduped[deduped.length - 1];
+      if (last && last.tick === ev.tick) {
+        last.usPerBeat = ev.usPerBeat;
+      } else {
+        deduped.push({ tick: ev.tick, usPerBeat: ev.usPerBeat });
+      }
+    }
+    if (deduped[0].tick > 0) {
+      deduped.unshift({ tick: 0, usPerBeat: 500_000 });
+    }
+    for (let k = 0; k < deduped.length; k++) {
+      const seg = deduped[k];
+      const cumSec =
+        k === 0
+          ? 0
+          : tempoSegs[k - 1].cumSec +
+            ((seg.tick - tempoSegs[k - 1].tick) / tpq) * (tempoSegs[k - 1].usPerBeat / 1_000_000);
+      tempoSegs.push({ tick: seg.tick, usPerBeat: seg.usPerBeat, cumSec });
+    }
+  }
+
+  const tickToSec = (absTick: number): number => {
+    const t = Math.max(0, absTick);
+    let lo = 0;
+    let hi = tempoSegs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (tempoSegs[mid].tick <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    const seg = tempoSegs[lo];
+    return seg.cumSec + ((t - seg.tick) / tpq) * (seg.usPerBeat / 1_000_000);
+  };
+
+  let tempoBpm = 108;
+  if (rawTempoEvents.length > 0) {
+    const weighted: Array<{ bpm: number; weightSec: number }> = [];
+    let totalWeight = 0;
+    for (let k = 0; k < tempoSegs.length; k++) {
+      const segStart = tempoSegs[k].tick;
+      const segEnd = k + 1 < tempoSegs.length ? tempoSegs[k + 1].tick : lastEndTick;
+      const ovStart = Math.max(firstTick, segStart);
+      const ovEnd = Math.min(lastEndTick, segEnd);
+      if (ovEnd > ovStart) {
+        const weightSec = ((ovEnd - ovStart) / tpq) * (tempoSegs[k].usPerBeat / 1_000_000);
+        weighted.push({ bpm: 60_000_000 / tempoSegs[k].usPerBeat, weightSec });
+        totalWeight += weightSec;
+      }
+    }
+    if (weighted.length > 0 && totalWeight > 0) {
+      weighted.sort((a, b) => a.bpm - b.bpm);
+      let acc = 0;
+      let picked = weighted[weighted.length - 1].bpm;
+      for (const entry of weighted) {
+        acc += entry.weightSec;
+        if (acc >= totalWeight * 0.5) {
+          picked = entry.bpm;
+          break;
+        }
+      }
+      tempoBpm = Math.max(45, Math.min(200, Math.round(picked)));
+    } else {
+      const lastSeg = tempoSegs[tempoSegs.length - 1];
+      tempoBpm = Math.max(45, Math.min(200, Math.round(60_000_000 / lastSeg.usPerBeat)));
+    }
+  }
+  const secPerBeat = 60 / tempoBpm;
 
   // Group simultaneous notes within 0.045 beats into clean chords
   const chordEpsTicks = Math.max(1, Math.round(tpq * 0.045));
@@ -672,8 +754,11 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
 
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
-    const nextTick = i + 1 < groups.length ? groups[i + 1].tick : g.tick + tpq;
-    const beats = Math.max(0.125, Math.min(4.0, (nextTick - g.tick) / tpq));
+    const curAbsTick = firstTick + g.tick;
+    const nextAbsTick = i + 1 < groups.length ? firstTick + groups[i + 1].tick : curAbsTick + tpq;
+    const rawStepSec = tickToSec(nextAbsTick) - tickToSec(curAbsTick);
+    const stepSec = Math.max(0.012, Math.min(4.5, rawStepSec));
+    const beats = Math.max(0.05, Math.min(8.0, stepSec / secPerBeat));
 
     // Deduplicate identical 88-key MIDI pitches inside the same chord step (preserving full bass & treble harmonies!)
     const seen = new Set<number>();
@@ -690,12 +775,15 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
           : rn.midi < 60
             ? 'L'
             : 'R';
-      const durBeats = Math.max(0.2, Math.min(4.5, (rn.endTick - rn.tick) / tpq));
+      const rawDurSec = tickToSec(rn.endTick) - tickToSec(rn.tick);
+      const durSec = Math.max(0.08, Math.min(4.5, rawDurSec));
+      const durBeats = Math.max(0.15, Math.min(8.0, durSec / secPerBeat));
       notes.push({
         midi: clamped,
         hand,
         vel: Math.max(0.45, Math.min(0.95, rn.vel * (hand === 'L' ? 0.85 : 1.0))),
         durBeats,
+        durSec,
       });
     }
     // Enforce zero hand crossings (max(LH) <= min(RH)) so cat arms never cross awkwardly!
@@ -713,11 +801,13 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
     );
     rollingHarmony = harmonyMidis;
 
+    const maxDurSec = notes.reduce((mx, n) => Math.max(mx, n.durSec ?? 0), 0);
     steps.push({
       beats,
+      stepSec,
       notes,
       harmonyMidis,
-      phraseEnd: beats >= 1.5,
+      phraseEnd: stepSec >= 0.75 || beats >= 1.5 || maxDurSec >= 1.85,
     });
   }
 
@@ -730,7 +820,7 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
     customId,
     sourceKind: 'midi',
     title,
-    composer: `本地 MIDI · ${tempoBpm} BPM · ${steps.length} 步`,
+    composer: `本地 MIDI · ${tempoBpm} BPM`,
     tempoBpm,
     timeSig,
     keySignature: 'MIDI',

@@ -206,6 +206,17 @@ fn extract_json_from_text(raw: &str) -> &str {
     trimmed
 }
 
+fn strip_score_file_extension(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    for ext in [".kcscore.json", ".midi", ".mid", ".json"] {
+        if lower.ends_with(ext) && trimmed.len() > ext.len() {
+            return trimmed[..trimmed.len() - ext.len()].trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 pub fn learn_piano_song_from_mcp(args: &Value) -> Result<(StoredPianoScore, usize, bool), String> {
     let play_now = args
         .get("playNow")
@@ -216,7 +227,7 @@ pub fn learn_piano_song_from_mcp(args: &Value) -> Result<(StoredPianoScore, usiz
     let title_override = args
         .get("title")
         .and_then(|v| v.as_str())
-        .map(|s| s.trim().chars().take(48).collect::<String>())
+        .map(|s| strip_score_file_extension(s).chars().take(48).collect::<String>())
         .filter(|s| !s.is_empty());
 
     let composer_override = args
@@ -360,7 +371,7 @@ pub fn learn_piano_song_from_mcp(args: &Value) -> Result<(StoredPianoScore, usiz
         );
     };
 
-    let final_title = title_override.unwrap_or(derived_title);
+    let final_title = strip_score_file_extension(&title_override.unwrap_or(derived_title));
     let final_composer = composer_override.unwrap_or(derived_composer);
     let score_id = sanitize_score_id(&final_title);
 
@@ -396,14 +407,15 @@ pub fn piano_score_schema_guide() -> Value {
         "summary": "Teach the live KuroCat desktop pet new piano songs via learn_piano_song. For existing famous songs, ONLY use Path A (a real Standard MIDI .mid file); do NOT silently push a memory-fabricated v2 JSON if no free .mid is found. Path B (kurocat-piano-v2 JSON) is for original compositions or when the user explicitly asks for an AI arrangement.",
         "httpDirectHint": "POST http://127.0.0.1:27420/mcp accepts stateless JSON-RPC 2.0 tools/call directly (no repeated initialize/tools/list handshake required).",
         "priorityRule": "Existing/famous songs => Path A (real .mid) ONLY. If no free .mid is found, report the link (e.g. MidiShow/MuseScore) so the user can drag the .mid into Piano Hall rather than pushing an out-of-tune fabricated JSON.",
+        "rhythmAdaptation": "All songs pushed via learn_piano_song (both .mid with multi-tempo 0x51 maps and kurocat-piano-v2 JSON) automatically compile into 2K/4K/6K Rhythm Mode charts across 4 difficulties with ~65s phrase-aligned highlight slicing and 9:16 Result Posters — no extra rhythm chart fields are needed.",
         "pathA_realMidi": {
             "when": "Mandatory for existing pop/classical/anime songs (strict <=8s per-request timeout, <=60s total budget).",
             "how": [
                 "Prefer https://api.github.com with a User-Agent header (no token needed, Contents API returns Base64 directly; avoid raw.githubusercontent.com which often resets connections and avoid web search site:github.com).",
-                "Chinese pop songs: query open academic dataset POP909 directly: GET https://api.github.com/repos/music-x-lab/POP909-Dataset/contents/POP909/index.xlsx -> base64-decode (zip/xlsx) to find song_id -> GET .../contents/POP909/{id}/{id}.mid -> pass its base64 content directly to learn_piano_song(midiBase64=..., title=..., playNow=true).",
+                "Chinese pop songs: query open academic dataset POP909 directly: GET https://api.github.com/repos/music-x-lab/POP909-Dataset/contents/POP909/index.xlsx -> base64-decode (zip/xlsx) to find song_id -> GET .../contents/POP909/{id}/{id}.mid -> pass its base64 content directly to learn_piano_song(midiBase64=..., title=..., composer=..., playNow=true).",
                 "Classical piano pieces: query open classical corpus GET https://api.github.com/repos/cheriell/ClassicalPianoMIDI-dataset/git/trees/HEAD?recursive=1 (337 pieces) -> fetch .../contents/{path} Base64, or check fast no-login sites like mfiles.co.uk.",
                 "Other songs: search open MIDI repos via https://api.github.com/search/repositories?q=<query>+piano+midi&sort=stars&per_page=8 -> fetch /git/trees/HEAD?recursive=1 -> fetch .../contents/{path} Base64, or check bitmidi.com.",
-                "Always verify decoded bytes start with 'MThd' and length > 500 bytes before calling learn_piano_song(midiBase64=... or midiPath=..., playNow=true)."
+                "Always verify decoded bytes start with 'MThd' and length > 500 bytes before calling learn_piano_song(midiBase64=... or midiPath=..., title='Clean Song Title', composer='Artist or Composer', playNow=true). Keep title and composer clean (no '.mid', 'POP909 #xxx', or '原版钢琴 MIDI' suffixes) because they print directly on the 9:16 Rhythm Result Poster."
             ]
         },
         "antiPatterns": [
@@ -421,7 +433,7 @@ pub fn piano_score_schema_guide() -> Value {
             "example": {
                 "format": "kurocat-piano-v2",
                 "title": "窗台月色华尔兹",
-                "composer": "AI 教猫学会",
+                "composer": "KuroCat AI 编曲",
                 "bpm": 112,
                 "timeSig": "3/4",
                 "keySignature": "Db Major",

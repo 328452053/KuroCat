@@ -2625,8 +2625,8 @@ fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "title": { "type": "string", "description": "Song title shown in the piano repertoire." },
-                    "composer": { "type": "string", "description": "Optional composer / arrangement subtitle." },
+                    "title": { "type": "string", "description": "Clean song title shown in the piano repertoire and 9:16 Rhythm Result Poster (e.g. '红尘客栈', without '.mid' or dataset tags)." },
+                    "composer": { "type": "string", "description": "Clean artist or composer name shown on the 9:16 Rhythm Result Poster (e.g. '周杰伦', '肖邦'; omit technical suffixes like 'POP909 #710' or '原版钢琴 MIDI')." },
                     "scoreJson": {
                         "description": "Compact kurocat-piano-v2 (recommended: bars with chord + mel) or v1 JSON object/string. Call get_piano_score_schema first for exact format."
                     },

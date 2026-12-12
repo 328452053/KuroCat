@@ -1487,12 +1487,14 @@ export class FurShaderSystem {
           Math.max(0.06, sp.ry / 30),
         );
       }
+      const rawSpotCol = sp.color || '#3c3634';
+      const parsedSpot = parseRgbOrHexColor(rawSpotCol, '');
       try {
-        tmpCol.set(sp.color || '#3c3634');
+        tmpCol.set(parsedSpot.hex || rawSpotCol);
       } catch {
         tmpCol.set('#3c3634');
       }
-      colArr[i].set(tmpCol.r, tmpCol.g, tmpCol.b, sp.opacity ?? 0.85);
+      colArr[i].set(tmpCol.r, tmpCol.g, tmpCol.b, sp.opacity ?? parsedSpot.opacity ?? 0.85);
       metaArr[i].set(partCode, -(sp.rotation || 0), 0, 0);
     }
   }

@@ -10,6 +10,7 @@ import type {
   RhythmLaneCount,
 } from './pianoRhythm';
 import type { PianoCameraPresetId } from './pianoStage3d';
+import type { PianoHistoryRecord } from './pianoHistory';
 
 export const PIANO_PANEL_STATE_EVENT = 'kuro-piano-panel-state';
 export const PIANO_PANEL_CMD_EVENT = 'kuro-piano-panel-cmd';
@@ -69,4 +70,5 @@ export type PianoPanelCommand =
   | { type: 'import-pasted-json'; rawText: string }
   | { type: 'import-file'; name: string; kind: 'midi' | 'json'; data: string }
   | { type: 'delete-custom-piece'; key: string }
+  | { type: 'open-history'; record: PianoHistoryRecord }
   | { type: 'close' };

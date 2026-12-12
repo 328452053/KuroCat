@@ -624,6 +624,147 @@
       }
 
       /* ================================================================
+         TAB 4: RHYTHM PLAY HISTORY (历史战绩)
+         ================================================================ */
+      /* Header fits 4 tabs: the song count already lives in the search placeholder */
+      .kc-pm-count-badge {
+        display: none;
+      }
+
+      .kc-pm-nav-tab {
+        padding: 3px 6px;
+      }
+
+      .kc-pm-hist-summary {
+        flex-shrink: 0;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 4px;
+        margin: 8px 10px 6px;
+      }
+
+      .kc-pm-hist-stat {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1px;
+        padding: 5px 2px;
+        border-radius: 9px;
+        background: rgba(255, 244, 224, 0.045);
+        border: 1px solid rgba(255, 240, 212, 0.1);
+      }
+
+      .kc-pm-hist-stat b {
+        font-size: 13px;
+        font-weight: 800;
+        color: #fde68a;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .kc-pm-hist-stat span {
+        font-size: 9px;
+        font-weight: 700;
+        color: rgba(245, 232, 208, 0.56);
+        white-space: nowrap;
+      }
+
+      .kc-pm-hist-toolbar {
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0 10px 6px;
+      }
+
+      .kc-pm-hist-toolbar .kc-pm-filter-row {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .kc-pm-hist-clear.confirm {
+        border-color: rgba(248, 113, 113, 0.7);
+        background: rgba(239, 68, 68, 0.24);
+        color: #fecaca;
+      }
+
+      .kc-pm-hist-item {
+        position: relative;
+      }
+
+      .kc-pm-hist-grade {
+        width: 28px;
+        height: 28px;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 900;
+        border: 1px solid rgba(245, 206, 128, 0.6);
+        background: rgba(245, 194, 92, 0.12);
+        color: #fde68a;
+      }
+
+      .kc-pm-hist-grade.g-splus { border-color: #fde047; color: #fef08a; box-shadow: 0 0 10px rgba(250, 204, 21, 0.3); }
+      .kc-pm-hist-grade.g-a { border-color: rgba(192, 132, 252, 0.75); background: rgba(147, 51, 234, 0.14); color: #e9d5ff; }
+      .kc-pm-hist-grade.g-b { border-color: rgba(96, 165, 250, 0.75); background: rgba(37, 99, 235, 0.14); color: #bfdbfe; }
+      .kc-pm-hist-grade.g-c { border-color: rgba(148, 163, 184, 0.6); background: rgba(148, 163, 184, 0.12); color: #cbd5e1; }
+
+      .kc-pm-hist-right {
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 1px;
+      }
+
+      .kc-pm-hist-acc {
+        font-size: 12px;
+        font-weight: 800;
+        color: #fff7e6;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .kc-pm-hist-time {
+        font-size: 9px;
+        color: rgba(245, 232, 208, 0.46);
+        white-space: nowrap;
+      }
+
+      .kc-pm-hist-best {
+        margin-left: 4px;
+        font-size: 9px;
+        font-weight: 800;
+        color: #fde68a;
+      }
+
+      .kc-pm-hist-del {
+        position: absolute;
+        right: 4px;
+        top: 4px;
+        width: 18px;
+        height: 18px;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        border-radius: 999px;
+        border: 1px solid rgba(248, 113, 113, 0.5);
+        background: rgba(20, 12, 14, 0.9);
+        color: #fecaca;
+        font-size: 9px;
+        cursor: pointer;
+      }
+
+      .kc-pm-hist-item:hover .kc-pm-hist-del {
+        display: inline-flex;
+      }
+
+      .kc-pm-hist-item:hover .kc-pm-hist-right {
+        visibility: hidden;
+      }
+
+      /* ================================================================
          TAB 2: AI TEACH / MIDI IMPORT (Full Spacious Dedicated View)
          ================================================================ */
       .kc-pm-scroll-pane {
@@ -1211,6 +1352,14 @@
             role="tab"
             aria-selected="false"
           >⚙️ 舞台</button>
+          <button
+            type="button"
+            class="kc-pm-nav-tab"
+            id="pm-nav-history"
+            data-nav="history"
+            role="tab"
+            aria-selected="false"
+          >🏆 战绩</button>
         </div>
         <button
           type="button"
@@ -1415,6 +1564,16 @@
       </div>
 
       <!-- Pinned Compact Bottom Mini-Footer -->
+      <!-- TAB 4: RHYTHM PLAY HISTORY (历史战绩) -->
+      <div class="kc-pm-view hidden" id="pm-view-history">
+        <div class="kc-pm-hist-summary" id="pm-hist-summary"></div>
+        <div class="kc-pm-hist-toolbar">
+          <div class="kc-pm-filter-row" id="pm-hist-filters"></div>
+          <button type="button" class="kc-pm-mini-chip kc-pm-hist-clear" id="pm-hist-clear">清空</button>
+        </div>
+        <div class="kc-pm-track-list" id="pm-hist-list"></div>
+      </div>
+
       <div class="kc-pm-footer" id="pm-footer">
         <button type="button" class="kc-pm-now-btn" id="pm-now-btn" title="定位当前正在演奏的曲目">
           <span class="kc-pm-now-dot" aria-hidden="true"></span>

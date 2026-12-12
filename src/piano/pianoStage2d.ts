@@ -19,6 +19,7 @@ import {
   type PianoKeyVisual,
   type PianoPawState,
 } from './pianoAudio';
+import { cropCanvasOpaqueDataUrl } from './pianoResultPoster';
 
 // =============================================================================
 // 2D Hand-Drawn Classical Concert Grand Cat Piano Stage (Zero Three.js, Win7 Safe)
@@ -523,19 +524,9 @@ export class PianoStage2D {
     return 1 - midiToNormalizedX(midi);
   }
 
-  /** Captures the current 2D canvas frame as a PNG data URL, or null on error. */
+  /** Captures the current 2D canvas frame tightly cropped to non-transparent pixels, or null on error. */
   public captureFrameDataUrl(): string | null {
-    try {
-      if (!this.canvas || this.canvas.width <= 0 || this.canvas.height <= 0) {
-        return null;
-      }
-      const dataUrl = this.canvas.toDataURL('image/png');
-      return dataUrl && dataUrl.startsWith('data:image/png') && dataUrl.length > 64
-        ? dataUrl
-        : null;
-    } catch {
-      return null;
-    }
+    return cropCanvasOpaqueDataUrl(this.canvas, 0.045);
   }
 
   // ---- Internal State Resolvers (Seamless Perf + Standalone Sync) ----

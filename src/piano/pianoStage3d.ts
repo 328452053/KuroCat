@@ -9,6 +9,7 @@ import {
   type PianoFinishId,
 } from './pianoAudio';
 import { PianoNaiwa3D } from './pianoNaiwa3d';
+import { cropCanvasOpaqueDataUrl } from './pianoResultPoster';
 
 // =============================================================================
 // 3D Classical Concert Grand Piano Stage + Bespoke Cat Tailcoat
@@ -2950,9 +2951,9 @@ export class PianoStage3D {
   }
 
   /**
-   * Synchronously renders the current 3D concert grand piano scene right before reading the
-   * WebGL canvas, working around `preserveDrawingBuffer: false` so snapshots / share cards
-   * never capture a blank transparent frame outside the RAF render turn.
+   * Synchronously renders an open-lid 3/4 recital closeup snapshot of the cat playing
+   * the grand piano (even during zoomed-out rhythm presets) and tightly crops transparent
+   * borders so both the result card and 9:16 poster display a crisp, large hero image.
    */
   public captureFrameDataUrl(): string | null {
     if (!this.active) return null;
@@ -2970,13 +2971,79 @@ export class PianoStage3D {
     ) {
       return null;
     }
+
+    const wasRhythmFraming =
+      this.cameraPreset === 'rhythm' ||
+      this.cameraPreset === 'rhythm-mobile' ||
+      this.cameraPreset === 'rhythm-scroll';
+    const savedCamPos = camera.position.clone();
+    const savedCamQuat = camera.quaternion.clone();
+    const savedView = camera.view?.enabled ? { ...camera.view } : null;
+    const savedLid = this.lidOpenCur;
+    const savedDesk = this.deskOpenCur;
+    const savedActionVis = this.actionGroup ? this.actionGroup.visible : false;
+
     try {
+      if (wasRhythmFraming) {
+        const az = (-26 * Math.PI) / 180;
+        const el = (28.5 * Math.PI) / 180;
+        const anchorX = 0.08;
+        const anchorY = 0.9;
+        const anchorZ = 0.88;
+        const captureScale = 0.84;
+        const tanHalfFov = Math.tan((camera.fov * Math.PI) / 360);
+        const aspectFitDist = 1.56 / (tanHalfFov * Math.max(0.55, camera.aspect));
+        const dist = Math.max(8.1, aspectFitDist) / captureScale;
+        if (savedView) {
+          camera.clearViewOffset();
+        }
+        camera.position.set(
+          anchorX + Math.sin(az) * Math.cos(el) * dist,
+          anchorY + Math.sin(el) * dist,
+          anchorZ + Math.cos(az) * Math.cos(el) * dist,
+        );
+        camera.lookAt(anchorX, anchorY, anchorZ);
+        camera.updateMatrixWorld(true);
+
+        this.lidOpenCur = 1.0;
+        this.deskOpenCur = 1.0;
+        this.applyLidAndDeskPose();
+        if (this.actionGroup) {
+          this.actionGroup.visible = true;
+        }
+      }
       this.intern.catRoot?.updateMatrixWorld(true);
       renderer.render(scene, camera);
-      const dataUrl = this.canvas.toDataURL('image/png');
-      return dataUrl && dataUrl.startsWith('data:image/png') ? dataUrl : null;
+      return cropCanvasOpaqueDataUrl(this.canvas, 0.045);
     } catch {
       return null;
+    } finally {
+      if (wasRhythmFraming) {
+        this.lidOpenCur = savedLid;
+        this.deskOpenCur = savedDesk;
+        this.applyLidAndDeskPose();
+        if (this.actionGroup) {
+          this.actionGroup.visible = savedActionVis;
+        }
+        camera.position.copy(savedCamPos);
+        camera.quaternion.copy(savedCamQuat);
+        if (savedView) {
+          camera.setViewOffset(
+            savedView.fullWidth,
+            savedView.fullHeight,
+            savedView.offsetX,
+            savedView.offsetY,
+            savedView.width,
+            savedView.height,
+          );
+        }
+        camera.updateMatrixWorld(true);
+        try {
+          renderer.render(scene, camera);
+        } catch {
+          // ignore restore render errors
+        }
+      }
     }
   }
 

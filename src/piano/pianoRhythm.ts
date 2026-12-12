@@ -36,6 +36,11 @@ export interface RhythmNote {
   chordGroupId: number; // >0 links simultaneous double-chord notes
   audioNotes: ScoreNote[];
   audioFired: boolean;
+  /**
+   * 🛡️ 护航 beat-locked keysound: set when the player judged this note EARLY, so the update loop
+   * fires its audio exactly on `timeSec` (same clock as backing events) with the player's velocity.
+   */
+  hitVelScale?: number;
   state: 'pending' | 'holding' | 'done' | 'missed';
   holdPulseAt: number;
   holdHeldSec: number;
@@ -110,6 +115,11 @@ export interface PianoRhythmOptions {
   onSnapshot?: (snap: PianoRhythmSnapshot) => void;
   onUpdate?: (snap: PianoRhythmSnapshot) => void;
   onFinish?: (snap: PianoRhythmSnapshot) => void;
+  /**
+   * Fired when a started run is abandoned before the end (switch song / restart / leave Rhythm /
+   * close piano) after at least `ABANDON_MIN_JUDGED` judged notes, so partial runs can be recorded.
+   */
+  onAbandon?: (snap: PianoRhythmSnapshot) => void;
   /** Optional callback fired when user left-drags on empty cat/background area above the rhythm lanes. */
   onBackgroundDragRequested?: () => void;
   /** Optional top clearance in CSS px (e.g. docked desktop toolbar + quick bar height). */
@@ -147,6 +157,8 @@ const LANE_KEY_CODES_6K = ['KeyS', 'KeyD', 'KeyF', 'KeyJ', 'KeyK', 'KeyL'] as co
 const LANE_KEY_LABELS_6K = ['S', 'D', 'F', 'J', 'K', 'L'] as const;
 
 const LEAD_IN_SEC = 1.65;
+/** Minimum judged notes before an unfinished run is worth recording in 「历史战绩」. */
+const ABANDON_MIN_JUDGED = 8;
 
 export function getLaneKeyLabels(lanes: RhythmLaneCount, keymap: RhythmKeymap = 'dfjk'): readonly string[] {
   if (lanes === 6) return LANE_KEY_LABELS_6K;
@@ -1077,6 +1089,7 @@ export class PianoRhythmEngine {
   private readonly onSnapshot?: (snap: PianoRhythmSnapshot) => void;
   private readonly onUpdate?: (snap: PianoRhythmSnapshot) => void;
   private readonly onFinish?: (snap: PianoRhythmSnapshot) => void;
+  private readonly onAbandon?: (snap: PianoRhythmSnapshot) => void;
   private readonly onBackgroundDragRequested?: () => void;
 
   private chart: RhythmChart | null = null;
@@ -1141,6 +1154,7 @@ export class PianoRhythmEngine {
     this.onSnapshot = options?.onSnapshot;
     this.onUpdate = options?.onUpdate;
     this.onFinish = options?.onFinish;
+    this.onAbandon = options?.onAbandon;
     this.onBackgroundDragRequested = options?.onBackgroundDragRequested;
     if (options?.laneCount === 2 || options?.laneCount === 4 || options?.laneCount === 6) {
       this.laneCount = options.laneCount;
@@ -1326,6 +1340,7 @@ export class PianoRhythmEngine {
   }
 
   public stop(): void {
+    this.reportAbandonIfPlayed();
     this.active = false;
     this.paused = false;
     this.stopLoop();
@@ -1356,7 +1371,20 @@ export class PianoRhythmEngine {
     this.cleanupFns.length = 0;
   }
 
+  /** Reports an unfinished-but-played run (≥ ABANDON_MIN_JUDGED judged notes) exactly once. */
+  private reportAbandonIfPlayed(): void {
+    if (!this.onAbandon || !this.chart || !this.active || this.finished) return;
+    const judged = this.perfect + this.great + this.good + this.miss;
+    if (judged < ABANDON_MIN_JUDGED || this.songTime <= 0) return;
+    try {
+      this.onAbandon(this.getSnapshot());
+    } catch {
+      // never let history persistence break gameplay transitions
+    }
+  }
+
   public loadPiece(piece: ClassicalPiece, autoPlay = true): void {
+    this.reportAbandonIfPlayed();
     this.activePiece = piece;
     this.chart = buildRhythmChart(piece, this.laneCount, this.difficulty, this.clipMode);
     this.songTime = -LEAD_IN_SEC;
@@ -1432,6 +1460,7 @@ export class PianoRhythmEngine {
       const skipped = n.timeSec < targetSec - 0.05;
       n.state = skipped ? 'done' : 'pending';
       n.audioFired = skipped;
+      n.hitVelScale = undefined;
       n.holdHeldSec = 0;
     }
     for (const b of this.chart.backingEvents) {
@@ -1787,8 +1816,13 @@ export class PianoRhythmEngine {
     }
 
     if (!target.audioFired) {
-      target.audioFired = true;
-      this.fireAudioNotes(target.audioNotes, 'player', velScale);
+      if (this.catAssist && target.timeSec - nowT > 0.004) {
+        // 🛡️ 护航: early tap → arm the keysound; update() fires it exactly on the beat.
+        target.hitVelScale = velScale;
+      } else {
+        target.audioFired = true;
+        this.fireAudioNotes(target.audioNotes, 'player', velScale);
+      }
     }
     this.perf.stepIndex = Math.max(this.perf.stepIndex, target.stepIndex + 1);
 
@@ -1968,20 +2002,23 @@ export class PianoRhythmEngine {
       }
     }
 
-    // 2) Sync-Beat Cat Assist: 68ms grace (55ms on master) lets ~90%+ of on-beat human PERFECT taps
-    //    trigger the piano directly under the player's finger without premature cat pre-fire theft,
-    //    while genuinely missed/wrong-lane notes are still caught smoothly with zero double-strikes!
-    const SYNC_BEAT_GRACE = this.difficulty === 'master' ? 0.055 : 0.068;
+    // 2) 🛡️ 护航 = beat-locked music: with assist ON, every playable note sounds EXACTLY on its score
+    //    time on the same clock as the backing accompaniment, so the song sounds identical to the cat's
+    //    own performance no matter how early/late/missed the player's taps are:
+    //    - early-judged taps were armed in pressLane() and fire here on the beat with player velocity;
+    //    - untouched notes are filled by the cat on the beat (no +68ms late "flam" against the backing).
+    //    Late taps only score (audio already sounded on the beat). Assist OFF keeps pure play-on-press.
     let stateChanged = false;
     for (const n of this.chart.notes) {
       if (
         this.catAssist &&
-        n.state === 'pending' &&
         !n.audioFired &&
-        this.songTime >= n.timeSec + SYNC_BEAT_GRACE
+        (n.state === 'pending' || n.hitVelScale !== undefined) &&
+        this.songTime >= n.timeSec
       ) {
         n.audioFired = true;
-        this.fireAudioNotes(n.audioNotes, 'cat', 0.82);
+        const byPlayer = n.hitVelScale !== undefined;
+        this.fireAudioNotes(n.audioNotes, byPlayer ? 'player' : 'cat', byPlayer ? n.hitVelScale! : 0.82);
         this.perf.stepIndex = Math.max(this.perf.stepIndex, n.stepIndex + 1);
       }
 

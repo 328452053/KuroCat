@@ -42,6 +42,17 @@ import {
   renderPianoResultPosterDataUrl,
   savePianoResultPosterToDesktop,
 } from './pianoResultPoster';
+import {
+  PIANO_HISTORY_CHANGED_EVENT,
+  addPianoHistory,
+  clearPianoHistory,
+  deletePianoHistory,
+  formatHistoryTime,
+  historyRecordToSnapshot,
+  isPianoHistoryAvailable,
+  listPianoHistory,
+  type PianoHistoryRecord,
+} from './pianoHistory';
 import type { PianoCameraPresetId } from './pianoStage3d';
 
 export interface StoredMcpPianoScore {
@@ -94,6 +105,9 @@ export interface DesktopPianoCallbacks {
   getCurrentBreedId(): string;
   getCurrentBreedLabel?(): string;
   onSnapshotChange?(snap: DesktopPianoSnapshot): void;
+  onRhythmSnapshot?(snap: PianoRhythmSnapshot | null): void;
+  onEnterRhythmRequested?(): boolean;
+  onStageKindSwitchRequested?(nextKind: '3d' | '2d'): void;
   onLayoutChange?(): void;
 }
 
@@ -332,6 +346,11 @@ export class DesktopPianoController {
   private activeCategory: CatalogCategoryFilter = 'all';
   private searchQuery = '';
   private pasteDraft = '';
+  private inlineHistoryOpen = false;
+  private inlineHistoryList: PianoHistoryRecord[] = [];
+  private inlineHistoryFilter: 'all' | 'song' | 'best' = 'all';
+  private inlineHistoryClearConfirm = false;
+  private inlineHistoryLoaded = false;
   private pianoLocalVol = 0.85;
   private cameraBeforeRhythm: PianoCameraPresetId = 'recital';
   private modeBeforeRhythm: Exclude<PianoPlayMode, 'rhythm'> = 'listen';
@@ -345,6 +364,13 @@ export class DesktopPianoController {
   private rhythmPerfShotDataUrl: string | null = null;
   private finishedRhythmSnap: PianoRhythmSnapshot | null = null;
   private cachedResultPosterUrl: string | null = null;
+  /** Set when the result card is showing a stored record from 「历史战绩」 instead of a live finish. */
+  private resultFromHistory: PianoHistoryRecord | null = null;
+  /** Personal-best info for the live result card (filled once the record is saved). */
+  private resultBestInfo: { isNewBest: boolean; prevBestScore: number | null } | null = null;
+  private resultPosterPreviewOpen = false;
+  private rhythmRunTitle = '';
+  private rhythmRunPieceKey = '';
   private resultStatusText = '';
   private resultStatusIsErr = false;
   private resultBusy = false;
@@ -520,7 +546,11 @@ export class DesktopPianoController {
       this.resizeObserver = new ResizeObserver(() => {
         if (this.active && this.rhythm?.isActive()) {
           this.syncRhythmTopInset();
+          this.applyRhythmCamera();
           this.rhythm.resize();
+        }
+        if (this.finishedRhythmSnap) {
+          this.syncResultCardMetrics();
         }
       });
       this.resizeObserver.observe(this.stageCanvas);
@@ -574,6 +604,61 @@ export class DesktopPianoController {
       this.syncRhythmTopInset();
     } else {
       this.refreshBottomEdgeClearance();
+    }
+    if (this.finishedRhythmSnap) {
+      this.syncResultCardMetrics();
+    }
+  }
+
+  public isResultOverlayOpen(): boolean {
+    return Boolean(this.finishedRhythmSnap);
+  }
+
+  public getCurrentPlayMode(): PianoPlayMode {
+    return this.perf.mode;
+  }
+
+  public isMenuOpen(): boolean {
+    return this.menuOpen;
+  }
+
+  public setMenuOpenPublic(open: boolean): void {
+    this.setMenuOpen(open);
+  }
+
+  public setPlayModePublic(mode: PianoPlayMode): void {
+    this.setPlayMode(mode);
+  }
+
+  public advanceTrackPublic(delta: 1 | -1 = 1, userInitiated = true): void {
+    this.advanceTrack(delta, userInitiated);
+  }
+
+  public selectPiecePublic(key: string, restartAndPlay = true): void {
+    this.selectPieceByKey(key, restartAndPlay);
+  }
+
+  public getRhythmEngine(): PianoRhythmEngine | null {
+    return this.rhythm;
+  }
+
+  public getPerformance(): ClassicalPianoPerformance {
+    return this.perf;
+  }
+
+  public getLastRhythmSnapshot(): PianoRhythmSnapshot | null {
+    return this.latestRhythmSnap;
+  }
+
+  public syncRhythmLayout(): void {
+    if (!this.active) return;
+    if (this.rhythm?.isActive()) {
+      this.syncRhythmTopInset();
+      this.applyRhythmCamera();
+      this.rhythm.resize();
+    }
+    if (this.finishedRhythmSnap) {
+      this.syncResultCardMetrics();
     }
   }
 
@@ -1204,6 +1289,9 @@ export class DesktopPianoController {
         this.perf.synth.unlock();
         this.selectPieceByKey(cmd.key, true);
         break;
+      case 'open-history':
+        void this.openHistoryRecord(cmd.record);
+        break;
       case 'set-mode':
         this.perf.synth.unlock();
         this.setPlayMode(cmd.mode);
@@ -1365,6 +1453,9 @@ export class DesktopPianoController {
   }
 
   private setPlayMode(mode: PianoPlayMode): void {
+    if (mode === 'rhythm' && this.callbacks.onEnterRhythmRequested?.()) {
+      return;
+    }
     const prevMode = this.perf.mode;
     if (prevMode === 'rhythm' && mode !== 'rhythm') {
       this.leaveRhythmOverlay(true);
@@ -1406,10 +1497,20 @@ export class DesktopPianoController {
         },
         onSnapshot: (rsnap) => {
           this.latestRhythmSnap = rsnap;
+          // Remember which library key the CURRENT chart belongs to (chart title changes only when a
+          // new chart loads), so abandoned runs are recorded under the right song even mid-switch.
+          if (rsnap.pieceTitle !== this.rhythmRunTitle) {
+            this.rhythmRunTitle = rsnap.pieceTitle;
+            this.rhythmRunPieceKey = this.perf.activePieceKey;
+          }
           this.syncToolbar();
+          this.callbacks.onRhythmSnapshot?.(rsnap);
         },
         onFinish: (rsnap) => {
           this.handleRhythmFinish(rsnap);
+        },
+        onAbandon: (rsnap) => {
+          void this.persistRhythmHistory(rsnap, false);
         },
       });
     } catch {
@@ -1464,7 +1565,14 @@ export class DesktopPianoController {
   private applyRhythmCamera(): void {
     if (!this.rhythm || this.stageKind !== '3d') return;
     const lanes = this.rhythm.getLaneCount();
-    this.stage.setCameraPreset?.(lanes === 2 ? 'rhythm-scroll' : 'rhythm', false);
+    if (lanes === 2) {
+      this.stage.setCameraPreset?.('rhythm-scroll', false);
+      return;
+    }
+    const w = this.stageCanvas.clientWidth || window.innerWidth || 0;
+    const h = this.stageCanvas.clientHeight || window.innerHeight || 0;
+    const isPortrait = h > w * 1.15;
+    this.stage.setCameraPreset?.(isPortrait ? 'rhythm-mobile' : 'rhythm', false);
   }
 
   private leaveRhythmOverlay(restoreCam: boolean): void {
@@ -1473,6 +1581,7 @@ export class DesktopPianoController {
     }
     this.clearRhythmResult();
     this.latestRhythmSnap = null;
+    this.callbacks.onRhythmSnapshot?.(null);
     document.documentElement.classList.remove('piano-rhythm-active');
     this.rhythmCanvas.classList.add('hidden');
     this.rhythmCanvas.width = 0;
@@ -1485,12 +1594,18 @@ export class DesktopPianoController {
 
   private syncRhythmTopInset(): void {
     if (!this.rhythm) return;
-    const stageRect = this.topBarEl.parentElement?.getBoundingClientRect();
+    const stageHost = this.topBarEl.parentElement;
+    const stageRect = stageHost?.getBoundingClientRect();
+    const fsBar = stageHost?.querySelector<HTMLElement>('#rhythm-fs-bar');
     const barInner = this.topBarEl.querySelector<HTMLElement>('.kc-piano-topbar-inner');
     const quickBar = this.rhythmQuickBarEl;
     let bottomInStage = 14;
     if (stageRect && stageRect.height > 20) {
       let maxBot = -999;
+      if (fsBar) {
+        const r = fsBar.getBoundingClientRect();
+        if (r.height > 0) maxBot = Math.max(maxBot, r.bottom - stageRect.top);
+      }
       if (barInner) {
         const r = barInner.getBoundingClientRect();
         if (r.height > 0) maxBot = Math.max(maxBot, r.bottom - stageRect.top);
@@ -1524,11 +1639,95 @@ export class DesktopPianoController {
     this.capturePerformanceSnapshot();
     this.finishedRhythmSnap = rsnap;
     this.cachedResultPosterUrl = null;
+    this.resultFromHistory = null;
+    this.resultBestInfo = null;
+    this.resultPosterPreviewOpen = false;
     this.resultStatusText = '';
     this.resultStatusIsErr = false;
     this.resultBusy = false;
     if (this.menuOpen) this.setMenuOpen(false);
     this.renderResultOverlay();
+    this.syncToolbar();
+    this.callbacks.onLayoutChange?.();
+    void this.persistRhythmHistory(rsnap);
+  }
+
+  /**
+   * Saves a Rhythm run into the local 「历史战绩」 (text stats only — NO images stored, ~0.4 KB/run).
+   * `finished = false` records a run abandoned midway (switched song / restarted / left Rhythm).
+   */
+  private async persistRhythmHistory(rsnap: PianoRhythmSnapshot, finished = true): Promise<void> {
+    if (!isPianoHistoryAvailable()) return;
+    const res = await addPianoHistory({
+        playedAt: Date.now(),
+        pieceKey: this.rhythmRunPieceKey || this.perf.activePieceKey,
+        finished,
+        progress: finished ? 1 : Math.max(0, Math.min(1, rsnap.progress)),
+        pieceTitle: rsnap.pieceTitle || this.perf.piece.title,
+        composer: rsnap.composer || this.perf.piece.composer || '',
+        grade: rsnap.grade,
+        accuracy: rsnap.accuracy,
+        score: Math.round(rsnap.score),
+        maxCombo: rsnap.maxCombo,
+        perfect: rsnap.perfect,
+        great: rsnap.great,
+        good: rsnap.good,
+        miss: rsnap.miss,
+        totalNotes: rsnap.totalNotes,
+        laneCount: rsnap.laneCount,
+        keymap: rsnap.keymap,
+        difficulty: rsnap.difficulty,
+        isClipped: rsnap.isClipped,
+        assistOn: rsnap.assistOn,
+        fullCombo: rsnap.fullCombo,
+        stageKind: this.stageKind,
+        breedLabel: this.callbacks.getCurrentBreedLabel?.() || '',
+      });
+    if (!res || !finished || this.disposed || this.finishedRhythmSnap !== rsnap || this.resultFromHistory) return;
+    this.resultBestInfo = { isNewBest: res.isNewBest, prevBestScore: res.prevBestScore };
+    this.renderResultOverlay();
+  }
+
+  /** Re-opens a stored 「历史战绩」 record in the result card (poster save / copy / preview / retry). */
+  private async openHistoryRecord(rec: PianoHistoryRecord): Promise<void> {
+    if (!this.active) return;
+    if (this.perf.mode === 'rhythm' && this.rhythm?.isActive() && !this.finishedRhythmSnap) {
+      this.rhythm.setPaused(true);
+    }
+    if (this.disposed || !this.active) return;
+    this.clearRhythmResult();
+    this.finishedRhythmSnap = historyRecordToSnapshot(rec);
+    // Lightweight: history keeps no images. Show a fresh live frame of the cat at the piano;
+    // the HD poster is only rendered when the user taps Save / Copy / Poster.
+    this.capturePerformanceSnapshot();
+    this.resultFromHistory = rec;
+    if (this.menuOpen) this.setMenuOpen(false);
+    this.renderResultOverlay();
+    this.syncToolbar();
+    this.callbacks.onLayoutChange?.();
+  }
+
+  /** 「再挑战」 from a history card: load that song and start a fresh Rhythm run. */
+  private retryHistoryRecord(rec: PianoHistoryRecord): void {
+    const zh = isZh();
+    const exists = this.getAllPieceKeys().includes(rec.pieceKey);
+    if (!exists) {
+      this.resultStatusText = zh ? '这首曲子已不在曲库里了' : 'This piece is no longer in your library';
+      this.resultStatusIsErr = true;
+      this.renderResultOverlay();
+      return;
+    }
+    this.perf.synth.unlock();
+    this.clearRhythmResult();
+    const samePiece = this.perf.activePieceKey === rec.pieceKey;
+    if (this.perf.mode !== 'rhythm') {
+      if (!samePiece) this.selectPieceByKey(rec.pieceKey, false);
+      this.setPlayMode('rhythm');
+    } else if (samePiece) {
+      this.rhythm?.restart();
+    } else {
+      this.selectPieceByKey(rec.pieceKey, true);
+    }
     this.syncToolbar();
     this.callbacks.onLayoutChange?.();
   }
@@ -1537,6 +1736,9 @@ export class DesktopPianoController {
     this.finishedRhythmSnap = null;
     this.cachedResultPosterUrl = null;
     this.rhythmPerfShotDataUrl = null;
+    this.resultFromHistory = null;
+    this.resultBestInfo = null;
+    this.resultPosterPreviewOpen = false;
     this.resultStatusText = '';
     this.resultStatusIsErr = false;
     this.resultBusy = false;
@@ -1548,6 +1750,7 @@ export class DesktopPianoController {
 
   private async ensureResultPosterDataUrl(snap: PianoRhythmSnapshot): Promise<string> {
     if (this.cachedResultPosterUrl) return this.cachedResultPosterUrl;
+    const hist = this.resultFromHistory;
     const posterUrl = await renderPianoResultPosterDataUrl({
       pieceTitle: snap.pieceTitle || this.perf.piece.title,
       composer: snap.composer || this.perf.piece.composer,
@@ -1565,10 +1768,10 @@ export class DesktopPianoController {
       clipLabel: snap.isClipped ? '精华' : '完整',
       assistOn: snap.assistOn,
       fullCombo: snap.fullCombo,
-      stageMode: this.stageKind,
-      breedLabel: this.callbacks.getCurrentBreedLabel?.() || undefined,
+      stageMode: hist ? (hist.stageKind === '2d' ? '2d' : '3d') : this.stageKind,
+      breedLabel: (hist ? hist.breedLabel : this.callbacks.getCurrentBreedLabel?.()) || undefined,
       catSnapshotDataUrl: this.rhythmPerfShotDataUrl,
-      playedAt: new Date(),
+      playedAt: hist ? new Date(hist.playedAt) : new Date(),
     });
     this.cachedResultPosterUrl = posterUrl;
     return posterUrl;
@@ -1587,6 +1790,36 @@ export class DesktopPianoController {
     return el;
   }
 
+  private syncResultCardMetrics(): void {
+    const overlay = this.resultOverlayEl;
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    const card = overlay.querySelector<HTMLElement>('.kc-piano-result-card');
+    if (!card) return;
+    const rect = overlay.getBoundingClientRect();
+    const cs = window.getComputedStyle(overlay);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const availW = Math.max(220, Math.floor(rect.width - padX));
+    const availH = Math.max(320, Math.floor(rect.height - padY));
+
+    // Strictly target 9:16 mobile portrait aspect while filling the available stage cleanly.
+    const ratio9x16W = Math.floor((availH * 9) / 16);
+    const minCardW = Math.min(284, availW);
+    const maxCardW = Math.min(460, availW);
+    let cardW = Math.max(minCardW, Math.min(maxCardW, ratio9x16W));
+    let cardH = Math.round((cardW * 16) / 9);
+    if (cardH > availH) {
+      cardH = availH;
+      if (availH >= 480) {
+        cardW = Math.max(minCardW, Math.min(maxCardW, Math.floor((availH * 9) / 16)));
+      }
+    }
+    const scale = Math.max(0.76, Math.min(1.34, cardW / 360));
+    card.style.width = `${cardW}px`;
+    card.style.height = `${cardH}px`;
+    card.style.setProperty('--pr-scale', scale.toFixed(3));
+  }
+
   private renderResultOverlay(): void {
     const snap = this.finishedRhythmSnap;
     const overlay = this.ensureResultOverlayElement();
@@ -1600,25 +1833,50 @@ export class DesktopPianoController {
     const zh = isZh();
     overlay.classList.remove('hidden');
     overlay.innerHTML = '';
+    const hist = this.resultFromHistory;
+
+    // Full-size 「战绩图」 preview (click anywhere to return to the result card)
+    if (this.resultPosterPreviewOpen && this.cachedResultPosterUrl) {
+      const view = document.createElement('div');
+      view.className = 'kc-pr-poster-view';
+      view.title = zh ? '点击返回' : 'Click to go back';
+      const img = document.createElement('img');
+      img.src = this.cachedResultPosterUrl;
+      img.alt = zh ? '战绩图' : 'Result poster';
+      const tip = document.createElement('div');
+      tip.className = 'kc-pr-poster-tip';
+      tip.textContent = zh ? '点击任意处返回' : 'Click anywhere to go back';
+      view.append(img, tip);
+      view.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.resultPosterPreviewOpen = false;
+        this.renderResultOverlay();
+      });
+      overlay.appendChild(view);
+      return;
+    }
 
     const card = document.createElement('div');
     card.className = 'kc-piano-result-card';
 
-    // Header
+    // 1) Header Row: Brand Eyebrow + Song Title + Mode Chips + Close
     const head = document.createElement('div');
     head.className = 'kc-pr-head';
     const titleWrap = document.createElement('div');
     titleWrap.className = 'kc-pr-title-wrap';
+    const eyebrow = document.createElement('div');
+    eyebrow.className = 'kc-pr-eyebrow';
+    eyebrow.textContent = zh ? '🎹 KuroCat 钢琴厅 · 演奏战绩' : '🎹 KuroCat Piano · Recital Result';
     const titleEl = document.createElement('div');
     titleEl.className = 'kc-pr-title';
-    titleEl.textContent = `🎹 ${snap.pieceTitle || this.perf.piece.title}`;
+    titleEl.textContent = snap.pieceTitle || this.perf.piece.title;
     const modeTagEl = document.createElement('div');
     modeTagEl.className = 'kc-pr-sub';
     const laneTxt = snap.laneCount === 2 ? '2K 卷轴' : `${snap.laneCount}K 瀑布`;
     const kmTxt = snap.laneCount === 6 ? 'SDF JKL' : shortKeymapChip(snap.keymap);
     const clipTxt = snap.isClipped ? (zh ? ' · 精华' : ' · Short') : (zh ? ' · 完整' : ' · Full');
-    modeTagEl.textContent = `${shortDifficultyChip(snap.difficulty, zh)} · ${laneTxt} · ${kmTxt}${clipTxt}${snap.fullCombo ? ' · ✨FC' : ''}`;
-    titleWrap.append(titleEl, modeTagEl);
+    modeTagEl.textContent = `${shortDifficultyChip(snap.difficulty, zh)} · ${laneTxt} · ${kmTxt}${clipTxt}`;
+    titleWrap.append(eyebrow, titleEl, modeTagEl);
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -1632,10 +1890,7 @@ export class DesktopPianoController {
     });
     head.append(titleWrap, closeBtn);
 
-    // Hero Row: Cat Screenshot + Grade & Accuracy %
-    const hero = document.createElement('div');
-    hero.className = 'kc-pr-hero';
-
+    // 2) Full-Width Hero Cat Playing Piano Stage Snapshot (9:16 centerpiece)
     const shotBox = document.createElement('div');
     shotBox.className = 'kc-pr-shot';
     if (this.rhythmPerfShotDataUrl) {
@@ -1651,9 +1906,37 @@ export class DesktopPianoController {
     }
     const shotBadge = document.createElement('span');
     shotBadge.className = 'kc-pr-shot-tag';
-    shotBadge.textContent = this.stageKind === '2d' ? '2D' : '3D';
+    const breedLbl = (hist ? hist.breedLabel : this.callbacks.getCurrentBreedLabel?.())?.trim();
+    const shotIs2d = hist ? hist.stageKind === '2d' : this.stageKind === '2d';
+    const stagePrefix = zh
+      ? shotIs2d
+        ? '2D 钢琴厅'
+        : '3D 音乐厅'
+      : shotIs2d
+        ? '2D Piano'
+        : '3D Grand';
+    shotBadge.textContent = breedLbl ? `${stagePrefix} · ${breedLbl}` : stagePrefix;
     shotBox.appendChild(shotBadge);
 
+    if (snap.fullCombo || snap.assistOn) {
+      const topRightTags = document.createElement('div');
+      topRightTags.className = 'kc-pr-shot-badges';
+      if (snap.fullCombo) {
+        const fcTag = document.createElement('span');
+        fcTag.className = 'kc-pr-shot-pill is-fc';
+        fcTag.textContent = '✨ FC';
+        topRightTags.appendChild(fcTag);
+      }
+      if (snap.assistOn) {
+        const assistTag = document.createElement('span');
+        assistTag.className = 'kc-pr-shot-pill is-assist';
+        assistTag.textContent = zh ? '🛡️ 护航' : '🛡️ Assist';
+        topRightTags.appendChild(assistTag);
+      }
+      shotBox.appendChild(topRightTags);
+    }
+
+    // 3) XL Grade Medal + Accuracy % + Precision Bar + Score/Max Combo Grid
     const scoreBox = document.createElement('div');
     scoreBox.className = 'kc-pr-scorebox';
     const gradeRow = document.createElement('div');
@@ -1663,25 +1946,30 @@ export class DesktopPianoController {
     gradeBadge.textContent = snap.grade;
     const accWrap = document.createElement('div');
     accWrap.className = 'kc-pr-acc-wrap';
+    const accLbl = document.createElement('div');
+    accLbl.className = 'kc-pr-acc-lbl';
+    accLbl.textContent = zh ? '演奏准度  ACCURACY' : 'ACCURACY';
     const accVal = document.createElement('div');
     accVal.className = 'kc-pr-acc-val';
     accVal.textContent = `${snap.accuracy.toFixed(1)}%`;
-    const accLbl = document.createElement('div');
-    accLbl.className = 'kc-pr-acc-lbl';
-    accLbl.textContent = zh ? '演奏准度' : 'ACCURACY';
-    accWrap.append(accVal, accLbl);
+    const accBar = document.createElement('div');
+    accBar.className = 'kc-pr-acc-bar';
+    const accBarFill = document.createElement('div');
+    accBarFill.className = 'kc-pr-acc-bar-fill';
+    accBarFill.style.width = `${Math.max(0, Math.min(100, snap.accuracy)).toFixed(1)}%`;
+    accBar.appendChild(accBarFill);
+    accWrap.append(accLbl, accVal, accBar);
     gradeRow.append(gradeBadge, accWrap);
 
-    const kpiRow = document.createElement('div');
-    kpiRow.className = 'kc-pr-kpi-row';
-    kpiRow.innerHTML =
-      `<span><b>${snap.score.toLocaleString()}</b>${zh ? ' 分' : ' pts'}</span>` +
-      `<span><b>${snap.maxCombo}</b>${zh ? ' 连击' : ' Max'}</span>`;
+    const kpiGrid = document.createElement('div');
+    kpiGrid.className = 'kc-pr-kpi-grid';
+    kpiGrid.innerHTML =
+      `<div class="kc-pr-kpi-cell"><span class="kc-pr-kpi-lbl">${zh ? '总分  SCORE' : 'SCORE'}</span><b class="kc-pr-kpi-num">${snap.score.toLocaleString()}</b></div>` +
+      `<div class="kc-pr-kpi-cell"><span class="kc-pr-kpi-lbl">${zh ? '最高连击  COMBO' : 'MAX COMBO'}</span><b class="kc-pr-kpi-num${snap.fullCombo ? ' is-fc' : ''}">${snap.maxCombo}${snap.fullCombo ? ' · FC' : ''}</b></div>`;
 
-    scoreBox.append(gradeRow, kpiRow);
-    hero.append(shotBox, scoreBox);
+    scoreBox.append(gradeRow, kpiGrid);
 
-    // 4-Column Judgement Strip
+    // 4) 4-Column Judgement Strip
     const judgeStrip = document.createElement('div');
     judgeStrip.className = 'kc-pr-judges';
     const cells: Array<{ cls: string; lbl: string; val: number }> = [
@@ -1703,7 +1991,47 @@ export class DesktopPianoController {
       judgeStrip.appendChild(cell);
     }
 
-    card.append(head, hero, judgeStrip);
+    card.append(head, shotBox, scoreBox, judgeStrip);
+
+    // Personal-best / history ribbon
+    let ribbonText = '';
+    let ribbonCls = '';
+    if (hist) {
+      const unfinished = hist.finished === false;
+      ribbonText =
+        `🕒 ${formatHistoryTime(hist.playedAt, zh)}` +
+        (unfinished
+          ? zh
+            ? ` · ⏸ 未完成（进度 ${Math.round(hist.progress * 100)}%）`
+            : ` · ⏸ Unfinished (${Math.round(hist.progress * 100)}%)`
+          : hist.isBest
+            ? zh
+              ? ' · 🏆 个人最佳'
+              : ' · 🏆 Personal Best'
+            : '');
+      ribbonCls = hist.isBest && !unfinished ? 'is-best' : '';
+    } else if (this.resultBestInfo) {
+      const { isNewBest, prevBestScore } = this.resultBestInfo;
+      if (prevBestScore === null) {
+        ribbonText = zh ? '🎉 首次通关！已记入历史战绩' : '🎉 First clear! Saved to history';
+        ribbonCls = 'is-best';
+      } else if (isNewBest) {
+        ribbonText = zh
+          ? `🏆 新纪录！超过之前最佳 ${Math.round(prevBestScore).toLocaleString()} 分`
+          : `🏆 New best! Previous ${Math.round(prevBestScore).toLocaleString()}`;
+        ribbonCls = 'is-best';
+      } else {
+        ribbonText = zh
+          ? `历史最佳 ${Math.round(prevBestScore).toLocaleString()} 分 · 已记入历史战绩`
+          : `Best ${Math.round(prevBestScore).toLocaleString()} · Saved to history`;
+      }
+    }
+    if (ribbonText) {
+      const ribbon = document.createElement('div');
+      ribbon.className = `kc-pr-ribbon ${ribbonCls}`.trim();
+      ribbon.textContent = ribbonText;
+      card.appendChild(ribbon);
+    }
 
     if (this.resultStatusText) {
       const st = document.createElement('div');
@@ -1712,7 +2040,7 @@ export class DesktopPianoController {
       card.appendChild(st);
     }
 
-    // Actions Row 1: Save Poster to Desktop + Copy Poster
+    // 5) Actions Row 1: Save 9:16 Vertical Poster to Desktop + Copy Poster
     const primaryActions = document.createElement('div');
     primaryActions.className = 'kc-pr-actions';
 
@@ -1721,8 +2049,12 @@ export class DesktopPianoController {
     saveBtn.className = 'kc-pr-btn primary';
     saveBtn.disabled = this.resultBusy;
     saveBtn.textContent = this.resultBusy
-      ? zh ? '⏳ 生成战绩图中…' : '⏳ Rendering…'
-      : zh ? '💾 保存战绩图到桌面' : '💾 Save Poster to Desktop';
+      ? zh
+        ? '⏳ 生成竖屏战绩图中…'
+        : '⏳ Rendering…'
+      : zh
+        ? '💾 保存 9:16 竖屏战绩图'
+        : '💾 Save 9:16 Vertical Poster';
     saveBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (this.resultBusy) return;
@@ -1740,7 +2072,7 @@ export class DesktopPianoController {
                   ? `✓ 已保存到桌面：${res.filename}`
                   : `✓ Saved to Desktop: ${res.filename}`
                 : zh
-                  ? `✓ 已导出战绩图：${res.filename}`
+                  ? `✓ 已导出竖屏战绩图：${res.filename}`
                   : `✓ Exported: ${res.filename}`;
             this.resultStatusIsErr = false;
           } else {
@@ -1762,7 +2094,7 @@ export class DesktopPianoController {
     copyBtn.className = 'kc-pr-btn';
     copyBtn.disabled = this.resultBusy;
     copyBtn.textContent = zh ? '📋 复制' : '📋 Copy';
-    copyBtn.title = zh ? '复制高清战绩图到剪贴板' : 'Copy HD Poster to Clipboard';
+    copyBtn.title = zh ? '复制 9:16 高清战绩图到剪贴板' : 'Copy HD Poster to Clipboard';
     copyBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (this.resultBusy) return;
@@ -1772,10 +2104,14 @@ export class DesktopPianoController {
       void (async () => {
         try {
           const url = await this.ensureResultPosterDataUrl(snap);
-          const ok = await copyPianoResultPoster(url);
+          const ok = await copyPianoResultPoster(url, snap.pieceTitle || this.perf.piece.title);
           this.resultStatusText = ok
-            ? zh ? '✓ 战绩图已复制到剪贴板！' : '✓ Poster copied to clipboard!'
-            : zh ? '复制失败，请点左侧保存到桌面' : 'Copy failed; use Save instead';
+            ? zh
+              ? '✓ 9:16 战绩图已复制/分享！'
+              : '✓ Poster copied / shared!'
+            : zh
+              ? '复制失败，请点左侧保存到桌面'
+              : 'Copy failed; use Save instead';
           this.resultStatusIsErr = !ok;
         } catch (err) {
           this.resultStatusText = err instanceof Error ? err.message : String(err);
@@ -1789,9 +2125,52 @@ export class DesktopPianoController {
 
     primaryActions.append(saveBtn, copyBtn);
 
-    // Actions Row 2: Replay + Next Song
+    // 6) Actions Row 2: Poster Preview + Replay/Retry + Next Song
     const secActions = document.createElement('div');
-    secActions.className = 'kc-pr-actions secondary';
+    secActions.className = 'kc-pr-actions secondary' + (hist ? '' : ' triple');
+
+    const previewBtn = document.createElement('button');
+    previewBtn.type = 'button';
+    previewBtn.className = 'kc-pr-btn subtle';
+    previewBtn.disabled = this.resultBusy;
+    previewBtn.textContent = zh ? '🖼 战绩图' : '🖼 Poster';
+    previewBtn.title = zh ? '预览高清战绩图' : 'Preview the HD result poster';
+    previewBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (this.resultBusy) return;
+      this.resultBusy = true;
+      this.resultStatusText = '';
+      this.renderResultOverlay();
+      void (async () => {
+        try {
+          await this.ensureResultPosterDataUrl(snap);
+          this.resultPosterPreviewOpen = true;
+        } catch (err) {
+          this.resultStatusText = err instanceof Error ? err.message : String(err);
+          this.resultStatusIsErr = true;
+        } finally {
+          this.resultBusy = false;
+          this.renderResultOverlay();
+        }
+      })();
+    });
+
+    if (hist) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'kc-pr-btn subtle';
+      retryBtn.textContent = zh ? '🎮 再挑战这首' : '🎮 Play Again';
+      retryBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.retryHistoryRecord(hist);
+      });
+      secActions.append(previewBtn, retryBtn);
+      card.append(primaryActions, secActions);
+      overlay.appendChild(card);
+      this.syncResultCardMetrics();
+      requestAnimationFrame(() => this.syncResultCardMetrics());
+      return;
+    }
 
     const replayBtn = document.createElement('button');
     replayBtn.type = 'button';
@@ -1818,9 +2197,11 @@ export class DesktopPianoController {
       this.callbacks.onLayoutChange?.();
     });
 
-    secActions.append(replayBtn, nextBtn);
+    secActions.append(previewBtn, replayBtn, nextBtn);
     card.append(primaryActions, secActions);
     overlay.appendChild(card);
+    this.syncResultCardMetrics();
+    requestAnimationFrame(() => this.syncResultCardMetrics());
   }
 
   private getMergedCustomPieces(): ImportedPianoPiece[] {
@@ -2741,22 +3122,49 @@ export class DesktopPianoController {
       this.renderPopover();
     });
 
+    const histBtn = document.createElement('button');
+    histBtn.type = 'button';
+    histBtn.className = 'kc-piano-mini-chip' + (this.inlineHistoryOpen ? ' active' : '');
+    histBtn.textContent = zh ? '🏆 战绩' : '🏆 Scores';
+    histBtn.title = zh ? '查看音游历史战绩与 9:16 战绩图' : 'View Rhythm Mode history & posters';
+    histBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.inlineHistoryOpen = !this.inlineHistoryOpen;
+      this.inlineHistoryClearConfirm = false;
+      if (this.inlineHistoryOpen) {
+        void listPianoHistory().then((list) => {
+          this.inlineHistoryList = list;
+          this.inlineHistoryLoaded = true;
+          if (this.menuOpen && this.inlineHistoryOpen && !this.disposed) {
+            this.renderPopoverInline();
+          }
+        });
+      }
+      this.renderPopover();
+    });
+
     const importBtn = document.createElement('button');
     importBtn.type = 'button';
     importBtn.className = 'kc-piano-mini-chip accent' + (this.aiImportOpen ? ' active' : '');
-    importBtn.textContent = zh ? '+ AI教歌/导入' : '+ AI / MIDI';
+    importBtn.textContent = zh ? '+ AI/MIDI' : '+ AI/MIDI';
     importBtn.title = zh
       ? '导入 .mid / 粘贴 AI 乐谱 / 复制 AI 写谱与 MCP 直推指令'
       : 'Import .mid, paste AI JSON, or copy AI/MCP prompts';
     importBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.aiImportOpen = !this.aiImportOpen;
+      if (this.aiImportOpen) this.inlineHistoryOpen = false;
       this.renderPopover();
     });
 
-    headRight.append(orderBtn, importBtn);
+    headRight.append(orderBtn, histBtn, importBtn);
     head.append(titleSpan, headRight);
     pop.appendChild(head);
+
+    if (this.inlineHistoryOpen) {
+      this.renderInlineHistorySection(pop, zh);
+      return;
+    }
 
     if (this.importHintText) {
       const hint = document.createElement('div');
@@ -3302,5 +3710,139 @@ export class DesktopPianoController {
       });
       grid.appendChild(btn);
     }
+  }
+
+  private renderInlineHistorySection(pop: HTMLElement, zh: boolean): void {
+    const records = this.inlineHistoryList;
+    const finished = records.filter((r) => r.finished !== false);
+    const gradeRank = (g: string) => (g === 'S+' ? 5 : g === 'S' ? 4 : g === 'A' ? 3 : g === 'B' ? 2 : 1);
+    const topGrade = finished.length
+      ? finished.reduce((best, r) => (gradeRank(r.grade) > gradeRank(best) ? r.grade : best), 'C')
+      : '—';
+    const avgAcc = finished.length
+      ? `${(finished.reduce((s, r) => s + r.accuracy, 0) / finished.length).toFixed(1)}%`
+      : '—';
+    const fcCount = finished.filter((r) => r.fullCombo).length;
+
+    const kpis = document.createElement('div');
+    kpis.className = 'kc-piano-hist-kpis';
+    kpis.innerHTML =
+      `<div class="kc-ph-kpi"><span>${zh ? '总局数' : 'Runs'}</span><b>${records.length}</b></div>` +
+      `<div class="kc-ph-kpi"><span>${zh ? '最高评级' : 'Best'}</span><b>${topGrade}</b></div>` +
+      `<div class="kc-ph-kpi"><span>${zh ? '平均准度' : 'Avg'}</span><b>${avgAcc}</b></div>` +
+      `<div class="kc-ph-kpi"><span>FC</span><b>${fcCount}</b></div>`;
+    pop.appendChild(kpis);
+
+    const bar = document.createElement('div');
+    bar.className = 'kc-piano-hist-bar';
+    const filters: Array<{ id: 'all' | 'song' | 'best'; label: string }> = [
+      { id: 'all', label: zh ? '全部' : 'All' },
+      { id: 'song', label: zh ? '当前曲' : 'Song' },
+      { id: 'best', label: zh ? '个人最佳' : 'PB' },
+    ];
+    for (const f of filters) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'kc-piano-cat-pill' + (this.inlineHistoryFilter === f.id ? ' active' : '');
+      b.textContent = f.label;
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        this.inlineHistoryFilter = f.id;
+        this.renderPopoverInline();
+      });
+      bar.appendChild(b);
+    }
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'kc-piano-mini-chip' + (this.inlineHistoryClearConfirm ? ' active' : '');
+    clearBtn.style.marginLeft = 'auto';
+    clearBtn.textContent = this.inlineHistoryClearConfirm
+      ? zh ? '确认清空?' : 'Confirm?'
+      : zh ? '清空' : 'Clear';
+    clearBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (!this.inlineHistoryClearConfirm) {
+        this.inlineHistoryClearConfirm = true;
+        this.renderPopoverInline();
+        return;
+      }
+      this.inlineHistoryClearConfirm = false;
+      void clearPianoHistory().then(() => {
+        this.inlineHistoryList = [];
+        this.renderPopoverInline();
+      });
+    });
+    bar.appendChild(clearBtn);
+    pop.appendChild(bar);
+
+    const listEl = document.createElement('div');
+    listEl.className = 'kc-piano-hist-list';
+    if (!this.inlineHistoryLoaded) {
+      const loading = document.createElement('div');
+      loading.className = 'kc-piano-empty';
+      loading.textContent = zh ? '加载中…' : 'Loading…';
+      listEl.appendChild(loading);
+      pop.appendChild(listEl);
+      return;
+    }
+
+    const curKey = this.perf.activePieceKey;
+    const shown = records.filter((r) => {
+      if (this.inlineHistoryFilter === 'song') return r.pieceKey === curKey;
+      if (this.inlineHistoryFilter === 'best') return r.finished !== false && r.isBest;
+      return true;
+    });
+    if (!shown.length) {
+      const empty = document.createElement('div');
+      empty.className = 'kc-piano-empty';
+      empty.textContent = zh ? '暂无音游战绩，开打一首就会记在这里！' : 'No Rhythm scores yet!';
+      listEl.appendChild(empty);
+      pop.appendChild(listEl);
+      return;
+    }
+
+    for (const rec of shown.slice(0, 60)) {
+      const row = document.createElement('div');
+      row.className = 'kc-piano-hist-row';
+      row.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        void this.openHistoryRecord(rec);
+      });
+
+      const badge = document.createElement('span');
+      badge.className = `kc-ph-grade grade-${rec.grade.replace('+', 'plus').toLowerCase()}`;
+      badge.textContent = rec.grade;
+
+      const meta = document.createElement('div');
+      meta.className = 'kc-ph-meta';
+      const titleLine = document.createElement('div');
+      titleLine.className = 'kc-ph-title';
+      titleLine.textContent =
+        rec.pieceTitle +
+        (rec.isBest && rec.finished !== false ? ' 🏆' : '') +
+        (rec.finished === false ? ` · ⏸ ${Math.round(rec.progress * 100)}%` : '');
+      const subLine = document.createElement('div');
+      subLine.className = 'kc-ph-sub';
+      const laneTxt = rec.laneCount === 2 ? '2K' : `${rec.laneCount}K`;
+      subLine.textContent = `${rec.accuracy.toFixed(1)}% · ${Math.round(rec.score).toLocaleString()} · ${laneTxt} · ${formatHistoryTime(rec.playedAt, zh)}`;
+      meta.append(titleLine, subLine);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'kc-ph-del';
+      delBtn.textContent = '×';
+      delBtn.title = zh ? '删除该条战绩' : 'Delete';
+      delBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        void deletePianoHistory(rec.id).then(() => {
+          this.inlineHistoryList = this.inlineHistoryList.filter((x) => x.id !== rec.id);
+          this.renderPopoverInline();
+        });
+      });
+
+      row.append(badge, meta, delBtn);
+      listEl.appendChild(row);
+    }
+    pop.appendChild(listEl);
   }
 }
