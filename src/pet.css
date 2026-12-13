@@ -47,6 +47,8 @@ html.win7-ulw-mode .kc-piano-rhythm-tip::after {
   position: fixed;
   left: var(--bubble-pad-left, 0px);
   bottom: 0;
+  width: 100vw;
+  width: calc(100vw - var(--bubble-pad-left, 0px) - var(--bubble-pad-right, 0px));
   width: min(
     var(
       --bubble-stage-w,
@@ -54,6 +56,8 @@ html.win7-ulw-mode .kc-piano-rhythm-tip::after {
     ),
     100vw
   );
+  height: 100vh;
+  height: calc(100vh - var(--bubble-headroom, 0px));
   height: min(var(--pet-stage-h, calc(100vh - var(--bubble-headroom, 0px))), 100vh);
   background: transparent;
 }
