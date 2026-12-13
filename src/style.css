@@ -245,6 +245,16 @@ html.win7-ulw-mode .wardrobe-top-dim-seg {
   cursor: pointer;
 }
 
+[dir='rtl'] .scale-slider {
+  background: linear-gradient(
+    to left,
+    #c8f538 0%,
+    #c8f538 var(--pct, 61.5%),
+    rgba(255, 255, 255, 0.16) var(--pct, 61.5%),
+    rgba(255, 255, 255, 0.16) 100%
+  );
+}
+
 .scale-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -276,7 +286,7 @@ html.win7-ulw-mode .wardrobe-top-dim-seg {
 }
 
 .scale-tick-mid {
-  margin-left: 16%;
+  margin-inline-start: 16%;
 }
 
 .kb-pills {
@@ -1808,7 +1818,7 @@ html.win7-ulw-mode .floating-side-menu.scheme-a-menu {
 .toggle-thumb {
   position: absolute;
   top: 1.5px;
-  left: 1.5px;
+  inset-inline-start: 1.5px;
   width: 12px;
   height: 12px;
   border-radius: 50%;
@@ -1923,6 +1933,14 @@ html.win7-ulw-mode .floating-side-menu.scheme-a-menu {
 .toggle-row.is-on .toggle-thumb {
   transform: translateX(13px);
   background: #14161a;
+}
+
+[dir='rtl'] .nametag-switch input:checked + .toggle-track .toggle-thumb,
+[dir='rtl'] .handover-switch[aria-checked="true"] .toggle-thumb,
+[dir='rtl'] .inline-switch-btn.is-on .toggle-thumb,
+[dir='rtl'] .inline-switch-btn[aria-checked="true"] .toggle-thumb,
+[dir='rtl'] .toggle-row.is-on .toggle-thumb {
+  transform: translateX(-13px);
 }
 
 /* Language Dropdown Select */

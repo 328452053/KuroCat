@@ -72,6 +72,7 @@ import {
   localizeBreedName,
   normalizeLanguageSetting,
   onLocaleLoaded,
+  localeDirection,
   setActiveLocale,
   setActiveLocaleAsync,
   t,
@@ -1700,6 +1701,7 @@ function syncDisplaySelectorUI(): void {
 
 function syncUI(): void {
   setActiveLocale(settings.language, resolvedBackendLocale);
+  document.documentElement.dir = localeDirection(getActiveLocale());
   applyDomTranslations();
   syncCustomBilingualLabels();
 
@@ -3100,6 +3102,7 @@ async function bootstrap(): Promise<void> {
     if (qLang) {
       settings.language = qLang;
       setActiveLocale(settings.language, resolvedBackendLocale);
+      document.documentElement.dir = localeDirection(getActiveLocale());
     }
     if (params.get('obs') === '1') settings.obsEnabled = true;
     if (params.get('live') === '1') settings.liveCaptureEnabled = true;
@@ -3330,6 +3333,7 @@ async function bootstrap(): Promise<void> {
     },
   });
   await setActiveLocaleAsync(settings.language, resolvedBackendLocale);
+  document.documentElement.dir = localeDirection(getActiveLocale());
   onLocaleLoaded(() => {
     syncUI();
     renderFooterUpdateState();

@@ -429,6 +429,7 @@ export function getCrabSignText(locale: string): string {
   if (loc.startsWith('es')) return '¡PILLADO!';
   if (loc.startsWith('pt')) return 'PEGUEI!';
   if (loc.startsWith('ru')) return 'ПОПАЛСЯ!';
+  if (loc.startsWith('ar')) return 'ضبطتك!';
   return 'NO SLACKING!';
 }
 
