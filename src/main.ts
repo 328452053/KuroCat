@@ -476,7 +476,8 @@ const IDLE_2D_DISPOSE_MS = 12000;
 let currentPeekEdge: PeekEdge = 'none';
 let currentPeekPreviewEdge: PeekEdge = 'none';
 let pausedGuardActive = false;
-let win7AfterRenderHook: (() => void) | null = null;
+let win7AfterRenderHook: ((fromAfterRender?: boolean) => void) | null = null;
+let win7ResetFrameCacheFn: (() => void) | null = null;
 const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 const stageArbiter = new StageArbiter();
 const skillDock = new SkillDockController({
@@ -2045,7 +2046,13 @@ function attachEngine2DAfterRender(target: KuroCatEngine): void {
         });
       }
     }
-    win7AfterRenderHook?.();
+    win7AfterRenderHook?.(true);
+  };
+}
+
+function attachEngine3DAfterRender(target: KuroCatEngine3D): void {
+  target.onAfterRender = () => {
+    win7AfterRenderHook?.(true);
   };
 }
 
@@ -3159,6 +3166,7 @@ function stopCafeDesktop(): void {
   broadcastCafeState();
   agentCompanion.syncExternalActivityState();
   syncSantaHatBubbleUI();
+  requestAnimationFrame(() => syncWin7OverlayFn?.(false));
   if (wasActive && settings.renderMode === '2d' && active3d) {
     activateRenderEngine();
   }
@@ -3212,7 +3220,6 @@ async function startCafeDesktop(): Promise<void> {
   if (
     privacyActive ||
     isCafeUnsupportedBreedNow() ||
-    isWin7Ulw ||
     webgl3dUnavailable
   ) {
     syncExclusiveSceneActiveToBackend();
@@ -3269,6 +3276,7 @@ async function startCafeDesktop(): Promise<void> {
   broadcastCafeState();
   agentCompanion.syncExternalActivityState();
   syncSantaHatBubbleUI();
+  requestAnimationFrame(() => syncWin7OverlayFn?.(false));
 }
 
 // ---- Desktop 3D Concert Grand Piano Skill (`cat-piano` / `KCS-CAT-PIANO`) ----
@@ -4738,6 +4746,7 @@ function disposeEngine3D(): void {
   const old = engine3d;
   engine3d = null;
   active3d = false;
+  old.onAfterRender = null;
   old.dispose();
   // Calling forceContextLoss() permanently loses the old <canvas>'s WebGL context per spec;
   // immediately swap in a brand-new <canvas id="pet-canvas-3d"> so switching back to 3D
@@ -4799,7 +4808,7 @@ function shouldUseGamepadNow(): boolean {
 }
 
 function wants3DNow(): boolean {
-  if (settings.catBreed === 'dafeiyu' || tailPickerOpen || isWin7Ulw || webgl3dUnavailable) {
+  if (settings.catBreed === 'dafeiyu' || tailPickerOpen || webgl3dUnavailable) {
     return false;
   }
   if (
@@ -4905,7 +4914,12 @@ function syncEngine3DState(): void {
   engine3d.setCompanionHabits(latestCompanionHabits);
   engine3d.setNightLampActive(companionNightLampActive, false);
   engine3d.setEyeGazeMode(settings.eyeGazeMode === 'window' ? 'window' : 'screen');
-  engine3d.setFpsCap(settings.fpsCap === 30 ? 30 : settings.fpsCap === 60 ? 60 : 0);
+  // Win7 ULW composites via offscreen readback (~30 FPS max); cap 3D FPS to 30 and
+  // clamp software WebGL (SwiftShader) DPR to 1.0 so CPU/GPU stay lean with zero wasted frames.
+  engine3d.setMaxDprCap(isWin7Ulw && engine3d.isSoftwareRenderer() ? 1.0 : 1.25);
+  engine3d.setFpsCap(
+    isWin7Ulw ? 30 : settings.fpsCap === 30 ? 30 : settings.fpsCap === 60 ? 60 : 0,
+  );
   engine3d.setPeekEdge(currentPeekEdge);
   engine3d.setPeekPreview(currentPeekPreviewEdge);
   engine3d.resize();
@@ -5111,6 +5125,7 @@ function activateRenderEngine(): void {
       canvas3d.classList.remove('webgl-probe-init');
       canvas3d.classList.add('hidden');
       active3d = false;
+      win7ResetFrameCacheFn?.();
     }
     canvas3d.classList.remove('webgl-probe-init');
     canvas.classList.remove('hidden');
@@ -5218,6 +5233,7 @@ function activateRenderEngine(): void {
         engine3d.start();
       }
       active3d = true;
+      win7ResetFrameCacheFn?.();
       agentCompanion.syncExternalActivityState();
       scheduleAgentBubbleLayout();
       if (treatModeActive) {
@@ -5293,6 +5309,7 @@ function activateRenderEngine(): void {
         engine3d.onInteractionSync = syncPetInteractionToLive;
         engine3d.onTreatUpdate = (st) => handleTreatEngineUpdate('3d', st);
         engine3d.onNightLampReady = () => syncNightLampHitRectToBackend();
+        attachEngine3DAfterRender(engine3d);
         engine3d.setKnittingState(knittingPersisted);
         engine3d.onKnittingChange = (snap, reason) => {
           knittingPersisted = {
@@ -5354,6 +5371,17 @@ function activateRenderEngine(): void {
         canvas3d.classList.remove('webgl-probe-init');
         canvas3d.classList.add('hidden');
         canvas.classList.remove('hidden');
+        if (settings.renderMode !== '2d' || settings.catBreed === 'naiwa') {
+          const fallbackSettings: AppSettings = {
+            ...settings,
+            renderMode: '2d',
+            catBreed: settings.catBreed === 'naiwa' ? 'black' : settings.catBreed,
+          };
+          settings = fallbackSettings;
+          if (isTauriRuntime) {
+            void invoke('update_settings', { patch: fallbackSettings }).catch(() => {});
+          }
+        }
         activateRenderEngine();
       })
       .finally(() => {
@@ -5383,7 +5411,7 @@ function formatHeaderCatName(cat: CatSkinConfig): string {
 function renderBreedPills(): void {
   if (!breedPillsEl) return;
   breedPillsEl.innerHTML = '';
-  const hideNaiwa = isWin7Ulw || settings.renderMode === '2d';
+  const hideNaiwa = webgl3dUnavailable || settings.renderMode === '2d';
   const visibleCats = hideNaiwa ? catList.filter((c) => c.id !== 'naiwa') : catList;
   for (const cat of visibleCats) {
     const btn = document.createElement('button');
@@ -9312,6 +9340,10 @@ async function bootstrap(): Promise<void> {
         if (fishingCatchFusionEl && !fishingCatchFusionEl.classList.contains('hidden')) {
           pushElementOverlayRect(fishingCatchFusionEl, 13);
         }
+        if (cafeTopBarEl && !cafeTopBarEl.classList.contains('hidden')) {
+          const inner = cafeTopBarEl.querySelector<HTMLElement>('.kc-cafe-topbar-inner');
+          pushElementOverlayRect(inner || cafeTopBarEl, 999);
+        }
         if (pianoRhythmCanvasEl && !pianoRhythmCanvasEl.classList.contains('hidden')) {
           pushElementOverlayRect(pianoRhythmCanvasEl, 0);
         }
@@ -9443,52 +9475,109 @@ async function bootstrap(): Promise<void> {
       let win7CompositeCanvas: HTMLCanvasElement | null = null;
       let win7CompositeCtx: CanvasRenderingContext2D | null = null;
 
-      const presentWin7Frame = () => {
-        if (!win7Visible || frameBusy || !petCtx) return;
+      const presentWin7Frame = (fromAfterRender = false) => {
+        if (!win7Visible || frameBusy) return;
         const now = performance.now();
         if (now - lastPresentMs < 28) return;
-        const w = canvas.width;
-        const h = canvas.height;
-        if (w < 8 || h < 8) return;
 
-        const hudVisible = Boolean(
-          fishingSnapshot.active &&
-            fishingHudCanvasEl &&
-            !fishingHudCanvasEl.classList.contains('hidden') &&
-            fishingHudCanvasEl.width > 0 &&
-            fishingHudCanvasEl.height > 0,
-        );
-        const needTreatHitBackdrop = treatModeActive;
-        let sourceCtx: CanvasRenderingContext2D = petCtx;
-        if ((hudVisible && fishingHudCanvasEl) || needTreatHitBackdrop) {
+        const is3dFrame = Boolean(active3d && engine3d && !engine3d.isContextLost());
+        let w = 0;
+        let h = 0;
+        let sourceCtx: CanvasRenderingContext2D | null = null;
+
+        if (is3dFrame && engine3d) {
+          if (!fromAfterRender) {
+            engine3d.renderSnapshot();
+          }
+          if (canvas3d.width < 8 || canvas3d.height < 8) return;
+          const dpr = Math.min(2, Math.max(window.devicePixelRatio || 1, 1));
+          const rect = canvas3d.getBoundingClientRect();
+          w = Math.max(1, Math.round((rect.width || window.innerWidth || canvas3d.width) * dpr));
+          h = Math.max(1, Math.round((rect.height || window.innerHeight || canvas3d.height) * dpr));
+          if (w < 8 || h < 8) return;
           if (!win7CompositeCanvas) {
             win7CompositeCanvas = document.createElement('canvas');
             win7CompositeCtx = win7CompositeCanvas.getContext('2d', {
               willReadFrequently: true,
             });
           }
-          if (win7CompositeCanvas && win7CompositeCtx) {
-            if (win7CompositeCanvas.width !== w || win7CompositeCanvas.height !== h) {
-              win7CompositeCanvas.width = w;
-              win7CompositeCanvas.height = h;
-            }
-            win7CompositeCtx.clearRect(0, 0, w, h);
-            if (needTreatHitBackdrop) {
-              // Win32 UpdateLayeredWindow passes clicks through alpha == 0 pixels.
-              // Keep a visually invisible alpha (~2/255) hit-catch layer during treat feeding
-              // so squeezing next to the cat's mouth always hits ulw_hwnd on Win7.
-              win7CompositeCtx.fillStyle = 'rgba(0, 0, 0, 0.008)';
-              win7CompositeCtx.fillRect(0, 0, w, h);
-            }
-            win7CompositeCtx.drawImage(canvas, 0, 0, w, h);
-            if (hudVisible && fishingHudCanvasEl) {
-              win7CompositeCtx.drawImage(fishingHudCanvasEl, 0, 0, w, h);
-            }
-            sourceCtx = win7CompositeCtx;
+          if (!win7CompositeCanvas || !win7CompositeCtx) return;
+          if (win7CompositeCanvas.width !== w || win7CompositeCanvas.height !== h) {
+            win7CompositeCanvas.width = w;
+            win7CompositeCanvas.height = h;
           }
-        } else if (win7CompositeCanvas && (win7CompositeCanvas.width > 1 || win7CompositeCanvas.height > 1)) {
-          win7CompositeCanvas.width = 1;
-          win7CompositeCanvas.height = 1;
+          win7CompositeCtx.clearRect(0, 0, w, h);
+          if (treatModeActive) {
+            win7CompositeCtx.fillStyle = 'rgba(0, 0, 0, 0.008)';
+            win7CompositeCtx.fillRect(0, 0, w, h);
+          }
+          win7CompositeCtx.drawImage(canvas3d, 0, 0, w, h);
+          const fishHudVisible = Boolean(
+            fishingSnapshot.active &&
+              fishingHudCanvasEl &&
+              !fishingHudCanvasEl.classList.contains('hidden') &&
+              fishingHudCanvasEl.width > 0 &&
+              fishingHudCanvasEl.height > 0,
+          );
+          if (fishHudVisible && fishingHudCanvasEl) {
+            win7CompositeCtx.drawImage(fishingHudCanvasEl, 0, 0, w, h);
+          }
+          const cafeHudVisible = Boolean(
+            cafeModeActive &&
+              cafeHudCanvasEl &&
+              !cafeHudCanvasEl.classList.contains('hidden') &&
+              cafeHudCanvasEl.width > 0 &&
+              cafeHudCanvasEl.height > 0,
+          );
+          if (cafeHudVisible && cafeHudCanvasEl) {
+            win7CompositeCtx.drawImage(cafeHudCanvasEl, 0, 0, w, h);
+          }
+          sourceCtx = win7CompositeCtx;
+        } else {
+          if (!petCtx) return;
+          w = canvas.width;
+          h = canvas.height;
+          if (w < 8 || h < 8) return;
+
+          const hudVisible = Boolean(
+            fishingSnapshot.active &&
+              fishingHudCanvasEl &&
+              !fishingHudCanvasEl.classList.contains('hidden') &&
+              fishingHudCanvasEl.width > 0 &&
+              fishingHudCanvasEl.height > 0,
+          );
+          const needTreatHitBackdrop = treatModeActive;
+          sourceCtx = petCtx;
+          if ((hudVisible && fishingHudCanvasEl) || needTreatHitBackdrop) {
+            if (!win7CompositeCanvas) {
+              win7CompositeCanvas = document.createElement('canvas');
+              win7CompositeCtx = win7CompositeCanvas.getContext('2d', {
+                willReadFrequently: true,
+              });
+            }
+            if (win7CompositeCanvas && win7CompositeCtx) {
+              if (win7CompositeCanvas.width !== w || win7CompositeCanvas.height !== h) {
+                win7CompositeCanvas.width = w;
+                win7CompositeCanvas.height = h;
+              }
+              win7CompositeCtx.clearRect(0, 0, w, h);
+              if (needTreatHitBackdrop) {
+                // Win32 UpdateLayeredWindow passes clicks through alpha == 0 pixels.
+                // Keep a visually invisible alpha (~2/255) hit-catch layer during treat feeding
+                // so squeezing next to the cat's mouth always hits ulw_hwnd on Win7.
+                win7CompositeCtx.fillStyle = 'rgba(0, 0, 0, 0.008)';
+                win7CompositeCtx.fillRect(0, 0, w, h);
+              }
+              win7CompositeCtx.drawImage(canvas, 0, 0, w, h);
+              if (hudVisible && fishingHudCanvasEl) {
+                win7CompositeCtx.drawImage(fishingHudCanvasEl, 0, 0, w, h);
+              }
+              sourceCtx = win7CompositeCtx;
+            }
+          } else if (win7CompositeCanvas && (win7CompositeCanvas.width > 1 || win7CompositeCanvas.height > 1)) {
+            win7CompositeCanvas.width = 1;
+            win7CompositeCanvas.height = 1;
+          }
         }
 
         const imgData = sourceCtx.getImageData(0, 0, w, h);
@@ -9522,11 +9611,19 @@ async function bootstrap(): Promise<void> {
       };
 
       win7AfterRenderHook = presentWin7Frame;
+      win7ResetFrameCacheFn = () => {
+        lastFrameKey = '';
+        lastPresentMs = 0;
+      };
       if (engine) {
         attachEngine2DAfterRender(engine);
       }
+      if (engine3d) {
+        attachEngine3DAfterRender(engine3d);
+        syncEngine3DState();
+      }
       // Kick initial presentation immediately & keep overlay bounds in sync if toast/menu resizes
-      setTimeout(presentWin7Frame, 30);
+      setTimeout(() => presentWin7Frame(false), 30);
       setInterval(() => syncWin7Overlay(false), 200);
     }
   } catch {

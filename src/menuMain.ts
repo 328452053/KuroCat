@@ -383,7 +383,6 @@ let displaySelectorState: DisplaySelectorState = {
   displays: [],
 };
 let pauseHotkeyStatus: 'active' | 'conflict' | 'disabled' = 'active';
-let isWin7UlwMode = false;
 let recordingPauseHotkey = false;
 let nameTagComposing = false;
 let nameTagDebounceTimer: number | null = null;
@@ -860,7 +859,7 @@ function renderBreedPills(): void {
 
   const importedIds = getImportedSkinIds();
   const pinnedFirstIds = getPinnedFirstSkinIds();
-  const hideNaiwa = isWin7UlwMode || settings.renderMode === '2d';
+  const hideNaiwa = settings.renderMode === '2d';
   const visibleAll = hideNaiwa ? catList.filter((c) => c.id !== 'naiwa') : catList;
   const pinnedCats = visibleAll.filter((c) => pinnedFirstIds.has(c.id));
   const regularCats = visibleAll.filter((c) => !importedIds.has(c.id) && !pinnedFirstIds.has(c.id));
@@ -1939,8 +1938,8 @@ function syncUI(): void {
   const isDafeiyu = settings.catBreed === 'dafeiyu';
   const isNaiwa = settings.catBreed === 'naiwa';
   // DaFeiYu is 2D-only and Naiwa is 3D-only — hide render mode switcher (and its divider) for both!
-  document.getElementById('render-mode-row')?.classList.toggle('hidden', isNonCat || isWin7UlwMode);
-  document.getElementById('render-mode-divider')?.classList.toggle('hidden', isNonCat || isWin7UlwMode);
+  document.getElementById('render-mode-row')?.classList.toggle('hidden', isNonCat);
+  document.getElementById('render-mode-divider')?.classList.toggle('hidden', isNonCat);
   document.getElementById('treat-card')?.classList.toggle('hidden', isNonCat);
   // Naiwa wears 3D hats/glasses in Plaza Accessories + unlocked Golden Crown / Knitted Santa Hat in style-card
   document
@@ -3247,7 +3246,7 @@ async function bootstrap(): Promise<void> {
   initInlineWardrobe({
     isTauri: () => inTauriMode,
     getCatBreed: () => settings.catBreed || 'black',
-    getRenderMode: () => (isWin7UlwMode || settings.renderMode === '2d' ? '2d' : '3d'),
+    getRenderMode: () => (settings.renderMode === '2d' ? '2d' : '3d'),
     onAppliedSkin: (nextSettings, nextWardrobe) => {
       if (nextSettings && typeof nextSettings === 'object') {
         settings = nextSettings as AppSettings;
@@ -3378,7 +3377,6 @@ async function bootstrap(): Promise<void> {
       pauseHotkeyStatus = hkStatus;
     }
     if (isWin7) {
-      isWin7UlwMode = true;
       document.documentElement.classList.add('win7-ulw-mode');
     }
     syncUI();
