@@ -273,7 +273,7 @@ function flattenJson(obj, prefix = '') {
   return out;
 }
 
-test('9-locale parity: all locales/*.json have complete non-empty knitting, wardrobe/plaza, and naiwa keys', () => {
+test('10-locale parity: all locales/*.json have complete non-empty knitting, wardrobe/plaza, and naiwa keys', () => {
   const expectedLocales = [
     'zh-CN',
     'zh-TW',

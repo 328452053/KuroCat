@@ -286,7 +286,12 @@ html.win7-ulw-mode .wardrobe-top-dim-seg {
 }
 
 .scale-tick-mid {
-  margin-inline-start: 16%;
+  margin-left: 16%;
+}
+
+[dir='rtl'] .scale-tick-mid {
+  margin-left: 0;
+  margin-right: 16%;
 }
 
 .kb-pills {
@@ -1818,13 +1823,18 @@ html.win7-ulw-mode .floating-side-menu.scheme-a-menu {
 .toggle-thumb {
   position: absolute;
   top: 1.5px;
-  inset-inline-start: 1.5px;
+  left: 1.5px;
   width: 12px;
   height: 12px;
   border-radius: 50%;
   background: #e5e7eb;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease;
+}
+
+[dir='rtl'] .toggle-thumb {
+  left: auto;
+  right: 1.5px;
 }
 
 .handover-switch {
@@ -2083,6 +2093,15 @@ html.win7-ulw-mode .floating-side-menu.scheme-a-menu {
   transform: translateY(-50%);
   pointer-events: none;
   color: #9ca3af;
+}
+
+[dir='rtl'] .lang-select {
+  padding: 4.5px 9px 4.5px 24px;
+}
+
+[dir='rtl'] .select-chevron {
+  right: auto;
+  left: 8px;
 }
 
 /* System Quick Action Row */
