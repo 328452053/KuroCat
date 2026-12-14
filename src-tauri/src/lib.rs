@@ -6214,7 +6214,6 @@ fn is_allowed_release_url(url: &str) -> bool {
     u.starts_with("https://github.com/qianyiai/KuroCat/")
         || u.starts_with("https://kurocat.org/")
         || u.starts_with("https://cnb.cool/kurocat/KuroCat/")
-        || u.starts_with("https://qianyi.one/kurocat/")
 }
 
 #[tauri::command]

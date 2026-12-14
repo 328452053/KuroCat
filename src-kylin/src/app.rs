@@ -85,7 +85,6 @@ fn is_allowed_release_url(url: &str) -> bool {
     u.starts_with("https://github.com/qianyiai/KuroCat/")
         || u.starts_with("https://kurocat.org/")
         || u.starts_with("https://cnb.cool/kurocat/KuroCat/")
-        || u.starts_with("https://qianyi.one/kurocat/")
 }
 
 fn resolve_safe_release_url(url: Option<&str>) -> &str {
@@ -5472,10 +5471,6 @@ mod tests {
         assert_eq!(
             resolve_safe_release_url(Some("https://cnb.cool/kurocat/KuroCat/-/releases")),
             "https://cnb.cool/kurocat/KuroCat/-/releases"
-        );
-        assert_eq!(
-            resolve_safe_release_url(Some("https://qianyi.one/kurocat/releases")),
-            "https://qianyi.one/kurocat/releases"
         );
         assert_eq!(
             resolve_safe_release_url(Some("https://kurocat.net/evil")),
