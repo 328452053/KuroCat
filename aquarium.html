@@ -93,6 +93,7 @@
         background: rgba(9, 18, 34, .82);
         border: 1px solid rgba(186, 230, 253, .24);
         z-index: 8;
+        transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
       }
       .aq-view button {
         font: 600 11px/18px system-ui, sans-serif;
@@ -260,6 +261,7 @@
         letter-spacing: 0.01em;
         color: #f8fafc;
         pointer-events: none;
+        transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
       }
 
       .aq-status-dot {
@@ -779,6 +781,7 @@
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
         align-self: center;
         max-width: 100%;
+        transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
       }
 
       .aq-pill-btn {
@@ -836,6 +839,90 @@
 
       .hidden {
         display: none !important;
+      }
+
+      /* Unified Desktop HUD Modes (#299): auto (hover), always, hidden */
+      html[data-hud-mode='hidden']:not(.aq-drawer-open) .aq-status-badge,
+      html[data-hud-mode='hidden']:not(.aq-drawer-open) .aq-view,
+      html[data-hud-mode='hidden']:not(.aq-drawer-open) .aq-top-close,
+      html[data-hud-mode='auto']:not(.aq-hud-hover):not(.aq-hud-intro):not(.aq-drawer-open):not(.aq-context-open) .aq-status-badge,
+      html[data-hud-mode='auto']:not(.aq-hud-hover):not(.aq-hud-intro):not(.aq-drawer-open):not(.aq-context-open) .aq-view,
+      html[data-hud-mode='auto']:not(.aq-hud-hover):not(.aq-hud-intro):not(.aq-drawer-open):not(.aq-context-open) .aq-top-close {
+        opacity: 0 !important;
+        transform: translateY(-5px);
+        pointer-events: none !important;
+      }
+
+      html[data-hud-mode='hidden']:not(.aq-drawer-open) .aq-view *,
+      html[data-hud-mode='auto']:not(.aq-hud-hover):not(.aq-hud-intro):not(.aq-drawer-open):not(.aq-context-open) .aq-view * {
+        pointer-events: none !important;
+      }
+
+      html[data-hud-mode='hidden']:not(.aq-drawer-open) .aq-pill-bar,
+      html[data-hud-mode='auto']:not(.aq-hud-hover):not(.aq-hud-intro):not(.aq-drawer-open):not(.aq-context-open) .aq-pill-bar {
+        opacity: 0 !important;
+        transform: translateY(6px);
+        pointer-events: none !important;
+      }
+
+      html[data-hud-mode='hidden']:not(.aq-drawer-open) .aq-pill-bar *,
+      html[data-hud-mode='auto']:not(.aq-hud-hover):not(.aq-hud-intro):not(.aq-drawer-open):not(.aq-context-open) .aq-pill-bar * {
+        pointer-events: none !important;
+      }
+
+      /* Sleek Right-Click Recovery Popover (always accessible even in Hidden HUD mode) */
+      .aq-ctx-menu {
+        position: fixed;
+        z-index: 40;
+        min-width: 152px;
+        padding: 4px;
+        border-radius: 10px;
+        background: rgba(12, 20, 36, 0.94);
+        border: 1px solid rgba(186, 230, 253, 0.28);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .aq-ctx-menu.hidden {
+        display: none !important;
+      }
+
+      .aq-ctx-item {
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: #e2e8f0;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 5px 9px;
+        border-radius: 7px;
+        cursor: pointer;
+        text-align: left;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        white-space: nowrap;
+      }
+
+      .aq-ctx-item:hover {
+        background: rgba(56, 189, 248, 0.22);
+        color: #fff;
+      }
+
+      .aq-ctx-item.danger:hover {
+        background: rgba(239, 68, 68, 0.24);
+        color: #fecaca;
+      }
+
+      .aq-ctx-kbd {
+        font-size: 9.5px;
+        color: rgba(148, 163, 184, 0.9);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
     </style>
   </head>
@@ -924,6 +1011,15 @@
           <span class="aq-dup-dot hidden" id="aq-dup-badge">0</span>
         </button>
       </div>
+    </div>
+
+    <div class="aq-ctx-menu hidden" id="aq-ctx-menu" role="menu" aria-label="Aquarium actions">
+      <button class="aq-ctx-item" id="aq-ctx-toggle-hud" type="button" role="menuitem">
+        <span id="aq-ctx-toggle-hud-label">🙈 隐藏按钮</span>
+        <span class="aq-ctx-kbd" id="aq-ctx-toggle-hud-kbd">Alt+Shift+H</span>
+      </button>
+      <button class="aq-ctx-item" id="aq-ctx-manage" type="button" role="menuitem">⚙️ 管理鱼缸</button>
+      <button class="aq-ctx-item danger" id="aq-ctx-close" type="button" role="menuitem">× 收起鱼缸</button>
     </div>
 
     <script type="module" src="/src/aquariumWindowMain.ts"></script>

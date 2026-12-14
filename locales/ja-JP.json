@@ -152,9 +152,11 @@
     "opacity_reset_title": "クリックで 100% に戻す",
     "perf_lang_label": "FPS 上限と言語",
     "fps_auto": "自動",
+    "fps_uncapped": "無制限",
     "fps_60": "60 FPS",
     "fps_eco": "30 FPS",
     "fps_auto_title": "通常 60 FPS、ゲームや CAD/3D アプリ前面時は自動で 30 FPS 省電力",
+    "fps_uncapped_title": "ディスプレイのネイティブ更新レート（120/144/240Hz）で描画（ゲーム/CAD 自動制限なし）",
     "fps_60_title": "常に 60 FPS（ゲームや CAD アプリでの自動省電力制限を無効化）",
     "fps_eco_title": "常に 30 FPS 省電力モード",
     "lang_auto": "システム自動",
@@ -223,6 +225,7 @@
     "tagmat_crimson": "クリムゾンエナメル",
     "crown_label": "黄金の王冠",
     "santa_hat_label": "手編みサンタ帽",
+    "christmas_scarf_label": "手編み赤いマフラー",
     "gold_rod_label": "✨ 黄金の釣竿",
     "gold_rod_tip": "キャッチバーが広がり、すべての魚が釣りやすくなります",
     "dafeiyu_fishing_note": "🐳 クジラ娘は 2D 釣り対応（おやつは猫専用）",
@@ -358,7 +361,17 @@
     "skill_check_failed": "スキル更新の確認に失敗しました",
     "skill_update_ok": "「{name}」を v{ver} に更新しました",
     "skill_update_all_ok": "{count} 件のスキルを更新しました",
-    "skill_update_failed": "スキル更新に失敗しました：{err}"
+    "skill_update_failed": "スキル更新に失敗しました：{err}",
+    "desktop_hud_short": "ボタン表示",
+    "desktop_hud_title": "水槽・釣り・猫カフェ・ピアノの操作ボタン表示を設定（既定：ホバー表示）",
+    "desktop_hud_auto": "ホバー",
+    "desktop_hud_auto_title": "通常時は非表示ですっきり、マウスを重ねると表示",
+    "desktop_hud_always": "常時",
+    "desktop_hud_always_title": "すべての操作ボタンを常に表示",
+    "desktop_hud_hidden": "非表示",
+    "desktop_hud_hidden_title": "鑑賞モード：操作ボタンを完全に隠します（右クリックやショートカットで復帰）",
+    "hud_hotkey_label": "ボタン切替キー",
+    "hud_hotkey_title": "クリックしてショートカットを設定（ボタンの表示/非表示を切替・Escでキャンセル）"
   },
   "privacy": {
     "keys_hidden": "🔒 パスワード入力中 · キー非表示",
@@ -401,7 +414,11 @@
     "btn_changelog": "更新内容 ↗",
     "changelog_title": "リリースノート全文を開く",
     "btn_details": "詳細",
-    "btn_details_collapse": "閉じる"
+    "btn_details_collapse": "閉じる",
+    "desktop_hud_hidden_hk": "ボタン非表示 · {hotkey} で復帰",
+    "desktop_hud_hidden": "ボタン非表示 · 右クリックで復帰",
+    "desktop_hud_auto": "デスクトップボタン：ホバー表示",
+    "desktop_hud_always": "デスクトップボタン：常に表示"
   },
   "tray": {
     "tooltip": "KuroCat",
@@ -449,6 +466,7 @@
     "scale_100": "100%（標準）",
     "scale_125": "125%（大きめ）",
     "scale_150": "150%（特大）",
+    "scale_200": "200%（超特大）",
     "kb_menu": "キーボード配列と視点",
     "kb_65": "65% コンパクト配列",
     "kb_98": "98 キー コンパクト（テンキー付）",
@@ -466,6 +484,7 @@
     "lang_auto": "システム言語に合わせる",
     "fps_menu": "フレームレート上限",
     "fps_auto": "自動 60 FPS（ゲーム/CAD 省電力・標準）",
+    "fps_uncapped": "無制限（ネイティブ高リフレッシュ・制限なし）",
     "fps_60": "常に 60 FPS（自動制限なし）",
     "fps_30": "省電力 30 FPS（低負荷）",
     "reset_pos": "右下に位置をリセット",
@@ -480,7 +499,11 @@
     "interact_menu": "反応・ガード",
     "system_menu": "環境設定",
     "quit": "KuroCat を終了",
-    "feed_treat": "🐟 猫おやつをあげる"
+    "feed_treat": "🐟 猫おやつをあげる",
+    "desktop_hud_menu": "デスクトップボタン",
+    "desktop_hud_auto": "ホバー時に表示（推奨）",
+    "desktop_hud_always": "常に表示",
+    "desktop_hud_hidden": "すべて非表示"
   },
   "fishing": {
     "catch_drumstick_name": "こんがりチキン",
@@ -639,6 +662,7 @@
   },
   "knitting": {
     "unlock_bubble": "ご主人さまの休憩中に、自分でサンタ帽を編んだよ！",
+    "scarf_unlock_bubble": "ご主人さまの休憩中に、自分で赤いクリスマスマフラーを編んだよ！",
     "close_title": "閉じる"
   },
   "agent": {

@@ -6,9 +6,12 @@
 // Compliance: ZERO external URLs or domain names printed anywhere on the poster.
 // =============================================================================
 
+import { pt } from './pianoUiI18n';
+
 export interface PianoResultPosterInput {
   pieceTitle: string;
   composer?: string;
+  locale?: string;
   grade: string;
   /** Accuracy percentage in [0, 100], e.g. 96.8 */
   accuracyPct: number;
@@ -150,7 +153,7 @@ function sanitizePieceTitleForFilename(pieceTitle: string): string {
     .replace(/^[.\s-]+|[.\s-]+$/g, '')
     .slice(0, 36)
     .replace(/[.\s-]+$/g, '');
-  return cleaned || '演奏曲';
+  return cleaned || pt('resultUntitled');
 }
 
 function buildAsciiTauriFilename(safeTitle: string, stamp: string): string {
@@ -520,13 +523,14 @@ function drawCornerFiligree(ctx: CanvasRenderingContext2D, x: number, y: number)
 }
 
 function formatModeBadgeText(input: PianoResultPosterInput): string {
-  const diff = (input.difficultyLabel || '🌸 轻松').trim();
-  const mode = input.laneCount === 2 ? '2K 卷轴' : `${input.laneCount}K 瀑布`;
+  const loc = input.locale;
+  const diff = (input.difficultyLabel || pt('diffEasy', loc)).trim();
+  const mode = input.laneCount === 2 ? pt('lane2kLabel', loc) : pt('laneFallLabel', loc, { lanes: input.laneCount });
   const rawKm = (input.keymapLabel || (input.laneCount === 6 ? 'SDFJKL' : 'DFJK')).trim();
   // Keep compact keymap text in the pill (strip redundant verbose prefix if caller passed full label)
   const kmCompact = rawKm
-    .replace(/^⌨️\s*双手\s*/u, '')
-    .replace(/^🤚\s*单手\s*/u, '')
+    .replace(/^⌨️\s*(?:双手|雙手|両手|양손)?\s*/u, '')
+    .replace(/^🤚\s*(?:单手|單手|片手|한손)?\s*/u, '')
     .replace(/^🎮\s*/u, '')
     .trim();
   const clip = (input.clipLabel || '').trim();
@@ -534,9 +538,9 @@ function formatModeBadgeText(input: PianoResultPosterInput): string {
   return clip ? `${base} · ${clip}` : base;
 }
 
-function cleanPosterPieceTitle(raw?: string): string {
+function cleanPosterPieceTitle(raw?: string, locale?: string): string {
   const cleaned = (raw || '').replace(/\.(?:midi?|kcscore\.json|json)$/i, '').trim();
-  return cleaned || '未命名钢琴曲';
+  return cleaned || pt('resultUntitled', locale);
 }
 
 export function cleanPosterComposer(raw?: string): string {
@@ -550,7 +554,7 @@ export function cleanPosterComposer(raw?: string): string {
   s = s.replace(/^[·•\-|\s]+|[·•\-|\s]+$/g, '').trim();
   if (
     !s ||
-    /^(?:AI\s*[·•]\s*MCP(?:\s*(?:MIDI|直推))?|AI\s*教猫(?:学会|钢琴曲)|AI\s*推送\s*MIDI\s*钢琴曲|本地(?:导入)?\s*MIDI|自定义\s*JSON\s*曲谱)$/iu.test(
+    /^(?:AI\s*[·•]\s*MCP(?:\s*(?:MIDI|直推))?|AI\s*教猫(?:学会|钢琴曲)|AI\s*推送\s*MIDI\s*钢琴曲|本地(?:导入)?\s*MIDI|自定义\s*JSON\s*曲谱|Local\s*MIDI(?:\s*[·•]\s*\d+\s*BPM)?|Custom\s*JSON\s*Score|KuroCat\s*AI\s*[·•]\s*Auto\s*Accompaniment)$/iu.test(
       s,
     )
   ) {
@@ -607,7 +611,8 @@ export async function renderPianoResultPosterDataUrl(
   const missVal = Number.isFinite(input.miss) ? Math.max(0, Math.round(input.miss)) : 0;
   const gradeNorm = (input.grade || 'C').trim().toUpperCase();
   const palette = GRADE_PALETTES[gradeNorm] ?? GRADE_PALETTES.C;
-  const pieceTitle = cleanPosterPieceTitle(input.pieceTitle);
+  const loc = input.locale;
+  const pieceTitle = cleanPosterPieceTitle(input.pieceTitle, loc);
   const composer = cleanPosterComposer(input.composer);
   const playedAt = input.playedAt instanceof Date ? input.playedAt : new Date();
 
@@ -677,7 +682,7 @@ export async function renderPianoResultPosterDataUrl(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#f2d38a';
-  ctx.fillText('🎹 KuroCat 钢琴厅 · 演奏战绩', 68, 104);
+  ctx.fillText(pt('resultEyebrow', loc), 68, 104);
   ctx.restore();
 
   const modePillText = formatModeBadgeText(input);
@@ -846,7 +851,7 @@ export async function renderPianoResultPosterDataUrl(
   ctx.fillRect(fx, fy + fh - 84, fw, 84);
 
   // Top-left corner stage & breed tag inside frame
-  const stageTagBase = input.stageMode === '2d' ? '2D 钢琴厅实景' : '3D 音乐厅实景';
+  const stageTagBase = input.stageMode === '2d' ? pt('resultStage2dPoster', loc) : pt('resultStage3dPoster', loc);
   const breedSuffix = input.breedLabel?.trim() ? ` · ${input.breedLabel.trim()}` : '';
   drawPill(ctx, {
     x: fx + 22,
@@ -885,7 +890,7 @@ export async function renderPianoResultPosterDataUrl(
       y: fy + 20,
       h: 40,
       padX: 16,
-      text: '🛡️ 护航',
+      text: pt('assistLabel', loc),
       font: `800 18px ${FONT_SANS}`,
       fill: 'rgba(14, 34, 54, 0.82)',
       stroke: 'rgba(125, 211, 252, 0.60)',
@@ -1010,7 +1015,7 @@ export async function renderPianoResultPosterDataUrl(
   ctx.textBaseline = 'middle';
   ctx.font = `800 22px ${FONT_SANS}`;
   ctx.fillStyle = 'rgba(232, 199, 123, 0.84)';
-  ctx.fillText('演奏准度  ACCURACY', accX, heroRowY + 56);
+  ctx.fillText(pt('resultAccLabel', loc), accX, heroRowY + 56);
 
   const accStr = `${accPct.toFixed(1)}%`;
   ctx.font = `900 108px ${FONT_NUM}`;
@@ -1064,7 +1069,7 @@ export async function renderPianoResultPosterDataUrl(
   const scoreX = heroRowX + 44;
   ctx.font = `700 20px ${FONT_SANS}`;
   ctx.fillStyle = 'rgba(216, 206, 190, 0.78)';
-  ctx.fillText('总分  SCORE', scoreX, heroRowY + 270);
+  ctx.fillText(pt('resultScoreLabel', loc), scoreX, heroRowY + 270);
 
   const scoreStr = scoreVal.toLocaleString('en-US');
   ctx.font = `900 ${scoreStr.length > 9 ? 42 : 50}px ${FONT_NUM}`;
@@ -1075,7 +1080,7 @@ export async function renderPianoResultPosterDataUrl(
   const comboX = botMidX + 44;
   ctx.font = `700 20px ${FONT_SANS}`;
   ctx.fillStyle = 'rgba(216, 206, 190, 0.78)';
-  ctx.fillText('最高连击  MAX COMBO', comboX, heroRowY + 270);
+  ctx.fillText(pt('resultComboLabel', loc), comboX, heroRowY + 270);
 
   const comboStr = input.fullCombo ? `${maxComboVal} · FC` : `${maxComboVal}`;
   ctx.font = `900 50px ${FONT_NUM}`;
@@ -1193,7 +1198,7 @@ export async function renderPianoResultPosterDataUrl(
   ctx.textAlign = 'left';
   ctx.font = `800 26px ${FONT_SANS}`;
   ctx.fillStyle = 'rgba(238, 210, 146, 0.90)';
-  ctx.fillText('KuroCat · 桌面猫咪钢琴厅', 68, 1818);
+  ctx.fillText(pt('resultPosterFooter', loc), 68, 1818);
 
   ctx.textAlign = 'right';
   ctx.font = `600 24px ${FONT_NUM}`;
@@ -1208,7 +1213,7 @@ function pngDataUrlToBlob(dataUrl: string): Blob {
   const prefix = 'data:image/png;base64,';
   const trimmed = dataUrl.trim();
   if (!trimmed.startsWith(prefix)) {
-    throw new Error('仅支持 PNG 格式图片');
+    throw new Error(pt('posterPngOnlyErr'));
   }
   const b64 = trimmed.slice(prefix.length).replace(/\s+/g, '');
   const bin = window.atob(b64);
@@ -1243,7 +1248,7 @@ export async function savePianoResultPosterToDesktop(
 ): Promise<SavePianoResultPosterResult> {
   const safeTitle = sanitizePieceTitleForFilename(pieceTitle);
   const stamp = formatFilenameStamp(new Date());
-  const filename = `KuroCat-战绩-${safeTitle}-${stamp}.png`;
+  const filename = `KuroCat-${pt('resultFilenamePrefix')}-${safeTitle}-${stamp}.png`;
 
   const androidHost = getAndroidPosterBridge();
   if (androidHost?.savePosterPngBase64) {
@@ -1261,7 +1266,7 @@ export async function savePianoResultPosterToDesktop(
         ok: false,
         filename,
         method: 'desktop',
-        error: '无法写入手机相册，请检查存储权限',
+        error: pt('posterAlbumErr'),
       };
     } catch (err) {
       return {
@@ -1335,7 +1340,7 @@ export async function copyPianoResultPoster(dataUrl: string, pieceTitle = 'recit
     try {
       const safeTitle = sanitizePieceTitleForFilename(pieceTitle);
       const stamp = formatFilenameStamp(new Date());
-      return Boolean(androidHost.sharePosterPngBase64(`KuroCat-战绩-${safeTitle}-${stamp}.png`, dataUrl));
+      return Boolean(androidHost.sharePosterPngBase64(`KuroCat-${pt('resultFilenamePrefix')}-${safeTitle}-${stamp}.png`, dataUrl));
     } catch {
       return false;
     }

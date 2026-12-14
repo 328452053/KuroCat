@@ -19,7 +19,14 @@ export interface SkillTransientBubbleInput {
 }
 
 export interface SkillHudBroadcastMessage {
-  type: 'dock-set' | 'dock-clear' | 'bubble-show' | 'bubble-dismiss';
+  type:
+    | 'dock-set'
+    | 'dock-clear'
+    | 'dock-action'
+    | 'bubble-show'
+    | 'bubble-dismiss'
+    | 'pet-react'
+    | 'pet-sfx';
   skillId: string;
   payload?: Record<string, unknown>;
 }

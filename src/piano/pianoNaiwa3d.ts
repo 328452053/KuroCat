@@ -528,6 +528,11 @@ if (dot(eyeOffset, eyeOffset) < .0081 && naiwaEyeReady > .5) {
   vec4 ink = texture2D(naiwaIrisBed,vec2(movingUv.x,.5+.5*movingUv.y));
   float moving = smoothstep(0.,.002,length(planeShift))*(1.-smoothstep(.94,.997,naiwaBlink));
   vec3 eyeColor = mix(original.rgb,mix(fixedBed,ink.rgb,ink.a),moving);
+  // Use the pupil atlas so the gloss follows gaze and is occluded by the lid.
+  vec2 pupil = mix(eye,shifted,moving) - mix(vec2(.581,.485),vec2(.452,.500),side);
+  float irisRim = 1.-smoothstep(.002,.018,abs(length(pupil)-.155));
+  float glint = 1.-smoothstep(.012,.039,length(pupil+vec2(.042,.057)));
+  eyeColor = mix(eyeColor*vec3(.86,.97,.89),vec3(1.,.975,.86),.29*irisRim+.96*glint);
   diffuseColor.rgb = mix(diffuseColor.rgb,max(eyeColor,vec3(0.)),original.a);
 
   float curve = .10 * (eye.x - .5) * (eye.x - .5) * 4.;
@@ -567,6 +572,31 @@ if (dot(eyeOffset, eyeOffset) < .0081 && naiwaEyeReady > .5) {
   smileNormalMask = (1.-smoothstep(.345,.485,length(eye-irisCenter)))*naiwaSmileEye;
   diffuseColor.rgb = mix(diffuseColor.rgb, skin, covered * lidMask);
 }
+`;
+
+// Golden skin albedo (#FBAE05 bright face), bind-space white belly oval, and brown feet
+// matching the finalized A-sculpt golden Naiwa in naiwaDeskGlbDev.ts.
+const SKIN_FRAGMENT = `
+vec3 skinTone = diffuseColor.rgb;
+vec3 goldenSkin = vec3(.818,.352,.00065);
+float yellow = smoothstep(.15,.42,skinTone.r-skinTone.b)*smoothstep(.08,.24,skinTone.g);
+skinTone = mix(skinTone, goldenSkin*(skinTone.r/.629), yellow);
+float torso = (1.-smoothstep(.04,.43,vNaiwaLimb)) *
+              smoothstep(.54,.65,vNaiwaBind.y)*(1.-smoothstep(1.47,1.56,vNaiwaBind.y)) *
+              smoothstep(-.07,.01,vNaiwaBind.z);
+if (torso > 0.) {
+  float angle = atan(vNaiwaBind.x,max(.001,vNaiwaBind.z));
+  vec2 oval = vec2(angle/1.28,(vNaiwaBind.y-1.081+.016*angle*angle)/.325);
+  float edge = dot(oval,oval);
+  float bib = 1.-smoothstep(.971,1.029,edge);
+  yellow = mix(yellow, 1.-bib, torso);
+  vec3 body = mix(goldenSkin,vec3(.835,.739,.630),bib);
+  skinTone = mix(skinTone,body,torso);
+}
+float foot = 1.-smoothstep(.065,.133,vNaiwaBind.y);
+yellow *= 1.-foot;
+skinTone = mix(skinTone,vec3(.067,.040,.022)+skinTone*.035,foot*.97);
+diffuseColor.rgb = skinTone;
 `;
 
 const MOUTH_FRAME = `
@@ -670,6 +700,29 @@ function createNaiwaPianoFace(scene: THREE.Object3D, shell: EyeShellEntry[]): Na
     if (!(node as THREE.Mesh).isMesh) return;
     const mesh = node as THREE.SkinnedMesh;
     if (mesh.isSkinnedMesh) {
+      // Tag full arm/hand/digit mask so brown 3-fingered hands crossing the white belly never recolour.
+      const joints = mesh.geometry.getAttribute('skinIndex');
+      const weights = mesh.geometry.getAttribute('skinWeight');
+      if (joints && weights && !mesh.geometry.getAttribute('naiwaLimbMask')) {
+        const limbMask = new Uint8Array(weights.count);
+        const isArmBone = mesh.skeleton.bones.map(
+          ({ name }) =>
+            name.endsWith('UpperArm') ||
+            name.endsWith('LowerArm') ||
+            name.endsWith('Hand') ||
+            name.includes('Digit'),
+        );
+        for (let i = 0; i < weights.count; i++) {
+          let sum = 0;
+          for (let j = 0; j < 4; j++) {
+            if (isArmBone[joints.getComponent(i, j)]) {
+              sum += weights.getComponent(i, j);
+            }
+          }
+          limbMask[i] = Math.round(255 * Math.min(1, sum));
+        }
+        mesh.geometry.setAttribute('naiwaLimbMask', new THREE.BufferAttribute(limbMask, 1, true));
+      }
       const headIndex = mesh.skeleton.bones.findIndex((b) => b.name === 'head');
       if (headIndex >= 0) {
         const oldRender = mesh.onBeforeRender;
@@ -705,10 +758,18 @@ function createNaiwaPianoFace(scene: THREE.Object3D, shell: EyeShellEntry[]): Na
       shader.uniforms.naiwaLaugh = laugh;
       shader.uniforms.naiwaSmileEye = smileEye;
       const varying =
-        '\nvarying vec3 vNaiwaBind;\nvarying float vNaiwaLipY;\nuniform float naiwaBlink;\nuniform float naiwaLaugh;\nuniform float naiwaSmileEye;';
+        '\nvarying vec3 vNaiwaBind;\nvarying float vNaiwaLipY;\nvarying float vNaiwaLimb;\nuniform float naiwaBlink;\nuniform float naiwaLaugh;\nuniform float naiwaSmileEye;';
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>' + varying + '\nuniform sampler2D naiwaEyeNormals;\nuniform float naiwaEyeNormalsReady;')
-        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvNaiwaBind = position;\n' + LID_VERTEX)
+        .replace(
+          '#include <common>',
+          '#include <common>' +
+            varying +
+            '\nattribute float naiwaLimbMask;\nuniform sampler2D naiwaEyeNormals;\nuniform float naiwaEyeNormalsReady;',
+        )
+        .replace(
+          '#include <beginnormal_vertex>',
+          '#include <beginnormal_vertex>\nvNaiwaBind = position;\nvNaiwaLimb = naiwaLimbMask;\n' + LID_VERTEX,
+        )
         .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += lidShift;\n' + MOUTH_VERTEX);
       shader.fragmentShader = shader.fragmentShader
         .replace(
@@ -723,9 +784,10 @@ function createNaiwaPianoFace(scene: THREE.Object3D, shell: EyeShellEntry[]): Na
             EYE_FRAGMENT +
             MOUTH_FRAGMENT,
         )
+        .replace('#include <color_fragment>', '#include <color_fragment>\n' + SKIN_FRAGMENT)
         .replace(
           '#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\ntotalEmissiveRadiance = diffuseColor.rgb * 0.24 * (1. - 0.86 * oralMask);',
+          '#include <emissivemap_fragment>\ntotalEmissiveRadiance = diffuseColor.rgb * 0.17 * (1. - 0.86 * oralMask);',
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -733,10 +795,13 @@ function createNaiwaPianoFace(scene: THREE.Object3D, shell: EyeShellEntry[]): Na
         )
         .replace(
           '#include <aomap_fragment>',
-          '#include <aomap_fragment>\nreflectedLight.directSpecular *= 1.-.88*oralMask; reflectedLight.indirectSpecular *= 1.-.88*oralMask;',
+          `#include <aomap_fragment>
+          vec3 glossTint = mix(vec3(1.),vec3(1.,.76,.05),yellow) * (1.-.88*oralMask);
+          reflectedLight.directSpecular *= glossTint;
+          reflectedLight.indirectSpecular *= glossTint;`,
         );
     };
-    material.customProgramCacheKey = () => 'kurocat-naiwa-piano-face-v1';
+    material.customProgramCacheKey = () => 'kurocat-naiwa-piano-face-gold-v1';
     material.needsUpdate = true;
   }
 
@@ -1049,14 +1114,16 @@ export class PianoNaiwa3D {
     this.group.name = 'PianoNaiwa3D';
     this.group.visible = false;
 
-    // Harmonized studio lights for Naiwa's sunny yellow clay & crisp white belly
+    // Harmonized golden clay studio lights matching A-sculpt golden Naiwa (#FBAE05)
     // (balanced against PianoStage3D's 2 concert PointLights so ivory keys never blow out)
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x6f7a94, 0.96);
-    const key = new THREE.DirectionalLight(0xfffcf2, 1.08);
-    key.position.set(-2.0, 4.2, 4.0);
-    const fill = new THREE.DirectionalLight(0xe4f0ff, 0.48);
-    fill.position.set(3.0, 2.0, 2.5);
-    this.lightGroup.add(hemi, key, fill);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x707b96, 0.92);
+    const key = new THREE.DirectionalLight(0xfffcf4, 1.38);
+    key.position.set(2.2, 4.3, 3.3);
+    const fill = new THREE.DirectionalLight(0xe4f0ff, 0.44);
+    fill.position.set(-3.0, 2.0, 2.8);
+    const rim = new THREE.DirectionalLight(0xfff3cd, 0.68);
+    rim.position.set(0.0, 2.8, -3.5);
+    this.lightGroup.add(hemi, key, fill, rim);
     this.lightGroup.visible = false;
     this.group.add(this.lightGroup);
 
@@ -1121,7 +1188,7 @@ export class PianoNaiwa3D {
               std.metalness = 0.0;
               std.envMapIntensity = 0;
               std.emissive.setRGB(1, 1, 1);
-              std.emissiveIntensity = 0.24;
+              std.emissiveIntensity = 0.17;
             }
             mat.clippingPlanes = [];
             mat.needsUpdate = true;

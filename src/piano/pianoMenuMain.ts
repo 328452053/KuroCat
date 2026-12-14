@@ -7,7 +7,16 @@ import {
   type BuiltinPieceEntry,
   type PianoPlayMode,
 } from './pianoAudio';
-import { AGENT_AUTOTEACH_PROMPT, AI_COMPOSER_PROMPT } from './pianoImport';
+import { getAgentAutoteachPrompt, getAiComposerPrompt } from './pianoImport';
+import {
+  getLocalizedPieceComposer,
+  getLocalizedPieceTitle,
+  getPieceSearchHaystack,
+  pianoLocaleDirection,
+  resolvePianoLocale,
+  setPianoRuntimeLocale,
+} from './pianoPieceI18n';
+import { getLocalizedCategoryLabel, pt } from './pianoUiI18n';
 import {
   getDifficultyLabel,
   getKeymapLabel,
@@ -216,10 +225,8 @@ const nowTitleEl = document.getElementById('pm-now-title') as HTMLSpanElement;
 const footModeBtnEl = document.getElementById('pm-foot-mode') as HTMLButtonElement;
 const footVolSliderEl = document.getElementById('pm-foot-vol-slider') as HTMLInputElement;
 
-function isZh(): boolean {
-  return (state.locale || navigator.language || 'zh-CN')
-    .toLowerCase()
-    .startsWith('zh');
+function curLocale(): string {
+  return resolvePianoLocale(state.locale || navigator.language || 'en-US');
 }
 
 function formatDurationMMSS(sec: number): string {
@@ -235,32 +242,15 @@ function shortKeymapChip(km: RhythmKeymap): string {
   return 'DFJK';
 }
 
-function shortDifficultyChip(diff: RhythmDifficulty, zh: boolean): string {
-  if (diff === 'easy') return zh ? '🌸 轻松' : '🌸 Easy';
-  if (diff === 'halfbeat') return zh ? '🎵 1拍2音' : '⚡ Half';
-  if (diff === 'master') return zh ? '🔥 大师' : '🔥 Pro';
-  return zh ? '🎹 标准' : '🎹 Std';
+function shortDifficultyChip(diff: RhythmDifficulty, loc: string): string {
+  if (diff === 'easy') return pt('diffEasyShort', loc);
+  if (diff === 'halfbeat') return pt('diffHalfbeatShort', loc);
+  if (diff === 'master') return pt('diffMasterShort', loc);
+  return pt('diffNormalShort', loc);
 }
 
-function categoryShortLabel(cat: BuiltinPieceEntry['category'] | 'custom', zh: boolean): string {
-  switch (cat) {
-    case 'classical':
-      return zh ? '古典' : 'Classic';
-    case 'jay':
-      return zh ? '周杰伦' : 'Jay';
-    case 'beyond':
-      return 'Beyond';
-    case 'douyin':
-      return zh ? '热曲' : 'Hits';
-    case 'cpop':
-      return zh ? '华语' : 'C-Pop';
-    case 'anime':
-      return zh ? '治愈' : 'OST';
-    case 'virtuoso':
-      return zh ? '炫技' : 'Pro';
-    case 'custom':
-      return zh ? '自导' : 'Custom';
-  }
+function categoryShortLabel(cat: BuiltinPieceEntry['category'] | 'custom', loc: string): string {
+  return getLocalizedCategoryLabel(cat, loc);
 }
 
 function customPiecesSignature(items: PianoPanelStatePayload['customPieces']): string {
@@ -363,15 +353,13 @@ function positionAiGuideBubble(): void {
 function syncAiGuideBubble(): void {
   if (!aiGuideEl) return;
   const show = !aiGuideDismissed && activeMainTab === 'songs';
-  const zh = isZh();
+  const loc = curLocale();
   if (aiGuideMainEl) {
-    aiGuideMainEl.textContent = zh
-      ? '✨ 点击这里复制提示词让AI导入你想要的钢琴曲'
-      : '✨ Click here to copy the prompt & let AI import songs';
+    aiGuideMainEl.textContent = pt('aiGuideText', loc);
   }
   if (aiGuideCloseEl) {
-    aiGuideCloseEl.title = zh ? '知道了' : 'Got it';
-    aiGuideCloseEl.setAttribute('aria-label', zh ? '关闭提示' : 'Dismiss tip');
+    aiGuideCloseEl.title = pt('aiGuideGotIt', loc);
+    aiGuideCloseEl.setAttribute('aria-label', pt('aiGuideDismiss', loc));
   }
   aiGuideEl.classList.toggle('hidden', !show);
   navAiEl.classList.toggle('guide-pulse', show);
@@ -411,11 +399,11 @@ function renderHint(): void {
 }
 
 function renderNavTabs(): void {
-  const zh = isZh();
-  navSongsEl.textContent = zh ? '🎵 曲库' : '🎵 Songs';
-  navAiEl.textContent = zh ? '✨ AI教歌' : '✨ AI';
-  navStageEl.textContent = zh ? '⚙️ 舞台' : '⚙️ Stage';
-  navHistoryEl.textContent = zh ? '🏆 战绩' : '🏆 Records';
+  const loc = curLocale();
+  navSongsEl.textContent = pt('navSongs', loc);
+  navAiEl.textContent = pt('navAi', loc);
+  navStageEl.textContent = pt('navStage', loc);
+  navHistoryEl.textContent = pt('navHistory', loc);
 
   const setActive = (el: HTMLButtonElement, active: boolean) => {
     el.classList.toggle('active', active);
@@ -451,18 +439,19 @@ async function loadHistory(): Promise<void> {
   renderHistory();
 }
 
-function historyChipText(r: PianoHistoryRecord, zh: boolean): string {
-  const lanes = r.laneCount === 2 ? (zh ? '2K卷轴' : '2K') : `${r.laneCount}K`;
-  const diff = shortDifficultyChip((r.difficulty as RhythmDifficulty) || 'easy', zh).replace(/^\S+\s/, '');
-  const clip = r.isClipped ? (zh ? '精华' : 'Short') : zh ? '完整' : 'Full';
+function historyChipText(r: PianoHistoryRecord, loc: string): string {
+  const lanes = r.laneCount === 2 ? pt('lane2kChip', loc) : `${r.laneCount}K`;
+  const diff = shortDifficultyChip((r.difficulty as RhythmDifficulty) || 'easy', loc).replace(/^\S+\s*/, '');
+  const clip = r.isClipped ? pt('clipTagHighlight', loc) : pt('clipTagFull', loc);
   const fc = r.fullCombo ? ' · ✨FC' : '';
   const unfinished =
-    r.finished === false ? (zh ? ` · ⏸未完成 ${Math.round(r.progress * 100)}%` : ` · ⏸${Math.round(r.progress * 100)}%`) : '';
-  return `${lanes} · ${diff} · ${clip} · ${Math.round(r.score).toLocaleString()}${zh ? '分' : ''}${fc}${unfinished}`;
+    r.finished === false ? ` · ${pt('histUnfinished', loc, { pct: Math.round(r.progress * 100) })}` : '';
+  const scoreUnit = pt('histScoreUnit', loc);
+  return `${lanes} · ${diff} · ${clip} · ${Math.round(r.score).toLocaleString()}${scoreUnit}${fc}${unfinished}`;
 }
 
 function renderHistory(): void {
-  const zh = isZh();
+  const loc = curLocale();
   const all = historyRecords;
 
   // Summary strip
@@ -471,10 +460,10 @@ function renderHistory(): void {
   const avgAcc = plays ? all.reduce((s, r) => s + r.accuracy, 0) / plays : 0;
   const fcCount = all.filter((r) => r.fullCombo).length;
   const stats: Array<[string, string]> = [
-    [String(plays), zh ? '总局数' : 'Plays'],
-    [bestGrade, zh ? '最高评级' : 'Top Grade'],
-    [plays ? `${avgAcc.toFixed(1)}%` : '—', zh ? '平均准度' : 'Avg Acc'],
-    [String(fcCount), zh ? '全连 FC' : 'Full Combo'],
+    [String(plays), pt('histPlays', loc)],
+    [bestGrade, pt('histTopGrade', loc)],
+    [plays ? `${avgAcc.toFixed(1)}%` : '—', pt('histAvgAcc', loc)],
+    [String(fcCount), pt('histFc', loc)],
   ];
   histSummaryEl.innerHTML = '';
   for (const [val, lbl] of stats) {
@@ -490,9 +479,9 @@ function renderHistory(): void {
 
   // Filters
   const filters: Array<[HistoryFilter, string]> = [
-    ['all', zh ? '全部' : 'All'],
-    ['current', zh ? '当前曲目' : 'This Song'],
-    ['best', zh ? '🏆 个人最佳' : '🏆 Bests'],
+    ['all', pt('histAll', loc)],
+    ['current', pt('histThisSong', loc)],
+    ['best', pt('histBests', loc)],
   ];
   histFiltersEl.innerHTML = '';
   for (const [id, label] of filters) {
@@ -508,7 +497,7 @@ function renderHistory(): void {
   }
 
   const confirming = Date.now() < historyClearConfirmUntil;
-  histClearEl.textContent = confirming ? (zh ? '确认清空？' : 'Confirm?') : zh ? '清空' : 'Clear';
+  histClearEl.textContent = confirming ? pt('histConfirmClear', loc) : pt('histClear', loc);
   histClearEl.classList.toggle('confirm', confirming);
   histClearEl.disabled = plays === 0;
 
@@ -520,13 +509,7 @@ function renderHistory(): void {
   if (!shown.length) {
     const empty = document.createElement('div');
     empty.className = 'kc-pm-empty';
-    empty.textContent = plays
-      ? zh
-        ? '这个筛选下还没有战绩'
-        : 'No records for this filter'
-      : zh
-        ? '还没有战绩～切到「🎮 音游」开始打就会自动记录，没打完也会记（只存成绩，不存图片）'
-        : 'No records yet — play in 🎮 Rhythm mode; unfinished runs count too (stats only, no images)';
+    empty.textContent = plays ? pt('histEmptyFilter', loc) : pt('histEmptyAll', loc);
     histListEl.appendChild(empty);
     return;
   }
@@ -537,7 +520,7 @@ function renderHistory(): void {
     row.className = 'kc-pm-piece-item kc-pm-hist-item';
     row.setAttribute('role', 'button');
     row.tabIndex = 0;
-    row.title = zh ? '查看战绩卡 / 生成战绩图' : 'Open result card / poster';
+    row.title = pt('histRowTip', loc);
 
     const grade = document.createElement('span');
     grade.className = `kc-pm-hist-grade g-${r.grade.replace('+', 'plus').toLowerCase()}`;
@@ -547,16 +530,16 @@ function renderHistory(): void {
     info.className = 'kc-pm-track-info';
     const name = document.createElement('div');
     name.className = 'kc-pm-piece-name';
-    name.textContent = r.pieceTitle || r.pieceKey;
+    name.textContent = getLocalizedPieceTitle(r.pieceKey, r.pieceTitle || r.pieceKey, loc);
     if (r.isBest) {
       const best = document.createElement('span');
       best.className = 'kc-pm-hist-best';
-      best.textContent = zh ? '🏆 最佳' : '🏆 Best';
+      best.textContent = pt('histBestBadge', loc);
       name.appendChild(best);
     }
     const sub = document.createElement('div');
     sub.className = 'kc-pm-piece-sub';
-    sub.textContent = historyChipText(r, zh);
+    sub.textContent = historyChipText(r, loc);
     info.append(name, sub);
 
     const right = document.createElement('div');
@@ -566,14 +549,14 @@ function renderHistory(): void {
     acc.textContent = `${r.accuracy.toFixed(1)}%`;
     const time = document.createElement('span');
     time.className = 'kc-pm-hist-time';
-    time.textContent = formatHistoryTime(r.playedAt, zh);
+    time.textContent = formatHistoryTime(r.playedAt, loc);
     right.append(acc, time);
 
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'kc-pm-hist-del';
     del.textContent = '✕';
-    del.title = zh ? '删除这条战绩' : 'Delete this record';
+    del.title = pt('histDelTip', loc);
     del.addEventListener('click', (ev) => {
       ev.stopPropagation();
       historyRecords = historyRecords.filter((x) => x.id !== r.id);
@@ -596,21 +579,19 @@ function renderHistory(): void {
 }
 
 function renderHeader(): void {
-  const zh = isZh();
+  const loc = curLocale();
   const totalCount = catalog.length + state.customPieces.length;
   const stageTag = state.stageKind === '2d' ? '2D' : '3D';
-  titleEl.textContent = zh ? `🎹 ${stageTag}钢琴厅` : `🎹 ${stageTag} Piano`;
-  countBadgeEl.textContent = zh ? `${totalCount}首` : String(totalCount);
+  titleEl.textContent = pt('hallTitle', loc, { stage: stageTag });
+  countBadgeEl.textContent = pt('countBadge', loc, { count: totalCount });
 
   orderBtnEl.textContent =
     state.playOrder === 'shuffle'
-      ? zh ? '🔀 随机' : '🔀 Shuf'
+      ? pt('orderShuffle', loc)
       : state.playOrder === 'list'
-        ? zh ? '🔁 列表' : '🔁 List'
-        : zh ? '🔂 单曲' : '🔂 One';
-  orderBtnEl.title = zh
-    ? '切换播放顺序：随机 / 列表循环 / 单曲循环'
-    : 'Cycle play order: Shuffle / List / Single';
+        ? pt('orderList', loc)
+        : pt('orderSingle', loc);
+  orderBtnEl.title = pt('orderTitle', loc);
 
   const hasCustom = state.customPieces.length > 0;
   if (!hasCustom && isEditMode) {
@@ -618,14 +599,10 @@ function renderHeader(): void {
   }
   editBtnEl.classList.toggle('hidden', !hasCustom);
   editBtnEl.classList.toggle('active', isEditMode);
-  editBtnEl.textContent = isEditMode
-    ? zh ? '完成' : 'Done'
-    : zh ? '编辑' : 'Edit';
-  editBtnEl.title = isEditMode
-    ? zh ? '退出编辑模式' : 'Exit edit mode'
-    : zh ? '编辑并删除自导 / AI 推送的歌曲' : 'Manage & delete custom / AI songs';
+  editBtnEl.textContent = isEditMode ? pt('done', loc) : pt('edit', loc);
+  editBtnEl.title = isEditMode ? pt('doneTitle', loc) : pt('editTitle', loc);
 
-  closeBtnEl.title = zh ? '关闭面板 (Esc)' : 'Close Panel (Esc)';
+  closeBtnEl.title = pt('closePanel', loc);
   renderNavTabs();
 }
 
@@ -643,100 +620,84 @@ function triggerCopiedPromptState(kind: Exclude<CopiedPromptKind, null>): void {
 }
 
 function renderAiDrawer(): void {
-  const zh = isZh();
+  const loc = curLocale();
   const isAiTab = aiImportTab === 'ai';
-  aiTabAiEl.textContent = zh ? '✨ AI 教歌 / MCP' : '✨ AI Teach';
+  aiTabAiEl.textContent = pt('aiTabAi', loc);
   aiTabAiEl.classList.toggle('active', isAiTab);
   aiTabAiEl.setAttribute('aria-selected', isAiTab ? 'true' : 'false');
 
-  aiTabFileEl.textContent = zh ? '📁 本地文件' : '📁 Local File';
+  aiTabFileEl.textContent = pt('aiTabFile', loc);
   aiTabFileEl.classList.toggle('active', !isAiTab);
   aiTabFileEl.setAttribute('aria-selected', !isAiTab ? 'true' : 'false');
 
   aiPaneAiEl.classList.toggle('hidden', !isAiTab);
   aiPaneFileEl.classList.toggle('hidden', isAiTab);
 
-  step1LabelEl.textContent = zh ? '复制提示词发给 AI' : 'Copy prompt for AI';
-  step1MetaEl.textContent = zh ? '点击即复制' : 'Click to copy';
+  step1LabelEl.textContent = pt('aiStep1Label', loc);
+  step1MetaEl.textContent = pt('aiStep1Meta', loc);
 
   const promptCopied = copiedPromptKind === 'prompt';
   btnPromptEl.classList.toggle('copied', promptCopied);
-  promptNameEl.textContent = zh ? '✨ 网页AI写谱' : '✨ Chat AI';
+  promptNameEl.textContent = pt('aiPromptName', loc);
   promptBadgeEl.innerHTML = promptCopied
-    ? `${CHECK_ICON_SVG}<span>${zh ? '已复制' : 'Copied'}</span>`
-    : `${COPY_ICON_SVG}<span>${zh ? '复制' : 'Copy'}</span>`;
+    ? `${CHECK_ICON_SVG}<span>${pt('copied', loc)}</span>`
+    : `${COPY_ICON_SVG}<span>${pt('copy', loc)}</span>`;
   promptSubEl.textContent = promptCopied
-    ? zh ? '发给 AI 后把回复粘回下框' : 'Send to AI, then paste below'
-    : zh ? '豆包/DeepSeek · 粘回下框' : 'ChatGPT/DS · Paste below';
+    ? pt('aiPromptSubCopied', loc)
+    : pt('aiPromptSub', loc);
 
   const mcpCopied = copiedPromptKind === 'mcp';
   btnMcpEl.classList.toggle('copied', mcpCopied);
-  mcpNameEl.textContent = zh ? '🤖 MCP 直推' : '🤖 MCP Push';
+  mcpNameEl.textContent = pt('aiMcpName', loc);
   mcpBadgeEl.innerHTML = mcpCopied
-    ? `${CHECK_ICON_SVG}<span>${zh ? '已复制' : 'Copied'}</span>`
-    : `${COPY_ICON_SVG}<span>${zh ? '复制' : 'Copy'}</span>`;
+    ? `${CHECK_ICON_SVG}<span>${pt('copied', loc)}</span>`
+    : `${COPY_ICON_SVG}<span>${pt('copy', loc)}</span>`;
   mcpSubEl.textContent = mcpCopied
-    ? zh ? '发给 Agent 即可后台直推开弹' : 'Send to Agent to auto-play'
-    : zh ? 'Cursor/Claude · 免粘贴' : 'Cursor/Claude · Auto-push';
+    ? pt('aiMcpSubCopied', loc)
+    : pt('aiMcpSub', loc);
 
-  step2LabelEl.textContent = zh ? '粘贴 AI 回复的乐谱' : 'Paste AI score reply';
-  step2MetaEl.textContent = zh ? 'MCP 直推可跳过' : 'Skip if MCP';
+  step2LabelEl.textContent = pt('aiStep2Label', loc);
+  step2MetaEl.textContent = pt('aiStep2Meta', loc);
 
   aiTextareaEl.classList.toggle('nudge', promptCopied);
-  const nextPlaceholder = zh
-    ? '把 AI 生成的 JSON 乐谱（或整段回复）粘贴到这里…'
-    : 'Paste AI-generated kurocat-piano-v2 JSON here…';
+  const nextPlaceholder = pt('aiTextareaPlaceholder', loc);
   if (aiTextareaEl.placeholder !== nextPlaceholder) {
     aiTextareaEl.placeholder = nextPlaceholder;
   }
 
-  aiSubmitEl.textContent = zh ? '🎹 导入并立即演奏' : '🎹 Import & Play Now';
+  aiSubmitEl.textContent = pt('aiSubmitBtn', loc);
 
-  fileTitleEl.textContent = zh
-    ? '点击选择或拖入 .mid / .json 乐谱'
-    : 'Click or drop a .mid / .json score';
-  fileSubEl.textContent = zh
-    ? '支持标准 MIDI 与 KuroCat JSON · 仅本地离线解析'
-    : 'Standard MIDI (.mid/.midi) or KuroCat JSON · Offline';
+  fileTitleEl.textContent = pt('fileDropTitle', loc);
+  fileSubEl.textContent = pt('fileDropSub', loc);
 }
 
 function renderModeRow(): void {
-  const zh = isZh();
-  cardModeTitleEl.textContent = zh ? '演奏模式' : 'Play Mode';
-  cardRhythmTitleEl.textContent = zh ? '音游设置' : 'Rhythm Game';
-  cardStageTitleEl.textContent = zh ? '舞台与外观' : 'Stage & Look';
-  cardVolTitleEl.textContent = zh ? '钢琴音量' : 'Piano Volume';
+  const loc = curLocale();
+  cardModeTitleEl.textContent = pt('cardModeTitle', loc);
+  cardRhythmTitleEl.textContent = pt('cardRhythmTitle', loc);
+  cardStageTitleEl.textContent = pt('cardStageTitle', loc);
+  cardVolTitleEl.textContent = pt('cardVolTitle', loc);
 
   const modeMeta: Record<PianoPlayMode, { label: string; tip: string }> = {
     listen: {
-      label: zh ? '🎧 纯听歌' : '🎧 Solo',
-      tip: zh
-        ? '猫咪自己独奏，你正常打字办公完全不触发琴声（推荐日常挂机）'
-        : 'Cat plays solo; your typing is completely ignored while working',
+      label: pt('modeListenLabel', loc),
+      tip: pt('modeListenTip', loc),
     },
     seamless: {
-      label: zh ? '⌨️ 打字' : '⌨️ Type',
-      tip: zh
-        ? '你每敲一个键，猫咪顺着曲谱弹下一个音符，盲打也能弹出名曲'
-        : 'Every keystroke advances the melody seamlessly',
+      label: pt('modeSeamlessLabel', loc),
+      tip: pt('modeSeamlessTip', loc),
     },
     duet: {
-      label: zh ? '🎵 联弹' : '🎵 Duet',
-      tip: zh
-        ? '小猫自动弹主旋律，你打字时实时叠入柔和和声伴奏'
-        : 'Cat plays melody while your typing layers live harmonies',
+      label: pt('modeDuetLabel', loc),
+      tip: pt('modeDuetTip', loc),
     },
     rhythm: {
-      label: zh ? '🎮 音游' : '🎮 Game',
-      tip: zh
-        ? '桌面 4K / 2K 卷轴 / 6K 节奏下落音游，结束后可保存战绩图到桌面'
-        : 'Desktop 4K / 2K / 6K rhythm game with exportable result poster',
+      label: pt('modeRhythmLabel', loc),
+      tip: pt('modeRhythmTip', loc),
     },
     free: {
-      label: zh ? '🎹 自由' : '🎹 Free',
-      tip: zh
-        ? "关闭自动伴奏，中排一字排开直弹主旋律（A..L..;..' / 上排黑键 WE·TYU·OP / 下排低音 Z-M）或鼠标点按"
-        : "Free-play on screen keys or Home Row (A..L..;..' / Low Z-M)",
+      label: pt('modeFreeLabel', loc),
+      tip: pt('modeFreeTip', loc),
     },
   };
 
@@ -760,11 +721,11 @@ function renderRhythmRow(): void {
   rhythmCardEl.classList.toggle('hidden', !show);
   if (!show || !r) return;
 
-  const zh = isZh();
+  const loc = curLocale();
   const laneMeta: Record<RhythmLaneCount, { label: string; tip: string }> = {
-    4: { label: '4K', tip: zh ? '4K 星河瀑布（推荐）' : '4K Starlight Waterfall' },
-    2: { label: zh ? '2K卷轴' : '2K', tip: zh ? '2K 横向五线谱卷轴' : '2K Staff Scroll' },
-    6: { label: '6K', tip: zh ? '6K 进阶挑战 (SDF JKL)' : '6K Expert (SDF JKL)' },
+    4: { label: '4K', tip: pt('lane4kTip', loc) },
+    2: { label: pt('lane2kChip', loc), tip: pt('lane2kTip', loc) },
+    6: { label: '6K', tip: pt('lane6kTip', loc) },
   };
 
   for (const btn of laneBtns) {
@@ -780,43 +741,32 @@ function renderRhythmRow(): void {
     rhythmKeymapBtnEl.classList.add('hidden');
   } else {
     rhythmKeymapBtnEl.classList.remove('hidden');
-    rhythmKeymapBtnEl.textContent = zh
-      ? getKeymapLabel(r.keymap)
-      : shortKeymapChip(r.keymap);
-    rhythmKeymapBtnEl.title = zh
-      ? `切换键位：${getKeymapLabel(r.keymap)}（循环 DFJK / QWER / WASD）`
-      : `Switch keymap (${getKeymapLabel(r.keymap)})`;
+    rhythmKeymapBtnEl.textContent =
+      loc === 'zh-CN' || loc === 'zh-TW'
+        ? getKeymapLabel(r.keymap, loc)
+        : shortKeymapChip(r.keymap);
+    rhythmKeymapBtnEl.title = pt('kmSwitchTip', loc, { keymap: getKeymapLabel(r.keymap, loc) });
   }
 
-  rhythmDiffBtnEl.textContent = zh
-    ? getDifficultyLabel(r.difficulty)
-    : shortDifficultyChip(r.difficulty, false);
-  rhythmDiffBtnEl.title = zh
-    ? `切换难度：${getDifficultyLabel(r.difficulty)}`
-    : `Difficulty: ${getDifficultyLabel(r.difficulty)}`;
+  rhythmDiffBtnEl.textContent = getDifficultyLabel(r.difficulty, loc);
+  rhythmDiffBtnEl.title = pt('diffTip', loc, { diff: getDifficultyLabel(r.difficulty, loc) });
 
   const curDurStr = formatDurationMMSS(r.durationSec);
   const fullDurStr = formatDurationMMSS(r.fullDurationSec);
   rhythmClipBtnEl.classList.toggle('active', r.clipMode === 'full');
   rhythmClipBtnEl.textContent =
-    r.clipMode === 'highlight'
-      ? zh ? '⏱ 精华版' : '⏱ Highlight'
-      : zh ? '🎼 完整版' : '🎼 Full';
+    r.clipMode === 'highlight' ? pt('clipHighlight', loc) : pt('clipFull', loc);
   rhythmClipBtnEl.title =
     r.clipMode === 'highlight'
-      ? zh
-        ? `当前「精华版 ${curDurStr}」· 点击切完整版 ${fullDurStr}`
-        : `Highlight (${curDurStr}) · Click for Full (${fullDurStr})`
-      : zh
-        ? `当前「完整版 ${fullDurStr}」· 点击切精华版`
-        : `Full (${fullDurStr}) · Click for Highlight`;
+      ? pt('clipHighlightTip', loc, { cur: curDurStr, full: fullDurStr })
+      : pt('clipFullTip', loc, { full: fullDurStr });
 
   rhythmAssistBtnEl.classList.toggle('active', r.assistOn);
-  rhythmAssistBtnEl.textContent = zh ? '🛡️ 护航' : '🛡️ Assist';
+  rhythmAssistBtnEl.textContent = pt('assistLabel', loc);
 }
 
 function renderStageRow(): void {
-  const zh = isZh();
+  const loc = curLocale();
   const is3d = state.stageKind === '3d';
 
   camBtnEl.classList.toggle('hidden', !is3d);
@@ -824,27 +774,23 @@ function renderStageRow(): void {
   if (is3d) {
     let camLabel: string;
     if (state.camera === 'front') {
-      camLabel = zh ? '🎥 正面视角' : '🎥 Front';
+      camLabel = pt('camFront', loc);
     } else if (state.camera === 'back') {
-      camLabel = zh ? '🎥 俯视视角' : '🎥 Top';
+      camLabel = pt('camTop', loc);
     } else if (
       state.camera === 'rhythm' ||
       state.camera === 'rhythm-scroll' ||
       state.camera === 'rhythm-mobile'
     ) {
-      camLabel = zh ? '🎥 音游视角' : '🎥 Rhythm';
+      camLabel = pt('camRhythm', loc);
     } else {
-      camLabel = zh ? '🎥 音乐厅视角' : '🎥 Hall';
+      camLabel = pt('camHall', loc);
     }
     camBtnEl.textContent = camLabel;
 
-    orbitBtnEl.textContent = state.freeOrbit
-      ? zh ? '🔄 自由转角 · 开' : '🔄 Orbit On'
-      : zh ? '🔄 自由转角 · 关' : '🔄 Orbit Off';
+    orbitBtnEl.textContent = state.freeOrbit ? pt('orbitOn', loc) : pt('orbitOff', loc);
     orbitBtnEl.classList.toggle('active', state.freeOrbit);
-    orbitBtnEl.title = zh
-      ? '关闭时左键拖猫移动窗口；开启后左键拖动可自由旋转 3D 视角'
-      : 'Off: drag moves window; On: drag orbits 3D camera';
+    orbitBtnEl.title = pt('orbitTip', loc);
   }
 
   const hideAttire = state.breedId === 'dafeiyu';
@@ -852,20 +798,18 @@ function renderStageRow(): void {
   if (!hideAttire) {
     attireBtnEl.textContent =
       state.attire === 'white-tux'
-        ? zh ? '🤍 象牙白礼服' : '🤍 White Tux'
+        ? pt('attireWhiteTux', loc)
         : state.attire === 'chopin-cravat'
-          ? zh ? '🎀 肖邦领巾' : '🎀 Cravat'
+          ? pt('attireCravat', loc)
           : state.attire === 'none'
-            ? zh ? '🐾 素身原猫' : '🐾 Plain'
-            : zh ? '🎩 典雅燕尾服' : '🎩 White Tie';
+            ? pt('attireNone', loc)
+            : pt('attireWhiteTie', loc);
   }
 
   finishBtnEl.textContent =
-    state.finish === 'walnut'
-      ? zh ? '🤎 胡桃木琴身' : '🤎 Walnut'
-      : zh ? '🖤 乌木漆琴身' : '🖤 Ebony';
+    state.finish === 'walnut' ? pt('finishWalnut', loc) : pt('finishEbony', loc);
 
-  volWrapEl.title = zh ? '钢琴音色音量' : 'Piano Volume';
+  volWrapEl.title = pt('volTitle', loc);
 
   const pct = Math.max(10, Math.min(140, Math.round(state.pianoVol * 100)));
   if (
@@ -880,13 +824,13 @@ function renderStageRow(): void {
 }
 
 function renderFooter(): void {
-  const zh = isZh();
+  const loc = curLocale();
   const custom = state.customPieces.find((c) => c.key === state.pieceKey);
   const builtin = catalog.find((e) => e.id === state.pieceKey);
-  nowTitleEl.textContent = custom?.title || builtin?.title || '—';
-  nowBtnEl.title = zh
-    ? `正在演奏：${nowTitleEl.textContent}（点击定位到曲库列表）`
-    : `Now playing: ${nowTitleEl.textContent} (click to locate)`;
+  nowTitleEl.textContent =
+    custom?.title ||
+    (builtin ? getLocalizedPieceTitle(builtin.id, builtin.title, loc) : '—');
+  nowBtnEl.title = pt('nowPlayingTip', loc, { title: nowTitleEl.textContent });
 
   const isListen = state.mode === 'listen';
   const isRhythm = state.mode === 'rhythm';
@@ -894,48 +838,48 @@ function renderFooter(): void {
   footModeBtnEl.classList.toggle('is-typing', isTyping);
   footModeBtnEl.classList.toggle('is-rhythm', isRhythm);
   if (isListen) {
-    footModeBtnEl.textContent = zh ? '🎧 听歌' : '🎧 Solo';
-    footModeBtnEl.title = zh ? '纯听歌模式 · 点此切换打字成曲' : 'Listen mode · Click for Type mode';
+    footModeBtnEl.textContent = `🎧 ${pt('modeListenShort', loc)}`;
+    footModeBtnEl.title = pt('modeListenFootTip', loc);
   } else if (isRhythm) {
-    footModeBtnEl.textContent = zh ? '🎮 音游' : '🎮 Game';
-    footModeBtnEl.title = zh ? '音游进行中 · 点此切回纯听歌' : 'Rhythm active · Click for Listen';
+    footModeBtnEl.textContent = `🎮 ${pt('modeRhythmShort', loc)}`;
+    footModeBtnEl.title = pt('modeRhythmFootTip', loc);
   } else if (state.mode === 'duet') {
-    footModeBtnEl.textContent = zh ? '🎵 联弹' : '🎵 Duet';
-    footModeBtnEl.title = zh ? '独奏联弹 · 点此切回纯听歌' : 'Duet · Click for Listen';
+    footModeBtnEl.textContent = `🎵 ${pt('modeDuetShort', loc)}`;
+    footModeBtnEl.title = pt('modeDuetFootTip', loc);
   } else if (state.mode === 'free') {
-    footModeBtnEl.textContent = zh ? '🎹 自由' : '🎹 Free';
-    footModeBtnEl.title = zh ? '自由弹 · 点此切回纯听歌' : 'Free · Click for Listen';
+    footModeBtnEl.textContent = `🎹 ${pt('modeFreeShort', loc)}`;
+    footModeBtnEl.title = pt('modeFreeFootTip', loc);
   } else {
-    footModeBtnEl.textContent = zh ? '⌨️ 打字' : '⌨️ Type';
-    footModeBtnEl.title = zh ? '打字成曲 · 点此切回纯听歌' : 'Type-to-play · Click for Listen';
+    footModeBtnEl.textContent = `⌨️ ${pt('modeSeamlessShort', loc)}`;
+    footModeBtnEl.title = pt('modeSeamlessFootTip', loc);
   }
 }
 
 function renderCategories(): void {
-  const zh = isZh();
+  const loc = curLocale();
   const customCount = state.customPieces.length;
   if (activeCategory === 'custom' && customCount === 0) {
     activeCategory = 'all';
   }
 
-  const sig = `${zh ? 1 : 0}|${activeCategory}|${customCount}`;
+  const sig = `${loc}|${activeCategory}|${customCount}`;
   if (sig === lastCatRenderSig) return;
   lastCatRenderSig = sig;
 
   const cats: Array<{ id: CatalogCategoryFilter; label: string }> = [
-    { id: 'all', label: zh ? '全部' : 'All' },
-    { id: 'classical', label: zh ? '古典' : 'Classic' },
-    { id: 'jay', label: zh ? '周杰伦' : 'Jay' },
-    { id: 'beyond', label: 'Beyond' },
-    { id: 'douyin', label: zh ? '热曲' : 'Hits' },
-    { id: 'cpop', label: zh ? '华语' : 'C-Pop' },
-    { id: 'anime', label: zh ? '治愈' : 'OST' },
-    { id: 'virtuoso', label: zh ? '炫技' : 'Virtuoso' },
+    { id: 'all', label: getLocalizedCategoryLabel('all', loc) },
+    { id: 'classical', label: getLocalizedCategoryLabel('classical', loc) },
+    { id: 'jay', label: getLocalizedCategoryLabel('jay', loc) },
+    { id: 'beyond', label: getLocalizedCategoryLabel('beyond', loc) },
+    { id: 'douyin', label: getLocalizedCategoryLabel('douyin', loc) },
+    { id: 'cpop', label: getLocalizedCategoryLabel('cpop', loc) },
+    { id: 'anime', label: getLocalizedCategoryLabel('anime', loc) },
+    { id: 'virtuoso', label: getLocalizedCategoryLabel('virtuoso', loc) },
   ];
   if (customCount > 0) {
     cats.push({
       id: 'custom',
-      label: zh ? `自导(${customCount})` : `Custom(${customCount})`,
+      label: getLocalizedCategoryLabel('custom', loc, customCount),
     });
   }
 
@@ -956,14 +900,14 @@ function renderCategories(): void {
 }
 
 function syncSearchPlaceholder(): void {
-  const zh = isZh();
+  const loc = curLocale();
   const totalCount = catalog.length + state.customPieces.length;
-  const nextPh = zh
-    ? `搜索 ${totalCount} 首曲名 / 作曲家…`
-    : `Search ${totalCount} pieces or composers…`;
+  const nextPh = pt('searchPlaceholderCount', loc, { count: totalCount });
   if (searchInputEl.placeholder !== nextPh) {
     searchInputEl.placeholder = nextPh;
   }
+  searchClearEl.title = pt('clearSearch', loc);
+  searchClearEl.setAttribute('aria-label', pt('clearSearch', loc));
   searchClearEl.classList.toggle('hidden', searchQuery.length === 0);
 }
 
@@ -993,10 +937,10 @@ function scrollSelectedTrackIntoView(smooth = true): void {
 }
 
 function renderPieceGrid(resetScroll = false): void {
-  const zh = isZh();
+  const loc = curLocale();
   const q = searchQuery.trim().toLowerCase();
   const customSig = customPiecesSignature(state.customPieces);
-  const gridSig = `${zh ? 1 : 0}|${activeCategory}|${isEditMode ? 1 : 0}|${q}|${customSig}`;
+  const gridSig = `${loc}|${activeCategory}|${isEditMode ? 1 : 0}|${q}|${customSig}`;
 
   if (gridSig === lastGridRenderSig) {
     syncSelectedPieceHighlight();
@@ -1010,6 +954,7 @@ function renderPieceGrid(resetScroll = false): void {
     key: string;
     title: string;
     sub: string;
+    haystack: string;
     cat: BuiltinPieceEntry['category'] | 'custom';
     isCustom?: boolean;
     isMcp?: boolean;
@@ -1017,10 +962,12 @@ function renderPieceGrid(resetScroll = false): void {
 
   if (activeCategory === 'all' || activeCategory === 'custom') {
     for (const c of state.customPieces) {
+      const sub = c.sub || 'MIDI';
       items.push({
         key: c.key,
         title: c.title,
-        sub: c.sub || 'MIDI',
+        sub,
+        haystack: `${c.title} ${sub}`.toLowerCase(),
         cat: 'custom',
         isCustom: true,
         isMcp: Boolean(c.isMcp),
@@ -1030,15 +977,18 @@ function renderPieceGrid(resetScroll = false): void {
   if (activeCategory !== 'custom') {
     for (const e of catalog) {
       if (activeCategory !== 'all' && e.category !== activeCategory) continue;
-      items.push({ key: e.id, title: e.title, sub: e.composer, cat: e.category });
+      items.push({
+        key: e.id,
+        title: getLocalizedPieceTitle(e.id, e.title, loc),
+        sub: getLocalizedPieceComposer(e.id, e.composer, loc),
+        haystack: getPieceSearchHaystack(e.id, e.title, e.composer, loc),
+        cat: e.category,
+      });
     }
   }
 
   const filtered = q
-    ? items.filter(
-        (it) =>
-          it.title.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q),
-      )
+    ? items.filter((it) => it.haystack.includes(q))
     : items;
 
   gridEl.innerHTML = '';
@@ -1046,7 +996,7 @@ function renderPieceGrid(resetScroll = false): void {
   if (filtered.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'kc-pm-empty';
-    empty.textContent = zh ? '未找到匹配曲目，试试其他关键词' : 'No matching pieces';
+    empty.textContent = pt('noMatchingPiecesHint', loc);
     gridEl.appendChild(empty);
     return;
   }
@@ -1091,8 +1041,8 @@ function renderPieceGrid(resetScroll = false): void {
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'kc-pm-del-btn';
-      delBtn.textContent = zh ? '删除' : 'Del';
-      delBtn.title = zh ? `删除《${it.title}》` : `Delete "${it.title}"`;
+      delBtn.textContent = pt('del', loc);
+      delBtn.title = pt('delTitle', loc, { title: it.title });
       delBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         state = {
@@ -1113,7 +1063,7 @@ function renderPieceGrid(resetScroll = false): void {
     } else if (showCatTag) {
       const catTag = document.createElement('span');
       catTag.className = 'kc-pm-track-cat';
-      catTag.textContent = categoryShortLabel(it.cat, zh);
+      catTag.textContent = categoryShortLabel(it.cat, loc);
       row.appendChild(catTag);
     }
 
@@ -1212,6 +1162,10 @@ function applyIncomingState(payload: PianoPanelStatePayload): void {
     importHint: payload.importHint || '',
     importHintIsErr: Boolean(payload.importHintIsErr),
   };
+
+  const resolvedLoc = setPianoRuntimeLocale(state.locale);
+  document.documentElement.lang = resolvedLoc;
+  document.documentElement.dir = pianoLocaleDirection(resolvedLoc);
 
   renderAll();
 }
@@ -1448,29 +1402,29 @@ function bindEvents(): void {
   });
 
   btnMcpEl.addEventListener('click', () => {
-    const zh = isZh();
-    void copyTextToClipboard(AGENT_AUTOTEACH_PROMPT).then((ok) => {
+    const loc = curLocale();
+    void copyTextToClipboard(getAgentAutoteachPrompt(loc)).then((ok) => {
       if (ok) {
         localHintText = '';
         localHintIsErr = false;
         renderHint();
         triggerCopiedPromptState('mcp');
       } else {
-        setLocalHint(zh ? '复制失败，请检查剪贴板权限' : 'Clipboard copy failed', true);
+        setLocalHint(pt('copyFailed', loc), true);
       }
     });
   });
 
   btnPromptEl.addEventListener('click', () => {
-    const zh = isZh();
-    void copyTextToClipboard(AI_COMPOSER_PROMPT).then((ok) => {
+    const loc = curLocale();
+    void copyTextToClipboard(getAiComposerPrompt(loc)).then((ok) => {
       if (ok) {
         localHintText = '';
         localHintIsErr = false;
         renderHint();
         triggerCopiedPromptState('prompt');
       } else {
-        setLocalHint(zh ? '复制失败，请检查剪贴板权限' : 'Clipboard copy failed', true);
+        setLocalHint(pt('copyFailed', loc), true);
       }
     });
   });
@@ -1478,10 +1432,7 @@ function bindEvents(): void {
   aiSubmitEl.addEventListener('click', () => {
     const rawText = aiTextareaEl.value.trim();
     if (!rawText) {
-      setLocalHint(
-        isZh() ? '请先粘贴 AI 生成的 JSON 乐谱' : 'Paste AI JSON score first',
-        true,
-      );
+      setLocalHint(pt('aiPasteFirstErr', curLocale()), true);
       aiTextareaEl.focus();
       return;
     }

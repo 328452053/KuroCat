@@ -29,10 +29,12 @@ export const WEARABLE_CROWN_CALIBRATION = {
 export interface CatchModelsBundle {
   root: THREE.Group;
   models: Partial<Record<FishingCatchId, THREE.Group>>;
-  /** Wearable 3D golden crown calibrated to perch cleanly on KuroCat's headMount between the ears. */
+  /** Wearable 3D golden crown mount calibrated to perch cleanly on KuroCat's headMount between the ears (populated lazily). */
   wearableCrown: THREE.Group;
-  /** Wearable 3D diamond crown (0.2% ultra-rare catch) calibrated for KuroCat's headMount. */
+  /** Wearable 3D diamond crown mount (0.2% ultra-rare catch) calibrated for KuroCat's headMount (populated lazily). */
   wearableDiamondCrown: THREE.Group;
+  /** Lazily build & toggle fallback wearable crown visibility without blocking Fishing entry. */
+  setFallbackCrownVisible(visible: boolean, variant?: 'gold' | 'diamond'): void;
   setActive(id: FishingCatchId): void;
   /**
    * Step 3D animation for the showcased caught item.
@@ -1336,11 +1338,56 @@ function buildShowcaseCrown3D(variant: 'gold' | 'diamond' = 'gold'): CrownShowca
 export function createCatchModelsBundle(): CatchModelsBundle {
   const root = new THREE.Group();
 
-  const drumstick = buildDrumstick3D();
-  const salmon = buildSalmon3D();
-  const lobster = buildLobster3D();
-  const crown = buildShowcaseCrown3D('gold');
-  const diamondCrown = buildShowcaseCrown3D('diamond');
+  // Lazily construct heavy procedural 3D catch models (Lathe/Extrude geometries, CanvasTextures,
+  // gem ShaderMaterials) on first catch instead of stalling Fishing entry on frame 0!
+  let drumstick: ReturnType<typeof buildDrumstick3D> | null = null;
+  let salmon: ReturnType<typeof buildSalmon3D> | null = null;
+  let lobster: ReturnType<typeof buildLobster3D> | null = null;
+  let crown: ReturnType<typeof buildShowcaseCrown3D> | null = null;
+  let diamondCrown: ReturnType<typeof buildShowcaseCrown3D> | null = null;
+
+  const models: Partial<Record<FishingCatchId, THREE.Group>> = {};
+
+  const ensureDrumstick = (): ReturnType<typeof buildDrumstick3D> => {
+    if (!drumstick) {
+      drumstick = buildDrumstick3D();
+      root.add(drumstick.group);
+      models.drumstick = drumstick.group;
+    }
+    return drumstick;
+  };
+  const ensureSalmon = (): ReturnType<typeof buildSalmon3D> => {
+    if (!salmon) {
+      salmon = buildSalmon3D();
+      root.add(salmon.group);
+      models.salmon = salmon.group;
+    }
+    return salmon;
+  };
+  const ensureLobster = (): ReturnType<typeof buildLobster3D> => {
+    if (!lobster) {
+      lobster = buildLobster3D();
+      root.add(lobster.group);
+      models.lobster = lobster.group;
+    }
+    return lobster;
+  };
+  const ensureCrown = (): ReturnType<typeof buildShowcaseCrown3D> => {
+    if (!crown) {
+      crown = buildShowcaseCrown3D('gold');
+      root.add(crown.group);
+      models.crown = crown.group;
+    }
+    return crown;
+  };
+  const ensureDiamondCrown = (): ReturnType<typeof buildShowcaseCrown3D> => {
+    if (!diamondCrown) {
+      diamondCrown = buildShowcaseCrown3D('diamond');
+      root.add(diamondCrown.group);
+      models.diamond_crown = diamondCrown.group;
+    }
+    return diamondCrown;
+  };
 
   // Illustrated WebP showcase billboard for the 10 new aquatic species (crisp storybook look in KuroCat's 3D paws!)
   const illustratedGroup = new THREE.Group();
@@ -1387,18 +1434,10 @@ export function createCatchModelsBundle(): CatchModelsBundle {
     return crabCanvasTex;
   };
 
-  root.add(drumstick.group, salmon.group, lobster.group, crown.group, diamondCrown.group, illustratedGroup);
+  root.add(illustratedGroup);
 
-  const models: Partial<Record<FishingCatchId, THREE.Group>> = {
-    drumstick: drumstick.group,
-    salmon: salmon.group,
-    lobster: lobster.group,
-    crown: crown.group,
-    diamond_crown: diamondCrown.group,
-  };
-
-  // Pre-calibrated wearable crowns for KuroCat's headMount (perch cleanly between the two ears)
-  const wearableCrown = buildRoyalCrown3D(WEARABLE_CROWN_CALIBRATION.scale);
+  // Pre-calibrated lightweight mounts for fallback wearable crowns (actual crown geometry built lazily only if worn)
+  const wearableCrown = new THREE.Group();
   wearableCrown.position.set(
     WEARABLE_CROWN_CALIBRATION.position[0],
     WEARABLE_CROWN_CALIBRATION.position[1],
@@ -1410,8 +1449,9 @@ export function createCatchModelsBundle(): CatchModelsBundle {
     WEARABLE_CROWN_CALIBRATION.rotation[2],
   );
   wearableCrown.visible = false;
+  let wearableCrownBuilt = false;
 
-  const wearableDiamondCrown = buildDiamondCrown3D(WEARABLE_CROWN_CALIBRATION.scale);
+  const wearableDiamondCrown = new THREE.Group();
   wearableDiamondCrown.position.set(
     WEARABLE_CROWN_CALIBRATION.position[0],
     WEARABLE_CROWN_CALIBRATION.position[1],
@@ -1423,6 +1463,21 @@ export function createCatchModelsBundle(): CatchModelsBundle {
     WEARABLE_CROWN_CALIBRATION.rotation[2],
   );
   wearableDiamondCrown.visible = false;
+  let wearableDiamondCrownBuilt = false;
+
+  const setFallbackCrownVisible = (visible: boolean, variant: 'gold' | 'diamond' = 'gold'): void => {
+    if (disposed) return;
+    if (visible && variant === 'gold' && !wearableCrownBuilt) {
+      wearableCrownBuilt = true;
+      wearableCrown.add(buildRoyalCrown3D(WEARABLE_CROWN_CALIBRATION.scale));
+    }
+    if (visible && variant === 'diamond' && !wearableDiamondCrownBuilt) {
+      wearableDiamondCrownBuilt = true;
+      wearableDiamondCrown.add(buildDiamondCrown3D(WEARABLE_CROWN_CALIBRATION.scale));
+    }
+    wearableCrown.visible = visible && variant === 'gold';
+    wearableDiamondCrown.visible = visible && variant === 'diamond';
+  };
 
   // Strictly incremental phase accumulators (ZERO `Math.sin(t * dynamicFreq)`!)
   let drumBobPhase = 0;
@@ -1466,11 +1521,17 @@ export function createCatchModelsBundle(): CatchModelsBundle {
   const setActive = (id: FishingCatchId): void => {
     if (disposed) return;
     clearPendingCrabLoad();
-    drumstick.group.visible = id === 'drumstick';
-    salmon.group.visible = id === 'salmon';
-    lobster.group.visible = id === 'lobster';
-    crown.group.visible = id === 'crown';
-    diamondCrown.group.visible = id === 'diamond_crown';
+    if (id === 'drumstick') ensureDrumstick();
+    else if (id === 'salmon') ensureSalmon();
+    else if (id === 'lobster') ensureLobster();
+    else if (id === 'crown') ensureCrown();
+    else if (id === 'diamond_crown') ensureDiamondCrown();
+
+    if (drumstick) drumstick.group.visible = id === 'drumstick';
+    if (salmon) salmon.group.visible = id === 'salmon';
+    if (lobster) lobster.group.visible = id === 'lobster';
+    if (crown) crown.group.visible = id === 'crown';
+    if (diamondCrown) diamondCrown.group.visible = id === 'diamond_crown';
 
     const useIllustrated =
       id !== 'drumstick' &&
@@ -1540,19 +1601,21 @@ export function createCatchModelsBundle(): CatchModelsBundle {
     const safeDt = Math.min(Math.max(dt, 0), 0.1);
 
     if (id === 'drumstick') {
+      const model = ensureDrumstick();
       // Gentle appetizing bob & slow rotation ONLY — NOT alive, no thrashing
       drumBobPhase = (drumBobPhase + safeDt * 2.4) % TAU;
       drumSwayPhase = (drumSwayPhase + safeDt * 1.35) % TAU;
       drumSpinPhase = (drumSpinPhase + safeDt * 0.95) % TAU;
 
-      drumstick.inner.position.y = Math.sin(drumBobPhase) * 0.026;
-      drumstick.inner.rotation.z = -0.61 + Math.sin(drumSwayPhase) * 0.06;
-      drumstick.spinGroup.rotation.y = drumSpinPhase;
+      model.inner.position.y = Math.sin(drumBobPhase) * 0.026;
+      model.inner.rotation.z = -0.61 + Math.sin(drumSwayPhase) * 0.06;
+      model.spinGroup.rotation.y = drumSpinPhase;
 
       return { splashBurst: false, splashColor: '#fef3c7' };
     }
 
     if (id === 'salmon') {
+      const model = ensureSalmon();
       // Live vigorously struggling articulated Atlantic salmon (strict incremental phases)
       salmonBurstPhase = (salmonBurstPhase + safeDt * 2.15) % TAU;
       const burst = 0.34 + 0.66 * Math.pow(0.5 + 0.5 * Math.sin(salmonBurstPhase), 1.5);
@@ -1564,21 +1627,21 @@ export function createCatchModelsBundle(): CatchModelsBundle {
       salmonJawPhase = (salmonJawPhase + safeDt * (7.2 + burst * 5.4)) % TAU;
 
       const tailWave = Math.sin(salmonPhase - 1.72);
-      salmon.headGroup.rotation.y = Math.sin(salmonPhase) * (0.16 + 0.18 * burst);
-      salmon.midPivot.rotation.y = Math.sin(salmonPhase - 0.84) * (0.28 + 0.3 * burst);
-      salmon.tailPivot.rotation.y = tailWave * (0.44 + 0.42 * burst);
+      model.headGroup.rotation.y = Math.sin(salmonPhase) * (0.16 + 0.18 * burst);
+      model.midPivot.rotation.y = Math.sin(salmonPhase - 0.84) * (0.28 + 0.3 * burst);
+      model.tailPivot.rotation.y = tailWave * (0.44 + 0.42 * burst);
 
-      salmon.whole.rotation.z = Math.sin(salmonArchPhase) * (0.12 + 0.15 * burst);
-      salmon.whole.rotation.x = Math.cos(salmonPhase - 0.35) * (0.15 + 0.19 * burst);
-      salmon.whole.position.y = Math.abs(Math.sin(salmonArchPhase)) * (0.022 + 0.032 * burst);
+      model.whole.rotation.z = Math.sin(salmonArchPhase) * (0.12 + 0.15 * burst);
+      model.whole.rotation.x = Math.cos(salmonPhase - 0.35) * (0.15 + 0.19 * burst);
+      model.whole.position.y = Math.abs(Math.sin(salmonArchPhase)) * (0.022 + 0.032 * burst);
 
       const finAmp = 0.42 + 0.34 * burst;
-      salmon.finL.rotation.z = -0.22 + Math.sin(salmonFinPhase) * finAmp;
-      salmon.finL.rotation.y = 0.24 + Math.cos(salmonFinPhase) * 0.36;
-      salmon.finR.rotation.z = -0.22 + Math.sin(salmonFinPhase + 0.7) * finAmp;
-      salmon.finR.rotation.y = -0.24 - Math.cos(salmonFinPhase + 0.7) * 0.36;
+      model.finL.rotation.z = -0.22 + Math.sin(salmonFinPhase) * finAmp;
+      model.finL.rotation.y = 0.24 + Math.cos(salmonFinPhase) * 0.36;
+      model.finR.rotation.z = -0.22 + Math.sin(salmonFinPhase + 0.7) * finAmp;
+      model.finR.rotation.y = -0.24 - Math.cos(salmonFinPhase + 0.7) * 0.36;
 
-      salmon.jawPivot.rotation.z = 0.12 + (0.5 + 0.5 * Math.sin(salmonJawPhase)) * 0.28;
+      model.jawPivot.rotation.z = 0.12 + (0.5 + 0.5 * Math.sin(salmonJawPhase)) * 0.28;
 
       salmonSplashCooldown = Math.max(0, salmonSplashCooldown - safeDt);
       let splashBurst = false;
@@ -1591,6 +1654,7 @@ export function createCatchModelsBundle(): CatchModelsBundle {
     }
 
     if (id === 'lobster') {
+      const model = ensureLobster();
       // Live wildly struggling royal crimson king lobster (strict incremental phases)
       lobsterBurstPhase = (lobsterBurstPhase + safeDt * 1.95) % TAU;
       const burst = 0.36 + 0.64 * Math.pow(0.5 + 0.5 * Math.sin(lobsterBurstPhase), 1.4);
@@ -1604,41 +1668,41 @@ export function createCatchModelsBundle(): CatchModelsBundle {
 
       const snapL = Math.pow(0.5 + 0.5 * Math.sin(lobsterClawPhase), 2.1);
       const snapR = Math.pow(0.5 + 0.5 * Math.sin(lobsterClawAltPhase + 1.25), 2.1);
-      lobster.thumbL.rotation.z = -snapL * 0.68;
-      lobster.thumbR.rotation.z = snapR * 0.68;
+      model.thumbL.rotation.z = -snapL * 0.68;
+      model.thumbR.rotation.z = snapR * 0.68;
 
-      lobster.clawArmL.rotation.z = 0.1 + Math.sin(lobsterClawPhase) * (0.14 + 0.12 * burst);
-      lobster.clawArmL.rotation.x = Math.cos(lobsterClawPhase) * 0.18;
-      lobster.clawArmR.rotation.z =
+      model.clawArmL.rotation.z = 0.1 + Math.sin(lobsterClawPhase) * (0.14 + 0.12 * burst);
+      model.clawArmL.rotation.x = Math.cos(lobsterClawPhase) * 0.18;
+      model.clawArmR.rotation.z =
         -0.1 - Math.sin(lobsterClawAltPhase + 1.25) * (0.14 + 0.12 * burst);
-      lobster.clawArmR.rotation.x = Math.cos(lobsterClawAltPhase + 1.25) * 0.18;
+      model.clawArmR.rotation.x = Math.cos(lobsterClawAltPhase + 1.25) * 0.18;
 
       const antAmp = 0.24 + 0.22 * burst;
-      lobster.antennaL.rotation.z = 0.16 + Math.sin(lobsterAntPhase) * antAmp;
-      lobster.antennaL.rotation.x = Math.cos(lobsterAntPhase) * 0.25;
-      lobster.antennaR.rotation.z = -0.16 - Math.sin(lobsterAntPhase + Math.PI) * antAmp;
-      lobster.antennaR.rotation.x = Math.cos(lobsterAntPhase + Math.PI) * 0.25;
+      model.antennaL.rotation.z = 0.16 + Math.sin(lobsterAntPhase) * antAmp;
+      model.antennaL.rotation.x = Math.cos(lobsterAntPhase) * 0.25;
+      model.antennaR.rotation.z = -0.16 - Math.sin(lobsterAntPhase + Math.PI) * antAmp;
+      model.antennaR.rotation.x = Math.cos(lobsterAntPhase + Math.PI) * 0.25;
 
       const legAmp = 0.28 + 0.24 * burst;
-      for (let i = 0; i < lobster.legsL.length; i++) {
+      for (let i = 0; i < model.legsL.length; i++) {
         const waveL = Math.sin(lobsterLegPhase + i * 0.85);
         const waveR = Math.sin(lobsterLegPhase + i * 0.85 + Math.PI * 0.65);
-        lobster.legsL[i].rotation.z = waveL * legAmp;
-        lobster.legsL[i].rotation.y = Math.cos(lobsterLegPhase + i * 0.85) * 0.22;
-        lobster.legsR[i].rotation.z = -waveR * legAmp;
-        lobster.legsR[i].rotation.y = -Math.cos(lobsterLegPhase + i * 0.85 + Math.PI * 0.65) * 0.22;
+        model.legsL[i].rotation.z = waveL * legAmp;
+        model.legsL[i].rotation.y = Math.cos(lobsterLegPhase + i * 0.85) * 0.22;
+        model.legsR[i].rotation.z = -waveR * legAmp;
+        model.legsR[i].rotation.y = -Math.cos(lobsterLegPhase + i * 0.85 + Math.PI * 0.65) * 0.22;
       }
 
       const tailWave1 = 0.5 + 0.5 * Math.sin(lobsterTailPhase);
       const tailWave2 = 0.5 + 0.5 * Math.sin(lobsterTailPhase - 0.55);
       const tailWave3 = 0.5 + 0.5 * Math.sin(lobsterTailPhase - 1.1);
-      lobster.tailSeg1.rotation.x = -(0.1 + tailWave1 * (0.44 + 0.22 * burst));
-      lobster.tailSeg2.rotation.x = -(0.14 + tailWave2 * (0.5 + 0.24 * burst));
-      lobster.tailFan.rotation.x = -(0.12 + tailWave3 * (0.54 + 0.26 * burst));
+      model.tailSeg1.rotation.x = -(0.1 + tailWave1 * (0.44 + 0.22 * burst));
+      model.tailSeg2.rotation.x = -(0.14 + tailWave2 * (0.5 + 0.24 * burst));
+      model.tailFan.rotation.x = -(0.12 + tailWave3 * (0.54 + 0.26 * burst));
 
-      lobster.whole.rotation.z = Math.sin(lobsterBodyPhase) * (0.11 + 0.1 * burst);
-      lobster.whole.rotation.y = Math.cos(lobsterBodyPhase) * (0.14 + 0.1 * burst);
-      lobster.whole.position.y = Math.sin(lobsterTailPhase) * 0.022;
+      model.whole.rotation.z = Math.sin(lobsterBodyPhase) * (0.11 + 0.1 * burst);
+      model.whole.rotation.y = Math.cos(lobsterBodyPhase) * (0.14 + 0.1 * burst);
+      model.whole.position.y = Math.sin(lobsterTailPhase) * 0.022;
 
       lobsterSplashCooldown = Math.max(0, lobsterSplashCooldown - safeDt);
       let splashBurst = false;
@@ -1668,7 +1732,7 @@ export function createCatchModelsBundle(): CatchModelsBundle {
     }
 
     // Golden or Diamond Crown: smooth majestic regal spin + gentle float + sparkle pulse
-    const activeCrown = id === 'diamond_crown' ? diamondCrown : crown;
+    const activeCrown = id === 'diamond_crown' ? ensureDiamondCrown() : ensureCrown();
     crownSpinPhase = (crownSpinPhase + safeDt * 1.15) % TAU;
     crownFloatPhase = (crownFloatPhase + safeDt * 2.15) % TAU;
     crownSparklePhase = (crownSparklePhase + safeDt * 3.8) % TAU;
@@ -1719,6 +1783,7 @@ export function createCatchModelsBundle(): CatchModelsBundle {
     models,
     wearableCrown,
     wearableDiamondCrown,
+    setFallbackCrownVisible,
     setActive,
     animate,
     dispose,

@@ -77,6 +77,10 @@ let activeDrawerTab: 'tank' | 'dex' = 'tank';
 let drawerOpen = false;
 let toastTimer: number | null = null;
 let draggingWindow = false;
+let desktopHudMode: 'auto' | 'always' | 'hidden' = 'auto';
+let hudHotkey = 'Alt+Shift+H';
+let aqHudLeaveTimer: number | null = null;
+let aqHudIntroTimer: number | null = null;
 
 // Inspect card auto-close state (4.0s countdown, pauses while hovered!)
 let inspectedSpeciesId: AquariumFishEntry['speciesId'] | null = null;
@@ -111,6 +115,12 @@ const tabDexBtn = document.getElementById('aq-tab-dex') as HTMLButtonElement;
 const drawerCloseBtn = document.getElementById('aq-drawer-close') as HTMLButtonElement;
 const drawerBodyEl = document.getElementById('aq-drawer-body') as HTMLDivElement;
 const toastEl = document.getElementById('aq-toast') as HTMLDivElement;
+const ctxMenuEl = document.getElementById('aq-ctx-menu') as HTMLDivElement | null;
+const ctxToggleHudBtn = document.getElementById('aq-ctx-toggle-hud') as HTMLButtonElement | null;
+const ctxToggleHudLabelEl = document.getElementById('aq-ctx-toggle-hud-label') as HTMLSpanElement | null;
+const ctxToggleHudKbdEl = document.getElementById('aq-ctx-toggle-hud-kbd') as HTMLSpanElement | null;
+const ctxManageBtn = document.getElementById('aq-ctx-manage') as HTMLButtonElement | null;
+const ctxCloseBtn = document.getElementById('aq-ctx-close') as HTMLButtonElement | null;
 
 const treatBtns: Record<FishingTreatFlavor, HTMLButtonElement> = {
   chicken: document.getElementById('aq-treat-chicken') as HTMLButtonElement,
@@ -139,6 +149,165 @@ function showToast(msg: string): void {
     toastTimer = null;
   }, 2200);
 }
+
+function normalizeHudMode(raw?: string): 'auto' | 'always' | 'hidden' {
+  return raw === 'always' || raw === 'hidden' ? raw : 'auto';
+}
+
+function syncAqContextMenuLabels(): void {
+  if (ctxToggleHudLabelEl) {
+    ctxToggleHudLabelEl.textContent =
+      desktopHudMode === 'hidden'
+        ? isEn()
+          ? '👁 Show Buttons'
+          : '👁 显示按钮'
+        : isEn()
+          ? '🙈 Hide Buttons'
+          : '🙈 隐藏按钮';
+  }
+  if (ctxToggleHudKbdEl) {
+    const clean = hudHotkey.trim();
+    ctxToggleHudKbdEl.textContent = clean;
+    ctxToggleHudKbdEl.classList.toggle('hidden', !clean);
+  }
+  if (ctxManageBtn) {
+    ctxManageBtn.textContent = isEn() ? '⚙️ Manage Tank' : '⚙️ 管理鱼缸';
+  }
+  if (ctxCloseBtn) {
+    ctxCloseBtn.textContent = isEn() ? '× Close Tank' : '× 收起鱼缸';
+  }
+}
+
+function closeAqContextMenu(): void {
+  if (!ctxMenuEl) return;
+  ctxMenuEl.classList.add('hidden');
+  document.documentElement.classList.remove('aq-context-open');
+}
+
+function openAqContextMenu(clientX: number, clientY: number): void {
+  if (!ctxMenuEl) return;
+  syncAqContextMenuLabels();
+  ctxMenuEl.classList.remove('hidden');
+  document.documentElement.classList.add('aq-context-open');
+  const rect = ctxMenuEl.getBoundingClientRect();
+  const maxX = Math.max(6, window.innerWidth - rect.width - 6);
+  const maxY = Math.max(6, window.innerHeight - rect.height - 6);
+  ctxMenuEl.style.left = `${Math.max(6, Math.min(maxX, clientX))}px`;
+  ctxMenuEl.style.top = `${Math.max(6, Math.min(maxY, clientY))}px`;
+}
+
+function applyAqHudMode(mode: 'auto' | 'always' | 'hidden', nextHotkey?: string): void {
+  desktopHudMode = normalizeHudMode(mode);
+  if (typeof nextHotkey === 'string') {
+    hudHotkey = nextHotkey.trim();
+  }
+  document.documentElement.dataset.hudMode = desktopHudMode;
+  if (desktopHudMode === 'hidden') {
+    if (aqHudLeaveTimer !== null) {
+      window.clearTimeout(aqHudLeaveTimer);
+      aqHudLeaveTimer = null;
+    }
+    if (aqHudIntroTimer !== null) {
+      window.clearTimeout(aqHudIntroTimer);
+      aqHudIntroTimer = null;
+    }
+    document.documentElement.classList.remove('aq-hud-hover', 'aq-hud-intro');
+  }
+  syncAqContextMenuLabels();
+}
+
+function triggerAqHudIntroReveal(durationMs = 2200): void {
+  if (desktopHudMode !== 'auto') return;
+  document.documentElement.classList.add('aq-hud-intro');
+  if (aqHudIntroTimer !== null) window.clearTimeout(aqHudIntroTimer);
+  aqHudIntroTimer = window.setTimeout(() => {
+    aqHudIntroTimer = null;
+    document.documentElement.classList.remove('aq-hud-intro');
+  }, durationMs);
+}
+
+function setAqHudHovered(hovered: boolean): void {
+  if (hovered) {
+    if (aqHudLeaveTimer !== null) {
+      window.clearTimeout(aqHudLeaveTimer);
+      aqHudLeaveTimer = null;
+    }
+    document.documentElement.classList.add('aq-hud-hover');
+    return;
+  }
+  if (draggingWindow || drawerOpen || tankWrapEl?.classList.contains('is-resizing')) return;
+  if (aqHudLeaveTimer !== null) window.clearTimeout(aqHudLeaveTimer);
+  aqHudLeaveTimer = window.setTimeout(() => {
+    aqHudLeaveTimer = null;
+    if (!draggingWindow && !drawerOpen && !tankWrapEl?.classList.contains('is-resizing')) {
+      document.documentElement.classList.remove('aq-hud-hover');
+    }
+  }, 750);
+}
+
+function showAqHudToggledToast(mode: string, hotkey?: string): void {
+  const hk = (hotkey ?? hudHotkey).trim();
+  if (mode === 'hidden') {
+    showToast(
+      isEn()
+        ? hk
+          ? `Buttons hidden · ${hk} to show`
+          : 'Buttons hidden · Right-click to show'
+        : hk
+          ? `已隐藏按钮 · 按 ${hk} 恢复`
+          : '已隐藏按钮 · 右键可恢复',
+    );
+  } else if (mode === 'always') {
+    showToast(isEn() ? 'Buttons: Always Show' : '按钮显示：始终显示');
+  } else {
+    showToast(isEn() ? 'Buttons: Show on Hover' : '按钮显示：悬停显示');
+  }
+}
+
+applyAqHudMode(desktopHudMode, hudHotkey);
+document.documentElement.addEventListener('pointerenter', () => setAqHudHovered(true));
+document.documentElement.addEventListener('pointermove', () => setAqHudHovered(true), { passive: true });
+document.documentElement.addEventListener('pointerleave', () => setAqHudHovered(false));
+window.addEventListener('blur', () => {
+  closeAqContextMenu();
+  setAqHudHovered(false);
+});
+window.addEventListener('contextmenu', (ev) => {
+  ev.preventDefault();
+  openAqContextMenu(ev.clientX, ev.clientY);
+});
+window.addEventListener('pointerdown', (ev) => {
+  if (ctxMenuEl && !ctxMenuEl.classList.contains('hidden') && !ctxMenuEl.contains(ev.target as Node)) {
+    closeAqContextMenu();
+  }
+});
+window.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    closeAqContextMenu();
+  }
+});
+ctxToggleHudBtn?.addEventListener('click', () => {
+  closeAqContextMenu();
+  if (IS_TAURI) {
+    invoke<string>('toggle_desktop_hud_mode').catch(() => {});
+  } else {
+    const next = desktopHudMode === 'hidden' ? 'auto' : 'hidden';
+    applyAqHudMode(next);
+    showAqHudToggledToast(next);
+  }
+});
+ctxManageBtn?.addEventListener('click', () => {
+  closeAqContextMenu();
+  drawerOpen = true;
+  closeInspectCard();
+  drawerEl.classList.add('open');
+  document.documentElement.classList.add('aq-drawer-open');
+  renderStaticChrome();
+});
+ctxCloseBtn?.addEventListener('click', () => {
+  closeAqContextMenu();
+  closeTankBtn.click();
+});
 
 function getTotalDuplicates(): number {
   return aquariumState.tankFish.reduce((sum, f) => sum + Math.max(0, f.extraCount || 0), 0);
@@ -209,6 +378,7 @@ function renderStaticChrome(): void {
     ? `🐟 Tank (${count}/${maxSlots})`
     : `🐟 缸内 (${count}/${maxSlots})`;
   tabDexBtn.textContent = isEn() ? '📖 Fish Dex' : '📖 鱼类图鉴';
+  syncAqContextMenuLabels();
 
   engine.update(aquariumState.tankFish, aquariumState.showLabels, hasCrown && aquariumState.showCrownDecor);
   renderTreatShelf();
@@ -629,6 +799,21 @@ dragBtn.addEventListener('mousedown', (ev) => {
   });
 });
 
+// Alt+Drag anywhere on the tank moves the aquarium window even when pill buttons are hidden.
+tankWrapEl.addEventListener(
+  'mousedown',
+  (ev) => {
+    if (ev.button !== 0 || !ev.altKey || !IS_TAURI || drawerOpen) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    draggingWindow = true;
+    invoke('start_aquarium_drag').catch(() => {
+      draggingWindow = false;
+    });
+  },
+  true,
+);
+
 window.addEventListener('mouseup', () => {
   if (!draggingWindow || !IS_TAURI) return;
   draggingWindow = false;
@@ -671,12 +856,14 @@ manageBtn.addEventListener('click', () => {
   drawerOpen = !drawerOpen;
   if (drawerOpen) closeInspectCard();
   drawerEl.classList.toggle('open', drawerOpen);
+  document.documentElement.classList.toggle('aq-drawer-open', drawerOpen);
   renderStaticChrome();
 });
 
 drawerCloseBtn.addEventListener('click', () => {
   drawerOpen = false;
   drawerEl.classList.remove('open');
+  document.documentElement.classList.remove('aq-drawer-open');
   renderStaticChrome();
 });
 
@@ -914,11 +1101,23 @@ async function bootstrap(): Promise<void> {
       engine.setVisible(blocked.size === 0);
     };
     await Promise.all([
-      listen<boolean>('kuro-aquarium-visibility', ev => block('tank', !ev.payload)).catch(() => {}),
+      listen<boolean>('kuro-aquarium-visibility', (ev) => {
+        const shown = Boolean(ev.payload);
+        block('tank', !shown);
+        if (shown) triggerAqHudIntroReveal();
+      }).catch(() => {}),
       listen<boolean>('kuro-pet-visibility', ev => block('pet', !ev.payload)).catch(() => {}),
       listen<boolean>('kuro-display-sleep', ev => block('sleep', ev.payload)).catch(() => {}),
       listen<boolean>('kuro-pause-guard', ev => block('guard', ev.payload)).catch(() => {}),
     ]);
+    try {
+      const s = await invoke<{ desktopHudMode?: string; hudHotkey?: string }>('get_settings');
+      if (s) {
+        applyAqHudMode(normalizeHudMode(s.desktopHudMode), s.hudHotkey);
+      }
+    } catch {
+      // keep default auto
+    }
     legacy = await invoke<boolean>('is_win7_ulw_mode').catch(() => false);
     try {
       const loc = await invoke<string>('get_resolved_locale');
@@ -997,13 +1196,29 @@ async function bootstrap(): Promise<void> {
     }
 
     try {
-      await listen<{ language?: string }>('kuro-settings', (ev) => {
+      await listen<{ language?: string; desktopHudMode?: string; hudHotkey?: string }>('kuro-settings', (ev) => {
         const lang = ev.payload?.language;
         if (lang) {
           currentLocaleTag = lang === 'auto' ? (navigator.language || 'zh-CN') : lang;
           currentLocale = currentLocaleTag.toLowerCase().startsWith('zh') ? 'zh' : 'en';
           renderStaticChrome();
         }
+        if (ev.payload?.desktopHudMode !== undefined || ev.payload?.hudHotkey !== undefined) {
+          applyAqHudMode(
+            normalizeHudMode(ev.payload?.desktopHudMode ?? desktopHudMode),
+            ev.payload?.hudHotkey,
+          );
+        }
+      });
+    } catch {
+      // ignore
+    }
+
+    try {
+      await listen<{ mode?: string; hotkey?: string }>('kuro-desktop-hud-toggled', (ev) => {
+        const mode = normalizeHudMode(ev.payload?.mode ?? desktopHudMode);
+        applyAqHudMode(mode, ev.payload?.hotkey);
+        showAqHudToggledToast(mode, ev.payload?.hotkey);
       });
     } catch {
       // ignore
@@ -1039,6 +1254,7 @@ async function bootstrap(): Promise<void> {
   }
 
   renderStaticChrome();
+  triggerAqHudIntroReveal();
   await engine.start(legacy);
 }
 

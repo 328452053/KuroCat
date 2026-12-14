@@ -152,9 +152,11 @@
     "opacity_reset_title": "Klicken zum Zurücksetzen auf 100%",
     "perf_lang_label": "FPS-Limit & Sprache",
     "fps_auto": "Auto",
+    "fps_uncapped": "Max",
     "fps_60": "60 FPS",
     "fps_eco": "30 FPS",
     "fps_auto_title": "Normal 60 FPS; automatisch 30 FPS Eco bei Spielen oder CAD/3D-Apps",
+    "fps_uncapped_title": "Native Bildschirm-Bildwiederholrate (120/144/240 Hz; ohne Auto-Eco)",
     "fps_60_title": "Immer 60 FPS (keine automatische Drosselung bei Spielen oder CAD)",
     "fps_eco_title": "Immer 30 FPS Energiesparmodus",
     "lang_auto": "Automatisch",
@@ -223,6 +225,7 @@
     "tagmat_crimson": "Karmin-Emaille",
     "crown_label": "Goldkrone",
     "santa_hat_label": "Strick-Nikolausmütze",
+    "christmas_scarf_label": "Strick-Schal",
     "gold_rod_label": "✨ Goldrute",
     "gold_rod_tip": "Breiterer Fangbalken für leichteres Angeln",
     "dafeiyu_fishing_note": "🐳 BigFish unterstützt 2D-Angeln (Snacks nur für Katzen)",
@@ -358,7 +361,17 @@
     "skill_check_failed": "Prüfung auf Skill-Updates fehlgeschlagen",
     "skill_update_ok": "„{name}“ auf v{ver} aktualisiert",
     "skill_update_all_ok": "{count} Skill(s) aktualisiert",
-    "skill_update_failed": "Skill-Update fehlgeschlagen: {err}"
+    "skill_update_failed": "Skill-Update fehlgeschlagen: {err}",
+    "desktop_hud_short": "Buttons",
+    "desktop_hud_title": "Steuert schwebende Buttons für Aquarium, Angeln, Katzencafé & Klavier (Standard: Hover)",
+    "desktop_hud_auto": "Hover",
+    "desktop_hud_auto_title": "Im Leerlauf ausblenden und beim Überfahren einblenden",
+    "desktop_hud_always": "Immer",
+    "desktop_hud_always_title": "Alle schwebenden Bedienleisten dauerhaft anzeigen",
+    "desktop_hud_hidden": "Aus",
+    "desktop_hud_hidden_title": "Pur-Modus: alle schwebenden Buttons ausblenden (Rechtsklick oder Kurzbefehl zum Einblenden)",
+    "hud_hotkey_label": "Buttons-Kurzbefehl",
+    "hud_hotkey_title": "Klicken und Tastenkombination zum Ein-/Ausblenden festlegen (Esc zum Abbrechen)"
   },
   "privacy": {
     "keys_hidden": "🔒 Passwort · Tasten verborgen",
@@ -401,7 +414,11 @@
     "btn_changelog": "Neuigkeiten ↗",
     "changelog_title": "Vollständige Versionshinweise öffnen",
     "btn_details": "Details",
-    "btn_details_collapse": "Weniger"
+    "btn_details_collapse": "Weniger",
+    "desktop_hud_hidden_hk": "Buttons ausgeblendet · {hotkey} zum Einblenden",
+    "desktop_hud_hidden": "Buttons ausgeblendet · Rechtsklick zum Einblenden",
+    "desktop_hud_auto": "Desktop-Buttons: Bei Hover",
+    "desktop_hud_always": "Desktop-Buttons: Immer anzeigen"
   },
   "tray": {
     "tooltip": "KuroCat",
@@ -449,6 +466,7 @@
     "scale_100": "100% (Standard)",
     "scale_125": "125% (Groß)",
     "scale_150": "150% (Sehr groß)",
+    "scale_200": "200% (Riesig)",
     "kb_menu": "Tastatur & Ansicht",
     "kb_65": "65%-Kompakttastatur",
     "kb_98": "98-Tasten-Kompakt (mit Numpad)",
@@ -466,6 +484,7 @@
     "lang_auto": "Systemsprache folgen",
     "fps_menu": "FPS-Limit",
     "fps_auto": "Auto 60 FPS (Spiel/CAD-Eco · Standard)",
+    "fps_uncapped": "Unbegrenzt (Nativ · Ohne Auto-Eco)",
     "fps_60": "Immer 60 FPS (Ohne Auto-Eco)",
     "fps_30": "Eco 30 FPS (Weniger CPU/GPU)",
     "reset_pos": "Nach unten rechts zurücksetzen",
@@ -480,7 +499,11 @@
     "interact_menu": "Begleiter",
     "system_menu": "Einstellungen",
     "quit": "KuroCat beenden",
-    "feed_treat": "🐟 Katzen-Snack füttern"
+    "feed_treat": "🐟 Katzen-Snack füttern",
+    "desktop_hud_menu": "Desktop-Buttons",
+    "desktop_hud_auto": "Bei Hover zeigen (Empfohlen)",
+    "desktop_hud_always": "Immer anzeigen",
+    "desktop_hud_hidden": "Alle ausblenden"
   },
   "fishing": {
     "catch_drumstick_name": "Knusprige Keule",
@@ -639,6 +662,7 @@
   },
   "knitting": {
     "unlock_bubble": "Während deiner Pause habe ich selbst eine Nikolausmütze gestrickt!",
+    "scarf_unlock_bubble": "Während deiner Pause habe ich selbst einen roten Weihnachtsschal gestrickt!",
     "close_title": "Schließen"
   },
   "agent": {

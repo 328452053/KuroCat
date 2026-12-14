@@ -5,15 +5,26 @@ import type { InstalledSkillMeta } from './menuInlineSkills';
 import { SKILL_HUD_CHANNEL_NAME, type SkillHudBroadcastMessage } from './overheadStack';
 import { CAT_PIANO_DOCK_ICON_SVG, CAT_PIANO_SKILL_ID } from './piano/catPianoSkillMeta';
 import {
+  formatDockCountdown,
   isSkillPinnedToDock,
   loadCustomSkillDockSlots,
+  loadSkillDockPlacement,
+  removeCustomSkillDockSlot,
+  sanitizeSkillDockPlacement,
+  saveCustomSkillDockSlot,
+  saveSkillDockPlacement,
   SKILL_DOCK_CUSTOM_SLOTS_STORAGE_KEY,
   SKILL_DOCK_EVENT_PIN,
+  SKILL_DOCK_EVENT_PLACEMENT,
   SKILL_DOCK_MAX_SLOTS,
   SKILL_DOCK_PINNED_STORAGE_KEY,
+  SKILL_DOCK_PLACEMENT_STORAGE_KEY,
   supportsSkillDock,
   type PersistedCustomDockSlot,
+  type PersistedDockFinishBubble,
+  type PersistedDockQuickAction,
   type SkillDockPinEventPayload,
+  type SkillDockPlacement,
 } from './skillDockPrefs';
 
 export interface SkillDockDailySnapshot {
@@ -31,7 +42,10 @@ export interface SkillDockCustomChip {
   unitText?: string;
   badgeText?: string;
   tooltip?: string;
+  progress?: number;
+  quickAction?: PersistedDockQuickAction;
   onClick?: () => void;
+  onQuickAction?: () => void;
 }
 
 export interface SkillDockSuppressState {
@@ -47,10 +61,17 @@ export interface SkillDockSuppressState {
 
 export interface SkillDockOptions {
   rootEl: HTMLElement | null;
+  petStageEl?: HTMLElement | null;
+  overheadStackEl?: HTMLElement | null;
   isTauri: () => boolean;
   onOpenCafe?: () => void;
   onOpenPiano?: () => void;
   onVisibilityChange?: (visible: boolean) => void;
+  onPlacementChange?: () => void;
+  onCountdownBubble?: (skillId: string, bubble: PersistedDockFinishBubble) => void;
+  onCountdownVisualTick?: () => void;
+  onQuickReaction?: (action: string, durationMs?: number) => void;
+  onQuickSfx?: (sound: string) => void;
 }
 
 const DAILY_STATS_SKILL_ID = 'daily-typing-report';
@@ -86,11 +107,31 @@ function formatCompactCount(n: number): string {
 
 export class SkillDockController {
   private readonly rootEl: HTMLElement | null;
+  private readonly petStageEl: HTMLElement | null;
+  private readonly overheadStackEl: HTMLElement | null;
   private readonly isTauriFn: () => boolean;
   private readonly onOpenCafeFn?: () => void;
   private readonly onOpenPianoFn?: () => void;
   private readonly onVisibilityChangeFn?: (visible: boolean) => void;
+  private readonly onPlacementChangeFn?: () => void;
+  private readonly onCountdownBubbleFn?: (skillId: string, bubble: PersistedDockFinishBubble) => void;
+  private readonly onCountdownVisualTickFn?: () => void;
+  private readonly onQuickReactionFn?: (action: string, durationMs?: number) => void;
+  private readonly onQuickSfxFn?: (sound: string) => void;
   private installedSkills: InstalledSkillMeta[] = [];
+  private placement: SkillDockPlacement;
+  private lastReportedHitRectKey = '';
+  private dragPointerId: number | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragActive = false;
+  private dragSnapTarget: 'top' | 'bottom' | null = null;
+  private dragPreviewRx = 0.5;
+  private dragPreviewRy = 0.94;
+  private suppressClickUntil = 0;
+  private windowPointerMoveListener: ((ev: PointerEvent) => void) | null = null;
+  private windowPointerUpListener: ((ev: PointerEvent) => void) | null = null;
+  private windowResizeListener: (() => void) | null = null;
   private daily: SkillDockDailySnapshot = {
     date: localTodayIso(),
     totalKeys: 0,
@@ -115,25 +156,35 @@ export class SkillDockController {
   private lastReportedActive = false;
   private tickPulseTimer: number | null = null;
   private reconcileTimer: number | null = null;
+  private countdownTimer: number | null = null;
   private unlisteners: UnlistenFn[] = [];
   private storageListener: ((ev: StorageEvent) => void) | null = null;
   private hudChannel: BroadcastChannel | null = null;
   private localeUnsub: (() => void) | null = null;
   private disposed = false;
 
-  // Cached DOM references for fast zero-reflow keystroke counter updates
+  // Cached DOM references for fast zero-reflow keystroke & countdown updates
   private dailyValueEl: HTMLElement | null = null;
   private dailyChipEl: HTMLButtonElement | null = null;
+  private countdownValueEls = new Map<string, HTMLElement>();
   private lastRenderedSignature = '';
   private lastDomClickAt = 0;
 
   constructor(opts: SkillDockOptions) {
     this.rootEl = opts.rootEl;
+    this.petStageEl = opts.petStageEl ?? (opts.rootEl?.parentElement ?? null);
+    this.overheadStackEl = opts.overheadStackEl ?? null;
     this.isTauriFn = opts.isTauri;
     this.onOpenCafeFn = opts.onOpenCafe;
     this.onOpenPianoFn = opts.onOpenPiano;
     this.onVisibilityChangeFn = opts.onVisibilityChange;
+    this.onPlacementChangeFn = opts.onPlacementChange;
+    this.onCountdownBubbleFn = opts.onCountdownBubble;
+    this.onCountdownVisualTickFn = opts.onCountdownVisualTick;
+    this.onQuickReactionFn = opts.onQuickReaction;
+    this.onQuickSfxFn = opts.onQuickSfx;
     this.customSlots = loadCustomSkillDockSlots();
+    this.placement = loadSkillDockPlacement();
   }
 
   private stopPointerListener: ((ev: Event) => void) | null = null;
@@ -156,9 +207,25 @@ export class SkillDockController {
       ) {
         this.customSlots = loadCustomSkillDockSlots();
         this.render(true);
+      } else if (ev.key === SKILL_DOCK_PLACEMENT_STORAGE_KEY) {
+        this.placement = loadSkillDockPlacement();
+        this.applyPlacement(true);
       }
     };
     window.addEventListener('storage', this.storageListener);
+
+    this.windowResizeListener = () => {
+      if (!this.disposed) {
+        this.syncHitRect();
+      }
+    };
+    window.addEventListener('resize', this.windowResizeListener);
+
+    this.windowPointerMoveListener = (ev: PointerEvent) => this.handleDragPointerMove(ev);
+    this.windowPointerUpListener = (ev: PointerEvent) => this.handleDragPointerUp(ev);
+    window.addEventListener('pointermove', this.windowPointerMoveListener);
+    window.addEventListener('pointerup', this.windowPointerUpListener);
+    window.addEventListener('pointercancel', this.windowPointerUpListener);
 
     if (typeof BroadcastChannel !== 'undefined') {
       try {
@@ -198,6 +265,7 @@ export class SkillDockController {
       try {
         await registerListener<InstalledSkillMeta[]>('kuro-skills-updated', (ev) => {
           this.installedSkills = Array.isArray(ev.payload) ? ev.payload : [];
+          this.pruneUninstalledCustomSlots();
           void this.refreshDailySnapshot();
           this.render(true);
         });
@@ -214,6 +282,13 @@ export class SkillDockController {
         if (this.disposed) return;
         await registerListener<SkillDockPinEventPayload>(SKILL_DOCK_EVENT_PIN, () => {
           this.render(true);
+        });
+        if (this.disposed) return;
+        await registerListener<SkillDockPlacement>(SKILL_DOCK_EVENT_PLACEMENT, (ev) => {
+          if (ev.payload) {
+            this.placement = saveSkillDockPlacement(ev.payload);
+            this.applyPlacement(true);
+          }
         });
         if (this.disposed) return;
         await registerListener<{ todayCups?: number }>('kuro-cafe-state', (ev) => {
@@ -239,11 +314,31 @@ export class SkillDockController {
     }
 
     if (this.disposed) return;
+    this.applyPlacement(false);
+    this.tickCountdowns();
     this.render(true);
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.stopCountdownTicker();
+    this.countdownValueEls.clear();
+    if (this.dragActive) {
+      this.endDragState(false);
+    }
+    if (this.windowPointerMoveListener) {
+      window.removeEventListener('pointermove', this.windowPointerMoveListener);
+      this.windowPointerMoveListener = null;
+    }
+    if (this.windowPointerUpListener) {
+      window.removeEventListener('pointerup', this.windowPointerUpListener);
+      window.removeEventListener('pointercancel', this.windowPointerUpListener);
+      this.windowPointerUpListener = null;
+    }
+    if (this.windowResizeListener) {
+      window.removeEventListener('resize', this.windowResizeListener);
+      this.windowResizeListener = null;
+    }
     if (this.rootEl && this.stopPointerListener) {
       this.rootEl.removeEventListener('mousedown', this.stopPointerListener);
       this.rootEl.removeEventListener('pointerdown', this.stopPointerListener);
@@ -371,6 +466,13 @@ export class SkillDockController {
     }
     const hit = document.elementFromPoint(clientX, clientY);
     if (!(hit instanceof HTMLElement)) return false;
+    const quickBtn = hit.closest('.skill-dock-quick-btn') as HTMLButtonElement | null;
+    if (quickBtn && this.rootEl.contains(quickBtn)) {
+      const skillId = quickBtn.dataset.skillId;
+      if (!skillId) return false;
+      void this.triggerQuickAction(skillId);
+      return true;
+    }
     const chip = hit.closest('.skill-dock-chip') as HTMLButtonElement | null;
     if (!chip || !this.rootEl.contains(chip)) return false;
     const skillId = chip.dataset.skillId;
@@ -514,6 +616,83 @@ export class SkillDockController {
     void invoke('skills_open_window', { id: skillId }).catch(() => {});
   }
 
+  private async triggerQuickAction(skillId: string): Promise<void> {
+    const slot = this.customSlots[skillId];
+    const qa = slot?.quickAction;
+    if (!slot || !qa) {
+      this.openSkill(skillId);
+      return;
+    }
+
+    const postAction = (nextValue?: number) => {
+      try {
+        this.hudChannel?.postMessage({
+          type: 'dock-action',
+          skillId,
+          payload: {
+            actionId: qa.id,
+            ...(typeof nextValue === 'number' ? { value: nextValue } : {}),
+          },
+        } satisfies SkillHudBroadcastMessage);
+      } catch {
+        // ignore closed channel
+      }
+    };
+
+    if (qa.reaction) {
+      this.onQuickReactionFn?.(qa.reaction, 2200);
+    }
+    if (qa.sfx) {
+      this.onQuickSfxFn?.(qa.sfx);
+    }
+
+    if (qa.counter && this.isTauriFn()) {
+      const c = qa.counter;
+      try {
+        const nextVal = await invoke<number>('skills_storage_step_counter', {
+          id: skillId,
+          key: c.storageKey,
+          delta: c.delta,
+          minVal: c.min,
+          maxVal: c.max,
+        });
+        const denom = c.goalValue && c.goalValue > 0 ? c.goalValue : c.max > 0 ? c.max : 0;
+        const formatted = c.format
+          ? c.format.replace(/\{value\}/g, String(nextVal)).replace(/\{max\}/g, String(denom || c.max))
+          : denom > 0
+            ? `${nextVal}/${denom}`
+            : String(nextVal);
+        const nextProgress = denom > 0 ? Math.max(0, Math.min(1, nextVal / denom)) : slot.progress;
+        this.customSlots = saveCustomSkillDockSlot({
+          ...slot,
+          valueText: formatted.slice(0, 24),
+          unitText: c.unitText ?? slot.unitText,
+          progress: nextProgress,
+          updatedAt: Date.now(),
+        });
+        this.render(true);
+        postAction(nextVal);
+        if (
+          typeof c.goalValue === 'number' &&
+          nextVal === c.goalValue &&
+          c.goalBubble &&
+          !this.suppress.privacy &&
+          !this.suppress.paused
+        ) {
+          this.onCountdownBubbleFn?.(skillId, c.goalBubble);
+        }
+      } catch {
+        // fallback: still notify live skill window if open
+        postAction();
+      }
+      return;
+    }
+
+    postAction();
+    this.openSkill(skillId);
+    window.setTimeout(() => postAction(), 360);
+  }
+
   private buildChips(): SkillDockCustomChip[] {
     const chips: SkillDockCustomChip[] = [];
     const zh = isZhLocale();
@@ -588,14 +767,21 @@ export class SkillDockController {
         }
         if (this.isTauriFn() && !enabledMap.has(slot.skillId)) continue;
         if (!isSkillPinnedToDock(slot.skillId)) continue;
+        const displayValue =
+          typeof slot.countdownTo === 'number' && slot.countdownTo > 0
+            ? formatDockCountdown(Math.max(0, slot.countdownTo - Date.now()))
+            : slot.valueText;
         chips.push({
           id: slot.skillId,
           accent: slot.accent,
-          valueText: slot.valueText,
+          valueText: displayValue,
           unitText: slot.unitText,
           badgeText: slot.badgeText,
           tooltip: slot.tooltip,
+          progress: slot.progress,
+          quickAction: slot.quickAction,
           onClick: () => this.openSkill(slot.skillId),
+          onQuickAction: slot.quickAction ? () => void this.triggerQuickAction(slot.skillId) : undefined,
         });
       }
     }
@@ -640,12 +826,304 @@ export class SkillDockController {
     }
   }
 
+  public getPlacement(): SkillDockPlacement {
+    return { ...this.placement };
+  }
+
+  public setPlacement(next: SkillDockPlacement): void {
+    this.placement = saveSkillDockPlacement(next);
+    this.applyPlacement(true);
+  }
+
+  public syncHitRect(): void {
+    if (this.disposed || !this.isTauriFn()) return;
+    if (!this.rootEl || this.rootEl.classList.contains('hidden')) {
+      if (this.lastReportedHitRectKey !== 'none') {
+        this.lastReportedHitRectKey = 'none';
+        void invoke('set_skill_dock_hit_rect', { rect: null }).catch(() => {});
+      }
+      return;
+    }
+    const tray = this.rootEl.querySelector<HTMLElement>('.skill-dock-tray') ?? this.rootEl;
+    const rect = tray.getBoundingClientRect();
+    const winW = Math.max(1, window.innerWidth);
+    const winH = Math.max(1, window.innerHeight);
+    if (rect.width <= 1 || rect.height <= 1) return;
+    const padX = 5;
+    const padY = 4;
+    const x0 = Math.max(0, Math.min(1, (rect.left - padX) / winW));
+    const y0 = Math.max(0, Math.min(1, (rect.top - padY) / winH));
+    const x1 = Math.max(x0, Math.min(1, (rect.right + padX) / winW));
+    const y1 = Math.max(y0, Math.min(1, (rect.bottom + padY) / winH));
+    const key = `${x0.toFixed(4)},${y0.toFixed(4)},${x1.toFixed(4)},${y1.toFixed(4)}`;
+    if (key === this.lastReportedHitRectKey) return;
+    this.lastReportedHitRectKey = key;
+    void invoke('set_skill_dock_hit_rect', { rect: [x0, y0, x1, y1] }).catch(() => {});
+  }
+
+  private applyPlacement(notifyHost: boolean): void {
+    if (!this.rootEl || this.disposed) return;
+    const mode = this.placement.mode;
+    const mountInOverhead = mode === 'top' && Boolean(this.overheadStackEl);
+    const targetParent = mountInOverhead ? this.overheadStackEl : this.petStageEl;
+    if (targetParent && this.rootEl.parentElement !== targetParent) {
+      targetParent.appendChild(this.rootEl);
+    }
+    this.rootEl.dataset.placement = mountInOverhead ? 'top' : mode;
+    if (mode === 'custom' && !mountInOverhead) {
+      this.rootEl.style.left = `${(this.placement.rx * 100).toFixed(2)}%`;
+      this.rootEl.style.top = `${(this.placement.ry * 100).toFixed(2)}%`;
+    } else {
+      this.rootEl.style.left = '';
+      this.rootEl.style.top = '';
+    }
+    if (notifyHost) {
+      this.onPlacementChangeFn?.();
+      requestAnimationFrame(() => this.syncHitRect());
+    }
+  }
+
+  private handleTrayPointerDown(ev: PointerEvent): void {
+    if (ev.button !== 0 || !this.rootEl || this.disposed) return;
+    this.dragPointerId = ev.pointerId;
+    this.dragStartX = ev.clientX;
+    this.dragStartY = ev.clientY;
+    this.dragActive = false;
+    this.dragSnapTarget = null;
+  }
+
+  private handleDragPointerMove(ev: PointerEvent): void {
+    if (this.dragPointerId === null || ev.pointerId !== this.dragPointerId || !this.rootEl) return;
+    const dist = Math.hypot(ev.clientX - this.dragStartX, ev.clientY - this.dragStartY);
+    if (!this.dragActive) {
+      if (dist < 6) return;
+      this.dragActive = true;
+      // Mount inside `#pet-stage` during live drag so free coordinates map 1:1 to cursor
+      if (this.petStageEl && this.rootEl.parentElement !== this.petStageEl) {
+        this.petStageEl.appendChild(this.rootEl);
+      }
+      this.rootEl.classList.add('is-dragging');
+      this.rootEl.dataset.placement = 'custom';
+      if (this.isTauriFn()) {
+        void invoke('set_skill_dock_dragging', { dragging: true }).catch(() => {});
+      }
+    }
+
+    const stageRect = this.petStageEl?.getBoundingClientRect();
+    const sLeft = stageRect ? stageRect.left : 0;
+    const sTop = stageRect ? stageRect.top : 0;
+    const sW = Math.max(40, stageRect ? stageRect.width : window.innerWidth);
+    const sH = Math.max(40, stageRect ? stageRect.height : window.innerHeight);
+
+    const rawRx = (ev.clientX - sLeft) / sW;
+    const rawRy = (ev.clientY - sTop) / sH;
+    const rx = Math.max(0.08, Math.min(0.92, rawRx));
+    const ry = Math.max(0.06, Math.min(0.95, rawRy));
+    this.dragPreviewRx = rx;
+    this.dragPreviewRy = ry;
+
+    // Magnetic snap zones: centered above cat head/ears -> 'top' (Order 0 in #overhead-stack);
+    // centered under keyboard -> 'bottom'
+    const centered = Math.abs(rawRx - 0.5) <= 0.30;
+    let snap: 'top' | 'bottom' | null = null;
+    if (centered && rawRy <= 0.24) {
+      snap = 'top';
+    } else if (centered && rawRy >= 0.84) {
+      snap = 'bottom';
+    }
+    this.dragSnapTarget = snap;
+    if (snap) {
+      this.rootEl.dataset.snap = snap;
+    } else {
+      delete this.rootEl.dataset.snap;
+    }
+
+    this.rootEl.style.left = `${(rx * 100).toFixed(2)}%`;
+    this.rootEl.style.top = `${(ry * 100).toFixed(2)}%`;
+  }
+
+  private handleDragPointerUp(ev: PointerEvent): void {
+    if (this.dragPointerId === null || ev.pointerId !== this.dragPointerId) return;
+    const wasDragging = this.dragActive;
+    this.dragPointerId = null;
+    if (!wasDragging) return;
+    this.suppressClickUntil = performance.now() + 260;
+    const nextPlacement: SkillDockPlacement =
+      this.dragSnapTarget === 'top'
+        ? { mode: 'top', rx: 0.5, ry: 0.12 }
+        : this.dragSnapTarget === 'bottom'
+          ? { mode: 'bottom', rx: 0.5, ry: 0.94 }
+          : sanitizeSkillDockPlacement({
+              mode: 'custom',
+              rx: this.dragPreviewRx,
+              ry: this.dragPreviewRy,
+            });
+    this.endDragState(true, nextPlacement);
+  }
+
+  private endDragState(commit: boolean, nextPlacement?: SkillDockPlacement): void {
+    this.dragActive = false;
+    this.dragPointerId = null;
+    this.dragSnapTarget = null;
+    if (this.rootEl) {
+      this.rootEl.classList.remove('is-dragging');
+      delete this.rootEl.dataset.snap;
+    }
+    if (this.isTauriFn()) {
+      void invoke('set_skill_dock_dragging', { dragging: false }).catch(() => {});
+    }
+    if (commit && nextPlacement) {
+      this.placement = saveSkillDockPlacement(nextPlacement);
+      this.applyPlacement(true);
+    }
+  }
+
   private syncRustHitTest(active: boolean): void {
     if (this.lastReportedActive === active) return;
     this.lastReportedActive = active;
     this.onVisibilityChangeFn?.(active);
+    if (!active) {
+      this.lastReportedHitRectKey = 'none';
+    }
     if (!this.isTauriFn()) return;
     void invoke('set_skill_dock_active', { active }).catch(() => {});
+  }
+
+  private pruneUninstalledCustomSlots(): void {
+    if (!this.isTauriFn()) return;
+    const installedIds = new Set(this.installedSkills.map((s) => s.id));
+    let changed = false;
+    for (const skillId of Object.keys(this.customSlots)) {
+      if (!installedIds.has(skillId)) {
+        this.customSlots = removeCustomSkillDockSlot(skillId);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.syncCountdownTicker();
+    }
+  }
+
+  private hasActiveCountdownSlots(): boolean {
+    if (this.demoMode) return false;
+    const enabledSet = this.isTauriFn()
+      ? new Set(this.installedSkills.filter((s) => s.enabled).map((s) => s.id))
+      : null;
+    for (const slot of Object.values(this.customSlots)) {
+      if (typeof slot.countdownTo !== 'number' || slot.countdownTo <= 0) continue;
+      if (enabledSet && !enabledSet.has(slot.skillId)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  private syncCountdownTicker(): void {
+    if (this.disposed || !this.hasActiveCountdownSlots()) {
+      this.stopCountdownTicker();
+      return;
+    }
+    if (this.countdownTimer !== null) return;
+    this.countdownTimer = window.setInterval(() => {
+      this.tickCountdowns();
+    }, 500);
+  }
+
+  private stopCountdownTicker(): void {
+    if (this.countdownTimer !== null) {
+      window.clearInterval(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+  }
+
+  private tickCountdowns(): void {
+    if (this.disposed || this.demoMode) return;
+    const now = Date.now();
+    const enabledSet = this.isTauriFn()
+      ? new Set(this.installedSkills.filter((s) => s.enabled).map((s) => s.id))
+      : null;
+    let needsRebuild = false;
+    let visualChanged = false;
+    const bubblesToEmit: Array<{ skillId: string; bubble: PersistedDockFinishBubble }> = [];
+
+    for (const slot of Object.values(this.customSlots)) {
+      if (typeof slot.countdownTo !== 'number' || slot.countdownTo <= 0) continue;
+      if (enabledSet && !enabledSet.has(slot.skillId)) continue;
+
+      const remainMs = slot.countdownTo - now;
+      if (remainMs > 0) {
+        const nextText = formatDockCountdown(remainMs);
+        const valEl = this.countdownValueEls.get(slot.skillId);
+        if (valEl && valEl.textContent !== nextText) {
+          valEl.textContent = nextText;
+          visualChanged = true;
+        }
+        continue;
+      }
+
+      // Countdown reached 0: settle persisted slot first so it never double-fires
+      const isFreshExpiry = now - slot.countdownTo <= 60_000;
+      if (slot.onFinishNext) {
+        const nxt = slot.onFinishNext;
+        const nextStillLive = typeof nxt.countdownTo !== 'number' || nxt.countdownTo > now;
+        if (nextStillLive) {
+          this.customSlots = saveCustomSkillDockSlot({
+            skillId: slot.skillId,
+            accent: nxt.accent,
+            valueText: nxt.countdownTo ? formatDockCountdown(Math.max(0, nxt.countdownTo - now)) : nxt.valueText,
+            unitText: nxt.unitText,
+            badgeText: nxt.badgeText,
+            tooltip: nxt.tooltip,
+            progress: nxt.progress,
+            quickAction: nxt.quickAction,
+            countdownTo: nxt.countdownTo,
+            onFinish: nxt.onFinish,
+            onFinishBubble: nxt.onFinishBubble,
+            updatedAt: now,
+          });
+        } else if (nxt.onFinish === 'keep') {
+          this.customSlots = saveCustomSkillDockSlot({
+            skillId: slot.skillId,
+            accent: nxt.accent,
+            valueText: '00:00',
+            unitText: nxt.unitText,
+            badgeText: nxt.badgeText,
+            tooltip: nxt.tooltip,
+            updatedAt: now,
+          });
+        } else {
+          this.customSlots = removeCustomSkillDockSlot(slot.skillId);
+        }
+      } else if (slot.onFinish === 'keep') {
+        this.customSlots = saveCustomSkillDockSlot({
+          skillId: slot.skillId,
+          accent: slot.accent,
+          valueText: '00:00',
+          unitText: slot.unitText,
+          badgeText: slot.badgeText,
+          tooltip: slot.tooltip,
+          updatedAt: now,
+        });
+      } else {
+        this.customSlots = removeCustomSkillDockSlot(slot.skillId);
+      }
+
+      if (isFreshExpiry && slot.onFinishBubble && !this.suppress.privacy && !this.suppress.paused) {
+        bubblesToEmit.push({ skillId: slot.skillId, bubble: slot.onFinishBubble });
+      }
+      needsRebuild = true;
+    }
+
+    if (needsRebuild) {
+      this.render(true);
+    } else if (visualChanged) {
+      this.onCountdownVisualTickFn?.();
+    }
+
+    for (const item of bubblesToEmit) {
+      this.onCountdownBubbleFn?.(item.skillId, item.bubble);
+    }
+
+    this.syncCountdownTicker();
   }
 
   private render(forceRebuild: boolean): void {
@@ -656,7 +1134,9 @@ export class SkillDockController {
 
     if (!shouldShow) {
       this.rootEl.classList.add('hidden');
+      this.countdownValueEls.clear();
       this.syncRustHitTest(false);
+      this.syncCountdownTicker();
       return;
     }
 
@@ -664,20 +1144,28 @@ export class SkillDockController {
     this.syncRustHitTest(true);
 
     const sig = chips
-      .map((c) => `${c.id}|${c.accent || ''}|${c.valueText}|${c.unitText || ''}|${c.badgeText || ''}`)
+      .map(
+        (c) =>
+          `${c.id}|${c.accent || ''}|${c.valueText}|${c.unitText || ''}|${c.badgeText || ''}|${
+            typeof c.progress === 'number' ? c.progress.toFixed(2) : ''
+          }|${c.quickAction?.id || ''}:${c.quickAction?.label || ''}`,
+      )
       .join('||');
 
     if (!forceRebuild && sig === this.lastRenderedSignature && this.dailyValueEl) {
       this.updateDailyCounterFast(false);
+      this.syncCountdownTicker();
       return;
     }
 
     this.lastRenderedSignature = sig;
     this.dailyValueEl = null;
     this.dailyChipEl = null;
+    this.countdownValueEls.clear();
 
     const tray = document.createElement('div');
     tray.className = 'skill-dock-tray' + (chips.length > 1 ? ' is-multi' : '');
+    tray.addEventListener('pointerdown', (ev) => this.handleTrayPointerDown(ev));
 
     chips.forEach((chip, idx) => {
       if (idx > 0) {
@@ -728,8 +1216,21 @@ export class SkillDockController {
         btn.appendChild(badge);
       }
 
+      if (typeof chip.progress === 'number' && Number.isFinite(chip.progress)) {
+        const pct = Math.max(0, Math.min(100, chip.progress * 100));
+        const bar = document.createElement('span');
+        bar.className = 'skill-dock-progress';
+        bar.setAttribute('aria-hidden', 'true');
+        bar.style.width = `${pct.toFixed(1)}%`;
+        btn.appendChild(bar);
+      }
+
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
+        if (performance.now() < this.suppressClickUntil) {
+          ev.preventDefault();
+          return;
+        }
         this.lastDomClickAt = performance.now();
         chip.onClick?.();
       });
@@ -737,12 +1238,44 @@ export class SkillDockController {
       if (chip.id === DAILY_STATS_SKILL_ID) {
         this.dailyChipEl = btn;
         this.dailyValueEl = val;
+      } else {
+        const custom = this.customSlots[chip.id];
+        if (custom && typeof custom.countdownTo === 'number' && custom.countdownTo > 0) {
+          this.countdownValueEls.set(chip.id, val);
+        }
       }
 
       tray.appendChild(btn);
+
+      if (chip.quickAction) {
+        const qbtn = document.createElement('button');
+        qbtn.type = 'button';
+        qbtn.className = `skill-dock-quick-btn accent-${chip.accent || 'violet'}`;
+        qbtn.dataset.skillId = chip.id;
+        qbtn.dataset.actionId = chip.quickAction.id;
+        qbtn.textContent = chip.quickAction.label;
+        const tip = chip.quickAction.tooltip || chip.quickAction.label;
+        qbtn.title = tip;
+        qbtn.setAttribute('aria-label', tip);
+        qbtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (performance.now() < this.suppressClickUntil) {
+            ev.preventDefault();
+            return;
+          }
+          this.lastDomClickAt = performance.now();
+          chip.onQuickAction?.();
+        });
+        tray.appendChild(qbtn);
+      }
     });
 
     this.rootEl.replaceChildren(tray);
+    if (!this.dragActive) {
+      this.applyPlacement(false);
+    }
+    this.syncCountdownTicker();
     this.onVisibilityChangeFn?.(true);
+    requestAnimationFrame(() => this.syncHitRect());
   }
 }

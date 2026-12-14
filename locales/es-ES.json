@@ -152,9 +152,11 @@
     "opacity_reset_title": "Clic para restablecer al 100%",
     "perf_lang_label": "Límite FPS e idioma",
     "fps_auto": "Auto",
+    "fps_uncapped": "Máx",
     "fps_60": "60 FPS",
     "fps_eco": "30 FPS",
     "fps_auto_title": "60 FPS normal; baja automáticamente a 30 FPS ahorro en juegos o CAD/3D",
+    "fps_uncapped_title": "Sigue la tasa nativa del monitor (120/144/240 Hz; sin reducción automática)",
     "fps_60_title": "Siempre 60 FPS (sin reducción automática en juegos o CAD)",
     "fps_eco_title": "Siempre 30 FPS modo ahorro",
     "lang_auto": "Automático",
@@ -223,6 +225,7 @@
     "tagmat_crimson": "Esmalte carmesí",
     "crown_label": "Corona dorada",
     "santa_hat_label": "Gorro navideño",
+    "christmas_scarf_label": "Bufanda navideña",
     "gold_rod_label": "✨ Caña dorada",
     "gold_rod_tip": "Barra de captura más amplia para pescar más fácil",
     "dafeiyu_fishing_note": "🐳 BigFish admite pesca 2D (snacks solo para gatos)",
@@ -358,7 +361,17 @@
     "skill_check_failed": "Error al comprobar actualizaciones de habilidades",
     "skill_update_ok": "«{name}» actualizado a v{ver}",
     "skill_update_all_ok": "{count} habilidad(es) actualizada(s)",
-    "skill_update_failed": "Error al actualizar habilidad: {err}"
+    "skill_update_failed": "Error al actualizar habilidad: {err}",
+    "desktop_hud_short": "Botones",
+    "desktop_hud_title": "Controla los botones flotantes del Acuario, Pesca, Cat Café y Piano (al pasar el ratón por defecto)",
+    "desktop_hud_auto": "Flotar",
+    "desktop_hud_auto_title": "Oculta los botones en reposo y los muestra al pasar el ratón",
+    "desktop_hud_always": "Siempre",
+    "desktop_hud_always_title": "Mantiene visibles todos los botones flotantes",
+    "desktop_hud_hidden": "Ocultar",
+    "desktop_hud_hidden_title": "Modo limpio: oculta todos los botones flotantes (clic derecho o atajo para restaurar)",
+    "hud_hotkey_label": "Atajo de botones",
+    "hud_hotkey_title": "Haz clic y pulsa un atajo para ocultar o mostrar botones (Esc para cancelar)"
   },
   "privacy": {
     "keys_hidden": "🔒 Contraseña · teclas ocultas",
@@ -401,7 +414,11 @@
     "btn_changelog": "Novedades ↗",
     "changelog_title": "Ver notas de la versión",
     "btn_details": "Detalles",
-    "btn_details_collapse": "Ocultar"
+    "btn_details_collapse": "Ocultar",
+    "desktop_hud_hidden_hk": "Botones ocultos · Pulsa {hotkey} para mostrar",
+    "desktop_hud_hidden": "Botones ocultos · Clic derecho para mostrar",
+    "desktop_hud_auto": "Botones: Mostrar al pasar",
+    "desktop_hud_always": "Botones: Mostrar siempre"
   },
   "tray": {
     "tooltip": "KuroCat",
@@ -449,6 +466,7 @@
     "scale_100": "100% (Predeterminado)",
     "scale_125": "125% (Grande)",
     "scale_150": "150% (Muy grande)",
+    "scale_200": "200% (Gigante)",
     "kb_menu": "Teclado y vista",
     "kb_65": "Teclado compacto 65%",
     "kb_98": "Teclado compacto 98 teclas",
@@ -466,6 +484,7 @@
     "lang_auto": "Seguir idioma del sistema",
     "fps_menu": "Límite de FPS",
     "fps_auto": "Auto 60 FPS (Ahorro juegos/CAD · Predeterminado)",
+    "fps_uncapped": "Sin límite (Frecuencia nativa · Sin ahorro)",
     "fps_60": "Siempre 60 FPS (Sin ahorro auto)",
     "fps_30": "30 FPS ahorro (Menor CPU/GPU)",
     "reset_pos": "Restablecer abajo a la derecha",
@@ -480,7 +499,11 @@
     "interact_menu": "Compañía",
     "system_menu": "Preferencias",
     "quit": "Salir de KuroCat",
-    "feed_treat": "🐟 Dar snack para gato"
+    "feed_treat": "🐟 Dar snack para gato",
+    "desktop_hud_menu": "Botones en pantalla",
+    "desktop_hud_auto": "Mostrar al pasar (Recomendado)",
+    "desktop_hud_always": "Mostrar siempre",
+    "desktop_hud_hidden": "Ocultar todos"
   },
   "fishing": {
     "catch_drumstick_name": "Muslo crujiente",
@@ -639,6 +662,7 @@
   },
   "knitting": {
     "unlock_bubble": "¡Mientras descansabas, tejí un gorro navideño yo mismo!",
+    "scarf_unlock_bubble": "¡Mientras descansabas, tejí una bufanda navideña roja yo mismo!",
     "close_title": "Cerrar"
   },
   "agent": {

@@ -38,6 +38,7 @@ import { computeAnchoredScreenGaze, type ScreenGazeAnchorPoint } from './obsEyeA
 import { computeBodySpotTransform, computeDesktop2DViewportTransform } from './cat2dMath';
 import { drawGoldenCrown2D } from './fishing2dCrown';
 import { drawSantaHat2D } from './knitting2dSantaHat';
+import { drawChristmasScarf2D } from './christmasScarf2d';
 import { PlazaSprite2DRenderer } from './plazaSprite2dRenderer';
 import type { Sprite2DPeripheralTheme, Sprite2DSpec } from './wardrobeTypes';
 
@@ -356,6 +357,8 @@ export class KuroCatEngine {
   private crownVariant: 'gold' | 'diamond' = 'gold';
   private santaHatVisible = false;
   private santaHatPhase = 0;
+  private christmasScarfVisible = false;
+  private christmasScarfPhase = 0;
   private whiteKeyboard = false;
   private readonly pad = new Trackpad();
   private readonly padWidth = 80;
@@ -585,7 +588,7 @@ export class KuroCatEngine {
   }
 
   public setRenderScale(scale: number): void {
-    this.renderScale = Math.max(0.2, Math.min(1.5, scale));
+    this.renderScale = Math.max(0.2, Math.min(2.0, scale));
     this.wakeAction();
   }
 
@@ -2542,6 +2545,7 @@ export class KuroCatEngine {
   private tailGuardAmount = 0;
   // Classic vintage pull-chain night lamp (2D parity with NightLamp3D)
   private nightLampDesired = false;
+  private lastNightLampInteractable2D = false;
   private nightLampPresence = 0;
   private nightLampLitTarget = false;
   private nightLampLitAmount = 0;
@@ -2635,7 +2639,16 @@ export class KuroCatEngine {
   public onInteractionSync: ((ev: PetInteractionEvent) => void) | null = null;
 
   public setFpsCap(cap: number): void {
-    this.fpsCap = cap === 30 ? 30 : cap === 60 ? 60 : 0;
+    const next = cap === 30 ? 30 : cap === 60 ? 60 : cap === 999 ? 999 : 0;
+    if (this.fpsCap === next) return;
+    this.fpsCap = next;
+    if (this.idleFrameTimer !== null && this.pacingTier === 'action') {
+      window.clearTimeout(this.idleFrameTimer);
+      this.idleFrameTimer = null;
+      if (this.running && !this.displaySleeping) {
+        this.rafId = requestAnimationFrame(this.renderFrame);
+      }
+    }
   }
 
   public setEyeGazeMode(mode: 'screen' | 'window'): void {
@@ -3044,6 +3057,14 @@ export class KuroCatEngine {
     }
   }
 
+  public setChristmasScarfVisible(visible: boolean): void {
+    const next = Boolean(visible);
+    if (next !== this.christmasScarfVisible) {
+      this.christmasScarfVisible = next;
+      this.wakeAction();
+    }
+  }
+
   public isFishing2DSceneActive(): boolean {
     return Boolean(this.fishing2dHook && !this.treatActive);
   }
@@ -3299,8 +3320,10 @@ export class KuroCatEngine {
       }
     }
 
-    const gameEcoActive = this.gameActive && this.fpsCap !== 60;
+    const uncapped = this.fpsCap === 999;
+    const gameEcoActive = this.gameActive && this.fpsCap === 0;
     const eco30 = gameEcoActive || this.fpsCap === 30;
+    const highRefreshGameEco = gameEcoActive && this.vsyncMs < 13.5;
     const preTier = this.computePacingTier(now);
     if (preTier === 'sleep') {
       if (this.deepSleepSinceMs === 0) this.deepSleepSinceMs = now;
@@ -3313,11 +3336,13 @@ export class KuroCatEngine {
     const idleTargetMs = this.getIdleFrameMs();
     const minIntervalMs =
       preTier === 'action'
-        ? eco30
-          ? Math.max(20, 33.33 - this.vsyncMs * 0.45)
-          : this.vsyncMs < 13.5
-            ? Math.max(10, 16.67 - this.vsyncMs * 0.45)
-            : 0
+        ? uncapped
+          ? 0
+          : eco30
+            ? Math.max(20, 33.33 - this.vsyncMs * 0.45)
+            : this.vsyncMs < 13.5
+              ? Math.max(10, 16.67 - this.vsyncMs * 0.45)
+              : 0
         : preTier === 'ambient'
           ? Math.max(36, ambientTargetMs - 8)
           : preTier === 'idle'
@@ -3327,19 +3352,21 @@ export class KuroCatEngine {
     if (this.lastRenderMs > 0 && minIntervalMs > 0) {
       const sinceLast = now - this.lastRenderMs;
       if (sinceLast >= 0 && sinceLast < minIntervalMs) {
-        if (preTier === 'action' && !gameEcoActive) {
+        if (preTier === 'action' && !highRefreshGameEco) {
           // Stay VSync-locked on rAF during active typing/animation (eliminates Windows 15.6ms setTimeout 33/50ms stutter!)
           this.pacingTier = 'action';
           this.directRafPrevMs = now;
           this.rafId = requestAnimationFrame(this.renderFrame);
         } else {
           const preTargetMs =
-            preTier === 'action' && gameEcoActive ? 42 : this.getTargetIntervalMs(preTier, eco30, now);
+            preTier === 'action' && highRefreshGameEco
+              ? 33.33
+              : this.getTargetIntervalMs(preTier, eco30, now);
           const remainingMs = preTargetMs - sinceLast;
           this.directRafPrevMs = 0;
           this.scheduleNextFrame(
             preTier,
-            Math.max(4, Math.round(remainingMs - this.vsyncMs * 0.35)),
+            Math.max(4, Math.floor(remainingMs - Math.max(4, this.vsyncMs * 0.5))),
           );
         }
         return;
@@ -3397,9 +3424,9 @@ export class KuroCatEngine {
     } else {
       this.deepSleepSinceMs = 0;
     }
-    if (tier === 'action' && !gameEcoActive) {
-      // Pure VSync-locked rAF pacing while active: 30 FPS eco and high-Hz 60 FPS cap skip frames
-      // cleanly at top of renderFrame without Windows unfocused setTimeout 15.6ms quantization jitter.
+    if (tier === 'action' && !highRefreshGameEco) {
+      // Pure VSync-locked rAF pacing while active: uncapped (999) renders every native VSync,
+      // while 60 FPS / 30 FPS eco skip surplus edges cleanly at top of renderFrame without timer jitter.
       this.pacingTier = 'action';
       this.directRafPrevMs = now;
       this.rafId = requestAnimationFrame(this.renderFrame);
@@ -3409,12 +3436,12 @@ export class KuroCatEngine {
     this.directRafPrevMs = 0;
     const workMs = performance.now() - workStart;
     const targetMs =
-      tier === 'action' && gameEcoActive
-        ? 42
+      tier === 'action' && highRefreshGameEco
+        ? 33.33
         : this.getTargetIntervalMs(tier, eco30, now);
     const sleepMs = Math.max(
-      tier === 'action' && gameEcoActive ? 8 : 4,
-      Math.round(targetMs - workMs - this.vsyncMs * 0.35),
+      4,
+      Math.floor(targetMs - workMs - Math.max(4, this.vsyncMs * 0.5)),
     );
 
     // Pause after drawing so even a slow frame leaves CPU headroom on older hardware (Fixes #9)
@@ -4697,6 +4724,11 @@ export class KuroCatEngine {
     if (this.santaHatVisible) {
       this.santaHatPhase = (this.santaHatPhase + dt * 2.2) % (Math.PI * 2);
     }
+    if (this.christmasScarfVisible) {
+      this.christmasScarfPhase =
+        (this.christmasScarfPhase + dt * (2.0 + Math.min(1, this.typingHunch) * 2.2)) %
+        (Math.PI * 2);
+    }
 
     // Cross-platform lost-MouseUp safety fallback (Fixes #4 on macOS/Linux/web; Windows also reconciles via GetAsyncKeyState)
     const MOUSE_STUCK_FALLBACK_MS = 10_000;
@@ -5064,6 +5096,15 @@ export class KuroCatEngine {
     this.lampShadeNod = Math.max(-0.10, Math.min(0.10, this.lampShadeNod + this.lampShadeNodVel * dt));
     if (this.nightLampPresence > 0.005) {
       this.nightLampPhase = (this.nightLampPhase + dt * 1.32) % (Math.PI * 2);
+    }
+    const lampInteractable2D =
+      !lampSuppressed2D &&
+      this.nightLampDesired &&
+      this.nightLampLitTarget &&
+      this.nightLampPresence >= 0.35;
+    if (lampInteractable2D !== this.lastNightLampInteractable2D) {
+      this.lastNightLampInteractable2D = lampInteractable2D;
+      this.onNightLampReady?.();
     }
 
     // Fast pointer speed over last 220ms triggers Curious (laser-pointer big round eyes!)
@@ -6770,6 +6811,22 @@ export class KuroCatEngine {
     // Normally drawn AFTER front arms so mouse-reaching/typing shoulder caps never bite into the fish tag;
     // when paws cover the eyes (privacy mode) or hug a Churu treat stick, keep collar behind paws & treat.
     const drawCollarNameTag = () => {
+      if (this.christmasScarfVisible && !this.privacyMode && !this.treatActive && peekP < 0.35) {
+        const neckPt = this.spinePoint(0.38, breath);
+        const chub = this.customSkin?.contour.bodyChubbiness ?? 1.0;
+        drawChristmasScarf2D(ctx, {
+          x: neckPt.x + purrShift,
+          y: neckPt.y,
+          neckHalfW: 52 * chub,
+          headTilt: this.headTilt,
+          phase: this.christmasScarfPhase,
+          swayOffset: this.scruffSwing * this.scruffAmount * 0.65,
+          style: 'nordic',
+          charm: 'holly',
+          coverage: 'neck',
+        });
+        return;
+      }
       if (!this.nameTag2d.isCollarActive()) return;
       const neckPt = this.spinePoint(0.38, breath);
       this.nameTag2d.step(this.lastDt, neckPt.x + purrShift, this.scruffSwing, this.scruffAmount);

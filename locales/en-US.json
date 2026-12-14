@@ -152,9 +152,11 @@
     "opacity_reset_title": "Click to reset to 100%",
     "perf_lang_label": "FPS Cap & Language",
     "fps_auto": "Auto",
+    "fps_uncapped": "Max",
     "fps_60": "60 FPS",
     "fps_eco": "30 FPS",
     "fps_auto_title": "60 FPS normally; automatically drops to 30 FPS eco over games or CAD/3D apps",
+    "fps_uncapped_title": "Follow native display refresh rate (120/144/240 Hz; disables game/CAD throttling)",
     "fps_60_title": "Always 60 FPS (disables automatic 30 FPS throttling over games or CAD apps)",
     "fps_eco_title": "Always 30 FPS power-saving mode",
     "lang_auto": "Auto",
@@ -223,6 +225,7 @@
     "tagmat_crimson": "Crimson Enamel",
     "crown_label": "Gold Crown",
     "santa_hat_label": "Knitted Santa Hat",
+    "christmas_scarf_label": "Knitted Red Scarf",
     "gold_rod_label": "✨ Gold Rod",
     "gold_rod_tip": "Wider catch bar for easier fishing",
     "dafeiyu_fishing_note": "🐳 BigFish supports 2D Fishing (treats are cats-only)",
@@ -358,7 +361,17 @@
     "skill_check_failed": "Failed to check skill updates",
     "skill_update_ok": "Updated \"{name}\" to v{ver}",
     "skill_update_all_ok": "Updated {count} skill(s)",
-    "skill_update_failed": "Skill update failed: {err}"
+    "skill_update_failed": "Skill update failed: {err}",
+    "desktop_hud_short": "Buttons",
+    "desktop_hud_title": "Control floating buttons for Aquarium, Fishing, Cat Cafe, and Piano (Hover by default)",
+    "desktop_hud_auto": "Hover",
+    "desktop_hud_auto_title": "Hide buttons when idle for a clean desktop; reveal on hover",
+    "desktop_hud_always": "Always",
+    "desktop_hud_always_title": "Keep all floating action buttons always visible",
+    "desktop_hud_hidden": "Hide",
+    "desktop_hud_hidden_title": "Clean display mode: hide all floating buttons (right-click or press hotkey to restore)",
+    "hud_hotkey_label": "Toggle Buttons Key",
+    "hud_hotkey_title": "Click and press a key combo to toggle desktop buttons (Esc to cancel)"
   },
   "privacy": {
     "keys_hidden": "🔒 Password entry · keys hidden",
@@ -401,7 +414,11 @@
     "btn_changelog": "What's New ↗",
     "changelog_title": "View full release notes",
     "btn_details": "Details",
-    "btn_details_collapse": "Hide"
+    "btn_details_collapse": "Hide",
+    "desktop_hud_hidden_hk": "Buttons hidden · Press {hotkey} to restore",
+    "desktop_hud_hidden": "Buttons hidden · Right-click to restore",
+    "desktop_hud_auto": "Desktop buttons: Show on Hover",
+    "desktop_hud_always": "Desktop buttons: Always Show"
   },
   "tray": {
     "tooltip": "KuroCat",
@@ -449,6 +466,7 @@
     "scale_100": "100% (Default)",
     "scale_125": "125% (Large)",
     "scale_150": "150% (Extra Large)",
+    "scale_200": "200% (Giant)",
     "kb_menu": "Keyboard Layout & View",
     "kb_65": "65% Compact Keyboard",
     "kb_98": "98-Key Compact (1800, Numpad)",
@@ -466,6 +484,7 @@
     "lang_auto": "Follow System Language",
     "fps_menu": "Frame Rate Limit",
     "fps_auto": "Auto 60 FPS (Game/CAD Eco · Default)",
+    "fps_uncapped": "Uncapped (Native Refresh · No Auto-Eco)",
     "fps_60": "Always 60 FPS (No Auto-Eco)",
     "fps_30": "Eco 30 FPS (Lower CPU/GPU)",
     "reset_pos": "Reset to Bottom-Right",
@@ -480,7 +499,11 @@
     "interact_menu": "Companion",
     "system_menu": "Preferences",
     "quit": "Quit KuroCat",
-    "feed_treat": "🐟 Feed Cat Treat"
+    "feed_treat": "🐟 Feed Cat Treat",
+    "desktop_hud_menu": "Desktop Buttons",
+    "desktop_hud_auto": "Show on Hover (Recommended)",
+    "desktop_hud_always": "Always Show",
+    "desktop_hud_hidden": "Hide All"
   },
   "fishing": {
     "catch_drumstick_name": "Crispy Drumstick",
@@ -639,6 +662,7 @@
   },
   "knitting": {
     "unlock_bubble": "While you rested, I knitted a Santa hat myself!",
+    "scarf_unlock_bubble": "While you rested, I knitted a red Christmas scarf myself!",
     "close_title": "Dismiss"
   },
   "agent": {

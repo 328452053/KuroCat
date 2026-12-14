@@ -263,9 +263,12 @@ function hasStrictKnittingProgressGain(
 ): boolean {
   return (
     merged.totalSeconds > baseline.totalSeconds + 0.01 ||
+    merged.scarfSeconds > baseline.scarfSeconds + 0.01 ||
     merged.sessionsCount > baseline.sessionsCount ||
     (merged.santaHatUnlocked && !baseline.santaHatUnlocked) ||
-    (merged.santaHatBubbleDismissed && !baseline.santaHatBubbleDismissed)
+    (merged.santaHatBubbleDismissed && !baseline.santaHatBubbleDismissed) ||
+    (merged.christmasScarfUnlocked && !baseline.christmasScarfUnlocked) ||
+    (merged.christmasScarfBubbleDismissed && !baseline.christmasScarfBubbleDismissed)
   );
 }
 
@@ -400,6 +403,14 @@ function isSantaHatActive(): boolean {
   return Boolean(knittingState.santaHatUnlocked && knittingState.wearSantaHat && !crownActive);
 }
 
+function isChristmasScarfActive(): boolean {
+  return Boolean(
+    knittingState.christmasScarfUnlocked &&
+      knittingState.wearChristmasScarf &&
+      !isNonCatBreedId(currentSkin?.id),
+  );
+}
+
 function notifyHostKnittingState(state: KnittingPersistedState): void {
   try {
     const host = getAndroidHost();
@@ -421,22 +432,27 @@ function syncKnittingStateToHost(force = false): void {
   notifyHostKnittingState(clean);
 }
 
+function getActiveKnittingUnlockBubbleKind(): 'hat' | 'scarf' | null {
+  if (currentPrivacyMode || treatActive || fishingSnapshot.active) return null;
+  if (knittingState.santaHatUnlocked && !knittingState.santaHatBubbleDismissed) return 'hat';
+  if (knittingState.christmasScarfUnlocked && !knittingState.christmasScarfBubbleDismissed) {
+    return 'scarf';
+  }
+  return null;
+}
+
 function syncSantaHatBubbleUI(): void {
   if (!santaHatBubbleEl) return;
+  const kind = getActiveKnittingUnlockBubbleKind();
   if (santaHatBubbleTextEl) {
-    santaHatBubbleTextEl.textContent = t('knitting.unlock_bubble');
+    santaHatBubbleTextEl.textContent =
+      kind === 'scarf' ? t('knitting.scarf_unlock_bubble') : t('knitting.unlock_bubble');
   }
   if (btnSantaHatBubbleCloseEl) {
     btnSantaHatBubbleCloseEl.setAttribute('aria-label', t('knitting.close_title'));
     btnSantaHatBubbleCloseEl.title = t('knitting.close_title');
   }
-  const show = Boolean(
-    knittingState.santaHatUnlocked &&
-      !knittingState.santaHatBubbleDismissed &&
-      !currentPrivacyMode &&
-      !treatActive &&
-      !fishingSnapshot.active,
-  );
+  const show = kind !== null;
   const wasHidden = santaHatBubbleEl.classList.contains('hidden');
   santaHatBubbleEl.classList.toggle('hidden', !show);
   if (show !== !wasHidden) {
@@ -449,6 +465,18 @@ function syncSantaHatBubbleUI(): void {
 }
 
 function dismissSantaHatBubble(): void {
+  const kind = getActiveKnittingUnlockBubbleKind();
+  if (kind === 'scarf') {
+    if (knittingState.christmasScarfBubbleDismissed) {
+      syncSantaHatBubbleUI();
+      return;
+    }
+    knittingState = { ...knittingState, christmasScarfBubbleDismissed: true };
+    engine3d?.setKnittingState({ christmasScarfBubbleDismissed: true });
+    syncKnittingStateToHost(true);
+    syncSantaHatBubbleUI();
+    return;
+  }
   if (knittingState.santaHatBubbleDismissed) {
     syncSantaHatBubbleUI();
     return;
@@ -468,6 +496,7 @@ function applySantaHatVisibilityToEngines(animate = false): void {
     }
   }
   engine?.setSantaHatVisible(isSantaHatActive());
+  engine?.setChristmasScarfVisible(isChristmasScarfActive());
   syncSantaHatBubbleUI();
 }
 
@@ -1127,6 +1156,7 @@ function syncEngine2DState(): void {
   engine.setNameTag(buildCurrentNameTagConfig());
   applyCrownVisibilityToEngines();
   engine.setSantaHatVisible(isSantaHatActive());
+  engine.setChristmasScarfVisible(isChristmasScarfActive());
   engine.setKeyboardConfig(lastLayout ?? '65', lastOrient ?? 'cat');
   engine.showKeyBubbles = currentShowBubbles;
   engine.setPrivacyMode(currentPrivacyMode);
@@ -1134,7 +1164,9 @@ function syncEngine2DState(): void {
   engine.setTabletActive(currentTabletOn && !isNonCatBreedId(currentSkin.id));
   engine.setGamepadActive(shouldUseGamepadNow());
   engine.setTailKeyConfig(currentTailKeyMode, DEFAULT_TAIL_KEY_IDS);
-  engine.setFpsCap(currentFpsCap === 30 ? 30 : 0);
+  engine.setFpsCap(
+    currentFpsCap === 30 ? 30 : currentFpsCap === 60 ? 60 : currentFpsCap === 999 ? 999 : 0,
+  );
   engine.setMouseVisible(currentShowMouse);
   engine.setDisplaySleeping(displaySleeping);
   engine.onNightLampReady = () => {
@@ -1200,7 +1232,9 @@ function syncEngine3DState(prevSkinForHandover?: typeof currentSkin): void {
   engine3d.setTabletActive(currentTabletOn && !isNonCatBreedId(currentSkin.id));
   engine3d.setGamepadActive(shouldUseGamepadNow());
   engine3d.setTailKeyConfig(currentTailKeyMode, DEFAULT_TAIL_KEY_IDS);
-  engine3d.setFpsCap(currentFpsCap === 30 ? 30 : 0);
+  engine3d.setFpsCap(
+    currentFpsCap === 30 ? 30 : currentFpsCap === 60 ? 60 : currentFpsCap === 999 ? 999 : 0,
+  );
   engine3d.setDisplaySleeping(displaySleeping);
   engine3d.resize();
 }
@@ -1253,7 +1287,7 @@ function activateRenderEngine(prevSkinForHandover?: typeof currentSkin): void {
               engine3d.onKnittingChange = (snap, reason) => {
                 knittingState = mergeKnittingPersisted(knittingState, snap);
                 syncKnittingStateToHost(reason !== 'progress');
-                if (reason === 'unlocked' || reason === 'hat') {
+                if (reason === 'unlocked' || reason === 'hat' || reason === 'scarf') {
                   if (
                     knittingState.wearSantaHat &&
                     (fishingSnapshot.wearCrown || fishingSnapshot.wearDiamondCrown)
@@ -1265,6 +1299,7 @@ function activateRenderEngine(prevSkinForHandover?: typeof currentSkin): void {
                     syncFishingSnapshotToHost(true);
                   }
                   engine?.setSantaHatVisible(isSantaHatActive());
+                  engine?.setChristmasScarfVisible(isChristmasScarfActive());
                   syncSantaHatBubbleUI();
                 }
               };
@@ -1607,8 +1642,16 @@ function applySettings(payload: AndroidSettingsPayload): void {
   }
 
   if (payload.fpsCap !== undefined) {
-    currentFpsCap = payload.fpsCap === 30 ? 30 : 0;
+    currentFpsCap =
+      payload.fpsCap === 30
+        ? 30
+        : payload.fpsCap === 60
+          ? 60
+          : payload.fpsCap === 999
+            ? 999
+            : 0;
     engine?.setFpsCap(currentFpsCap);
+    engine3d?.setFpsCap(currentFpsCap);
   }
 
   if (typeof payload.showMouse === 'boolean' && payload.showMouse !== currentShowMouse) {
@@ -1776,6 +1819,18 @@ const bridge = {
     }
     syncKnittingStateToHost(true);
     applySantaHatVisibilityToEngines(true);
+  },
+
+  setWearChristmasScarf(wear: boolean): void {
+    if (!knittingState.christmasScarfUnlocked) return;
+    const next = Boolean(wear);
+    knittingState = { ...knittingState, wearChristmasScarf: next };
+    syncKnittingStateToHost(true);
+    if (engine3d) {
+      engine3d.setChristmasScarfVisible(isChristmasScarfActive(), true);
+    }
+    engine?.setChristmasScarfVisible(isChristmasScarfActive());
+    syncSantaHatBubbleUI();
   },
 
   syncKnittingState(payloadOrJson: Partial<KnittingPersistedState> | string): void {

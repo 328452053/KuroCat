@@ -1,5 +1,12 @@
 import { copyTextToClipboard as copyPlainTextToClipboard } from '../clipboardText';
-import { getActiveLocale } from '../i18n';
+import { getActiveLocale, onLocaleChange } from '../i18n';
+import {
+  getLocalizedPieceComposer,
+  getLocalizedPieceTitle,
+  getPieceSearchHaystack,
+  setPianoRuntimeLocale,
+} from './pianoPieceI18n';
+import { getLocalizedCategoryLabel, pt } from './pianoUiI18n';
 import {
   PIANO_PANEL_CLOSED_EVENT,
   PIANO_PANEL_CMD_EVENT,
@@ -22,8 +29,8 @@ import {
   type PianoStageSnapshot,
 } from './pianoAudio';
 import {
-  AGENT_AUTOTEACH_PROMPT,
-  AI_COMPOSER_PROMPT,
+  getAgentAutoteachPrompt,
+  getAiComposerPrompt,
   parseKcScoreJson,
   parseStandardMidiFile,
   type ImportedPianoPiece,
@@ -67,7 +74,7 @@ export interface StoredMcpPianoScore {
 
 export interface DesktopPianoStageLike {
   start(): void;
-  stop(): void;
+  stop(handoffToExclusive?: boolean): void;
   dispose(): void;
   captureFrameDataUrl(): string | null;
   setDragWindowHandler?(fn: (() => void) | null): void;
@@ -207,8 +214,8 @@ function vkToDomCode(vk: number): string {
   return VK_TO_DOM_CODE[vk] ?? `KeyVK${vk}`;
 }
 
-function isZh(): boolean {
-  return getActiveLocale().toLowerCase().startsWith('zh');
+function curLocale(): string {
+  return setPianoRuntimeLocale(getActiveLocale());
 }
 
 function decodeBase64ToArrayBuffer(b64: string): ArrayBuffer {
@@ -296,11 +303,11 @@ function saveRhythmTipDismissed(): void {
   }
 }
 
-function shortDifficultyChip(diff: RhythmDifficulty, zh: boolean): string {
-  if (diff === 'easy') return zh ? '🌸轻松' : '🌸Easy';
-  if (diff === 'halfbeat') return zh ? '⚡半拍' : '⚡Half';
-  if (diff === 'master') return zh ? '🔥大师' : '🔥Pro';
-  return zh ? '🎹标准' : '🎹Std';
+function shortDifficultyChip(diff: RhythmDifficulty, loc: string): string {
+  if (diff === 'easy') return pt('diffEasyShort', loc);
+  if (diff === 'halfbeat') return pt('diffHalfbeatShort', loc);
+  if (diff === 'master') return pt('diffMasterShort', loc);
+  return pt('diffNormalShort', loc);
 }
 
 function shortKeymapChip(km: ReturnType<PianoRhythmEngine['getKeymap']>): string {
@@ -402,16 +409,22 @@ export class DesktopPianoController {
   private resultOverlayEl: HTMLDivElement | null = null;
   private statusFillEl: HTMLSpanElement | null = null;
   private statusTextEl: HTMLSpanElement | null = null;
+  private statusBtnEl: HTMLButtonElement | null = null;
+  private dragBtnEl: HTMLButtonElement | null = null;
   private cameraBtnEl: HTMLButtonElement | null = null;
   private modeToggleBtnEl: HTMLButtonElement | null = null;
   private playPauseBtnEl: HTMLButtonElement | null = null;
+  private nextBtnEl: HTMLButtonElement | null = null;
+  private exitBtnEl: HTMLButtonElement | null = null;
   private rhythmBtnEl: HTMLButtonElement | null = null;
   private rhythmLabelEl: HTMLSpanElement | null = null;
   private rhythmTipEl: HTMLDivElement | null = null;
   private rhythmTipMainEl: HTMLSpanElement | null = null;
   private rhythmTipCloseEl: HTMLButtonElement | null = null;
+  private freeDeckTitleEl: HTMLSpanElement | null = null;
   private fileInputEl: HTMLInputElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
+  private unsubLocaleChange: (() => void) | null = null;
 
   private stagePointerInside = false;
   private barHoverInside = false;
@@ -536,6 +549,28 @@ export class DesktopPianoController {
     this.buildToolbar();
     this.ensureSidePanelListeners();
     this.refreshStoredMcpScoresFromBackend();
+    this.unsubLocaleChange = onLocaleChange((nextLoc) => {
+      setPianoRuntimeLocale(nextLoc);
+      if (this.disposed) return;
+      this.cachedResultPosterUrl = null;
+      this.lastToolbarStatusTxt = '';
+      this.lastToolbarModeKey = '';
+      this.lastToolbarCamKey = '';
+      this.lastToolbarRhythmKey = '';
+      this.syncToolbar();
+      if (this.perf.mode === 'rhythm' && this.rhythm) {
+        this.renderRhythmQuickBar();
+      }
+      if (this.finishedRhythmSnap) {
+        this.renderResultOverlay();
+      }
+      if (this.menuOpen) {
+        this.renderPopover();
+      } else if (this.useNativeSidePanel()) {
+        this.pushSidePanelState();
+      }
+      this.callbacks.onSnapshotChange?.(this.getSnapshot());
+    });
     this.rhythmCanvas.addEventListener('pointerdown', this.onRhythmCanvasClick);
     this.stageHostEl?.addEventListener('pointerenter', this.onStagePointerEnter);
     this.stageHostEl?.addEventListener('pointerleave', this.onStagePointerLeave);
@@ -577,7 +612,7 @@ export class DesktopPianoController {
       active: this.active,
       stageKind: this.stageKind,
       pieceKey: snap.activePieceKey,
-      pieceTitle: this.perf.piece.title,
+      pieceTitle: getLocalizedPieceTitle(snap.activePieceKey, this.perf.piece.title, curLocale()),
       mode: snap.mode,
       attire: this.perf.attire,
       autoPlaying: snap.mode === 'rhythm' ? !Boolean(this.rhythm?.isPaused()) : snap.catAutoPlaying,
@@ -896,9 +931,7 @@ export class DesktopPianoController {
       saveCustomPieces(this.customPieces);
     }
 
-    this.importHintText = isZh()
-      ? `✓ 已删除《${removedTitle}》`
-      : `✓ Deleted "${removedTitle}"`;
+    this.importHintText = pt('hintDeleted', curLocale(), { title: removedTitle });
     this.importHintIsErr = false;
 
     if (this.perf.activePieceKey === key) {
@@ -927,16 +960,14 @@ export class DesktopPianoController {
     this.ensureAutoPlayingForNewSong();
     const mcpMatch = this.mcpPieces.find((m) => m.customId === key);
     if (mcpMatch) {
-      this.importHintText = isZh()
-        ? `✓ MCP 已推送《${mcpMatch.title}》并开始演奏！`
-        : `✓ MCP pushed "${mcpMatch.title}" & playing!`;
+      this.importHintText = pt('hintMcpPushed', curLocale(), { title: mcpMatch.title });
       this.importHintIsErr = false;
       this.activeCategory = 'custom';
     }
     this.selectPieceByKey(key, true);
   }
 
-  public stop(): void {
+  public stop(handoffToExclusive = false): void {
     if (!this.active) return;
     this.active = false;
     this.setMenuOpen(false);
@@ -944,8 +975,8 @@ export class DesktopPianoController {
     this.leaveRhythmOverlay(false);
 
     this.perf.stopScheduler();
-    this.perf.synth.allNotesOff(0.08);
-    this.stage.stop();
+    this.perf.synth.allNotesOff(0.06);
+    this.stage.stop(handoffToExclusive);
 
     this.clearBarAutoHideTimer();
     this.clearBarIntroTimer();
@@ -959,8 +990,10 @@ export class DesktopPianoController {
     this.rhythmTipEl?.classList.add('hidden');
     this.topBarEl.classList.remove('kc-piano-bar-autohide');
     this.topBarEl.classList.add('hidden');
-    this.callbacks.onSnapshotChange?.(this.getSnapshot());
-    this.callbacks.onLayoutChange?.();
+    if (!handoffToExclusive) {
+      this.callbacks.onSnapshotChange?.(this.getSnapshot());
+      this.callbacks.onLayoutChange?.();
+    }
   }
 
   public dispose(): void {
@@ -973,6 +1006,8 @@ export class DesktopPianoController {
     }
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    this.unsubLocaleChange?.();
+    this.unsubLocaleChange = null;
     this.rhythmCanvas.removeEventListener('pointerdown', this.onRhythmCanvasClick);
     this.stageHostEl?.removeEventListener('pointerenter', this.onStagePointerEnter);
     this.stageHostEl?.removeEventListener('pointerleave', this.onStagePointerLeave);
@@ -1384,9 +1419,7 @@ export class DesktopPianoController {
             ...this.customPieces.filter((c) => c.customId !== imported.customId),
           ].slice(0, 12);
           saveCustomPieces(this.customPieces);
-          this.importHintText = isZh()
-            ? `✓ 已导入《${imported.title}》`
-            : `✓ Imported "${imported.title}"`;
+          this.importHintText = pt('hintImported', curLocale(), { title: imported.title });
           this.importHintIsErr = false;
           this.activeCategory = 'custom';
           this.ensureAutoPlayingForNewSong();
@@ -1709,10 +1742,10 @@ export class DesktopPianoController {
 
   /** 「再挑战」 from a history card: load that song and start a fresh Rhythm run. */
   private retryHistoryRecord(rec: PianoHistoryRecord): void {
-    const zh = isZh();
+    const loc = curLocale();
     const exists = this.getAllPieceKeys().includes(rec.pieceKey);
     if (!exists) {
-      this.resultStatusText = zh ? '这首曲子已不在曲库里了' : 'This piece is no longer in your library';
+      this.resultStatusText = pt('resultNotInLibrary', loc);
       this.resultStatusIsErr = true;
       this.renderResultOverlay();
       return;
@@ -1748,12 +1781,24 @@ export class DesktopPianoController {
     }
   }
 
+  private getResolvedResultMeta(snap: PianoRhythmSnapshot): { title: string; composer: string } {
+    const loc = curLocale();
+    const key = this.resultFromHistory?.pieceKey || this.rhythmRunPieceKey || this.perf.activePieceKey;
+    return {
+      title: getLocalizedPieceTitle(key, snap.pieceTitle || this.perf.piece.title, loc),
+      composer: getLocalizedPieceComposer(key, snap.composer || this.perf.piece.composer || '', loc),
+    };
+  }
+
   private async ensureResultPosterDataUrl(snap: PianoRhythmSnapshot): Promise<string> {
     if (this.cachedResultPosterUrl) return this.cachedResultPosterUrl;
+    const loc = curLocale();
     const hist = this.resultFromHistory;
+    const meta = this.getResolvedResultMeta(snap);
     const posterUrl = await renderPianoResultPosterDataUrl({
-      pieceTitle: snap.pieceTitle || this.perf.piece.title,
-      composer: snap.composer || this.perf.piece.composer,
+      pieceTitle: meta.title,
+      composer: meta.composer,
+      locale: loc,
       grade: snap.grade,
       accuracyPct: snap.accuracy,
       score: snap.score,
@@ -1763,9 +1808,9 @@ export class DesktopPianoController {
       good: snap.good,
       miss: snap.miss,
       laneCount: snap.laneCount,
-      difficultyLabel: getDifficultyLabel(snap.difficulty),
+      difficultyLabel: getDifficultyLabel(snap.difficulty, loc),
       keymapLabel: snap.laneCount === 6 ? 'SDF JKL' : shortKeymapChip(snap.keymap),
-      clipLabel: snap.isClipped ? '精华' : '完整',
+      clipLabel: snap.isClipped ? pt('clipTagHighlight', loc) : pt('clipTagFull', loc),
       assistOn: snap.assistOn,
       fullCombo: snap.fullCombo,
       stageMode: hist ? (hist.stageKind === '2d' ? '2d' : '3d') : this.stageKind,
@@ -1830,22 +1875,23 @@ export class DesktopPianoController {
       return;
     }
 
-    const zh = isZh();
+    const loc = curLocale();
     overlay.classList.remove('hidden');
     overlay.innerHTML = '';
     const hist = this.resultFromHistory;
+    const resolvedMeta = this.getResolvedResultMeta(snap);
 
     // Full-size 「战绩图」 preview (click anywhere to return to the result card)
     if (this.resultPosterPreviewOpen && this.cachedResultPosterUrl) {
       const view = document.createElement('div');
       view.className = 'kc-pr-poster-view';
-      view.title = zh ? '点击返回' : 'Click to go back';
+      view.title = pt('resultPosterBack', loc);
       const img = document.createElement('img');
       img.src = this.cachedResultPosterUrl;
-      img.alt = zh ? '战绩图' : 'Result poster';
+      img.alt = pt('resultPosterAlt', loc);
       const tip = document.createElement('div');
       tip.className = 'kc-pr-poster-tip';
-      tip.textContent = zh ? '点击任意处返回' : 'Click anywhere to go back';
+      tip.textContent = pt('resultPosterBack', loc);
       view.append(img, tip);
       view.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -1866,23 +1912,23 @@ export class DesktopPianoController {
     titleWrap.className = 'kc-pr-title-wrap';
     const eyebrow = document.createElement('div');
     eyebrow.className = 'kc-pr-eyebrow';
-    eyebrow.textContent = zh ? '🎹 KuroCat 钢琴厅 · 演奏战绩' : '🎹 KuroCat Piano · Recital Result';
+    eyebrow.textContent = pt('resultEyebrow', loc);
     const titleEl = document.createElement('div');
     titleEl.className = 'kc-pr-title';
-    titleEl.textContent = snap.pieceTitle || this.perf.piece.title;
+    titleEl.textContent = resolvedMeta.title;
     const modeTagEl = document.createElement('div');
     modeTagEl.className = 'kc-pr-sub';
-    const laneTxt = snap.laneCount === 2 ? '2K 卷轴' : `${snap.laneCount}K 瀑布`;
+    const laneTxt = snap.laneCount === 2 ? pt('lane2kLabel', loc) : pt('laneFallLabel', loc, { lanes: snap.laneCount });
     const kmTxt = snap.laneCount === 6 ? 'SDF JKL' : shortKeymapChip(snap.keymap);
-    const clipTxt = snap.isClipped ? (zh ? ' · 精华' : ' · Short') : (zh ? ' · 完整' : ' · Full');
-    modeTagEl.textContent = `${shortDifficultyChip(snap.difficulty, zh)} · ${laneTxt} · ${kmTxt}${clipTxt}`;
+    const clipTxt = ` · ${snap.isClipped ? pt('clipTagHighlight', loc) : pt('clipTagFull', loc)}`;
+    modeTagEl.textContent = `${shortDifficultyChip(snap.difficulty, loc)} · ${laneTxt} · ${kmTxt}${clipTxt}`;
     titleWrap.append(eyebrow, titleEl, modeTagEl);
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'kc-pr-close';
     closeBtn.textContent = '✕';
-    closeBtn.title = zh ? '关闭战绩卡' : 'Close Result';
+    closeBtn.title = pt('resultCloseTip', loc);
     closeBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.clearRhythmResult();
@@ -1896,7 +1942,7 @@ export class DesktopPianoController {
     if (this.rhythmPerfShotDataUrl) {
       const img = document.createElement('img');
       img.src = this.rhythmPerfShotDataUrl;
-      img.alt = zh ? '猫咪弹琴实景' : 'Cat Piano Snapshot';
+      img.alt = pt('resultShotAlt', loc);
       shotBox.appendChild(img);
     } else {
       const ph = document.createElement('span');
@@ -1908,13 +1954,7 @@ export class DesktopPianoController {
     shotBadge.className = 'kc-pr-shot-tag';
     const breedLbl = (hist ? hist.breedLabel : this.callbacks.getCurrentBreedLabel?.())?.trim();
     const shotIs2d = hist ? hist.stageKind === '2d' : this.stageKind === '2d';
-    const stagePrefix = zh
-      ? shotIs2d
-        ? '2D 钢琴厅'
-        : '3D 音乐厅'
-      : shotIs2d
-        ? '2D Piano'
-        : '3D Grand';
+    const stagePrefix = shotIs2d ? pt('resultStage2d', loc) : pt('resultStage3d', loc);
     shotBadge.textContent = breedLbl ? `${stagePrefix} · ${breedLbl}` : stagePrefix;
     shotBox.appendChild(shotBadge);
 
@@ -1930,7 +1970,7 @@ export class DesktopPianoController {
       if (snap.assistOn) {
         const assistTag = document.createElement('span');
         assistTag.className = 'kc-pr-shot-pill is-assist';
-        assistTag.textContent = zh ? '🛡️ 护航' : '🛡️ Assist';
+        assistTag.textContent = pt('assistLabel', loc);
         topRightTags.appendChild(assistTag);
       }
       shotBox.appendChild(topRightTags);
@@ -1948,7 +1988,7 @@ export class DesktopPianoController {
     accWrap.className = 'kc-pr-acc-wrap';
     const accLbl = document.createElement('div');
     accLbl.className = 'kc-pr-acc-lbl';
-    accLbl.textContent = zh ? '演奏准度  ACCURACY' : 'ACCURACY';
+    accLbl.textContent = pt('resultAccLabel', loc);
     const accVal = document.createElement('div');
     accVal.className = 'kc-pr-acc-val';
     accVal.textContent = `${snap.accuracy.toFixed(1)}%`;
@@ -1964,8 +2004,8 @@ export class DesktopPianoController {
     const kpiGrid = document.createElement('div');
     kpiGrid.className = 'kc-pr-kpi-grid';
     kpiGrid.innerHTML =
-      `<div class="kc-pr-kpi-cell"><span class="kc-pr-kpi-lbl">${zh ? '总分  SCORE' : 'SCORE'}</span><b class="kc-pr-kpi-num">${snap.score.toLocaleString()}</b></div>` +
-      `<div class="kc-pr-kpi-cell"><span class="kc-pr-kpi-lbl">${zh ? '最高连击  COMBO' : 'MAX COMBO'}</span><b class="kc-pr-kpi-num${snap.fullCombo ? ' is-fc' : ''}">${snap.maxCombo}${snap.fullCombo ? ' · FC' : ''}</b></div>`;
+      `<div class="kc-pr-kpi-cell"><span class="kc-pr-kpi-lbl">${pt('resultScoreLabel', loc)}</span><b class="kc-pr-kpi-num">${snap.score.toLocaleString()}</b></div>` +
+      `<div class="kc-pr-kpi-cell"><span class="kc-pr-kpi-lbl">${pt('resultComboLabel', loc)}</span><b class="kc-pr-kpi-num${snap.fullCombo ? ' is-fc' : ''}">${snap.maxCombo}${snap.fullCombo ? ' · FC' : ''}</b></div>`;
 
     scoreBox.append(gradeRow, kpiGrid);
 
@@ -1999,31 +2039,23 @@ export class DesktopPianoController {
     if (hist) {
       const unfinished = hist.finished === false;
       ribbonText =
-        `🕒 ${formatHistoryTime(hist.playedAt, zh)}` +
+        `🕒 ${formatHistoryTime(hist.playedAt, loc)}` +
         (unfinished
-          ? zh
-            ? ` · ⏸ 未完成（进度 ${Math.round(hist.progress * 100)}%）`
-            : ` · ⏸ Unfinished (${Math.round(hist.progress * 100)}%)`
+          ? ` · ${pt('resultUnfinishedRibbon', loc, { pct: Math.round(hist.progress * 100) })}`
           : hist.isBest
-            ? zh
-              ? ' · 🏆 个人最佳'
-              : ' · 🏆 Personal Best'
+            ? ` · ${pt('resultPersonalBest', loc)}`
             : '');
       ribbonCls = hist.isBest && !unfinished ? 'is-best' : '';
     } else if (this.resultBestInfo) {
       const { isNewBest, prevBestScore } = this.resultBestInfo;
       if (prevBestScore === null) {
-        ribbonText = zh ? '🎉 首次通关！已记入历史战绩' : '🎉 First clear! Saved to history';
+        ribbonText = pt('resultFirstClear', loc);
         ribbonCls = 'is-best';
       } else if (isNewBest) {
-        ribbonText = zh
-          ? `🏆 新纪录！超过之前最佳 ${Math.round(prevBestScore).toLocaleString()} 分`
-          : `🏆 New best! Previous ${Math.round(prevBestScore).toLocaleString()}`;
+        ribbonText = pt('resultNewBest', loc, { score: Math.round(prevBestScore).toLocaleString() });
         ribbonCls = 'is-best';
       } else {
-        ribbonText = zh
-          ? `历史最佳 ${Math.round(prevBestScore).toLocaleString()} 分 · 已记入历史战绩`
-          : `Best ${Math.round(prevBestScore).toLocaleString()} · Saved to history`;
+        ribbonText = pt('resultPrevBest', loc, { score: Math.round(prevBestScore).toLocaleString() });
       }
     }
     if (ribbonText) {
@@ -2048,13 +2080,7 @@ export class DesktopPianoController {
     saveBtn.type = 'button';
     saveBtn.className = 'kc-pr-btn primary';
     saveBtn.disabled = this.resultBusy;
-    saveBtn.textContent = this.resultBusy
-      ? zh
-        ? '⏳ 生成竖屏战绩图中…'
-        : '⏳ Rendering…'
-      : zh
-        ? '💾 保存 9:16 竖屏战绩图'
-        : '💾 Save 9:16 Vertical Poster';
+    saveBtn.textContent = this.resultBusy ? pt('resultRendering', loc) : pt('resultSavePoster', loc);
     saveBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (this.resultBusy) return;
@@ -2064,19 +2090,15 @@ export class DesktopPianoController {
       void (async () => {
         try {
           const url = await this.ensureResultPosterDataUrl(snap);
-          const res = await savePianoResultPosterToDesktop(url, snap.pieceTitle || this.perf.piece.title);
+          const res = await savePianoResultPosterToDesktop(url, resolvedMeta.title);
           if (res.ok) {
             this.resultStatusText =
               res.method === 'desktop'
-                ? zh
-                  ? `✓ 已保存到桌面：${res.filename}`
-                  : `✓ Saved to Desktop: ${res.filename}`
-                : zh
-                  ? `✓ 已导出竖屏战绩图：${res.filename}`
-                  : `✓ Exported: ${res.filename}`;
+                ? pt('resultSavedDesktop', curLocale(), { filename: res.filename })
+                : pt('resultExported', curLocale(), { filename: res.filename });
             this.resultStatusIsErr = false;
           } else {
-            this.resultStatusText = res.error || (zh ? '保存失败，请重试' : 'Save failed');
+            this.resultStatusText = res.error || pt('resultSaveFailed', curLocale());
             this.resultStatusIsErr = true;
           }
         } catch (err) {
@@ -2093,8 +2115,8 @@ export class DesktopPianoController {
     copyBtn.type = 'button';
     copyBtn.className = 'kc-pr-btn';
     copyBtn.disabled = this.resultBusy;
-    copyBtn.textContent = zh ? '📋 复制' : '📋 Copy';
-    copyBtn.title = zh ? '复制 9:16 高清战绩图到剪贴板' : 'Copy HD Poster to Clipboard';
+    copyBtn.textContent = pt('resultCopy', loc);
+    copyBtn.title = pt('resultCopyTip', loc);
     copyBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (this.resultBusy) return;
@@ -2104,14 +2126,10 @@ export class DesktopPianoController {
       void (async () => {
         try {
           const url = await this.ensureResultPosterDataUrl(snap);
-          const ok = await copyPianoResultPoster(url, snap.pieceTitle || this.perf.piece.title);
+          const ok = await copyPianoResultPoster(url, resolvedMeta.title);
           this.resultStatusText = ok
-            ? zh
-              ? '✓ 9:16 战绩图已复制/分享！'
-              : '✓ Poster copied / shared!'
-            : zh
-              ? '复制失败，请点左侧保存到桌面'
-              : 'Copy failed; use Save instead';
+            ? pt('resultCopied', curLocale())
+            : pt('resultCopyFailed', curLocale());
           this.resultStatusIsErr = !ok;
         } catch (err) {
           this.resultStatusText = err instanceof Error ? err.message : String(err);
@@ -2133,8 +2151,8 @@ export class DesktopPianoController {
     previewBtn.type = 'button';
     previewBtn.className = 'kc-pr-btn subtle';
     previewBtn.disabled = this.resultBusy;
-    previewBtn.textContent = zh ? '🖼 战绩图' : '🖼 Poster';
-    previewBtn.title = zh ? '预览高清战绩图' : 'Preview the HD result poster';
+    previewBtn.textContent = pt('resultPosterBtn', loc);
+    previewBtn.title = pt('resultPosterTip', loc);
     previewBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (this.resultBusy) return;
@@ -2159,7 +2177,7 @@ export class DesktopPianoController {
       const retryBtn = document.createElement('button');
       retryBtn.type = 'button';
       retryBtn.className = 'kc-pr-btn subtle';
-      retryBtn.textContent = zh ? '🎮 再挑战这首' : '🎮 Play Again';
+      retryBtn.textContent = pt('resultPlayAgain', loc);
       retryBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         this.retryHistoryRecord(hist);
@@ -2175,7 +2193,7 @@ export class DesktopPianoController {
     const replayBtn = document.createElement('button');
     replayBtn.type = 'button';
     replayBtn.className = 'kc-pr-btn subtle';
-    replayBtn.textContent = zh ? '🔁 再来一局' : '🔁 Replay';
+    replayBtn.textContent = pt('resultReplay', loc);
     replayBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.perf.synth.unlock();
@@ -2188,7 +2206,7 @@ export class DesktopPianoController {
     const nextBtn = document.createElement('button');
     nextBtn.type = 'button';
     nextBtn.className = 'kc-pr-btn subtle';
-    nextBtn.textContent = zh ? '⏭ 下一首' : '⏭ Next Piece';
+    nextBtn.textContent = pt('resultNextPiece', loc);
     nextBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.perf.synth.unlock();
@@ -2351,6 +2369,7 @@ export class DesktopPianoController {
     // 1) Leftmost Utility Button:
     //    - 3D mode: 🎥 1-click Camera Viewpoint Switcher (left-dragging cat/piano directly moves window!)
     //    - 2D mode: ✥ Compact Drag Handle (in addition to direct left-drag on cat/piano)
+    const loc = curLocale();
     let leadBtn: HTMLButtonElement;
     if (this.stageKind === '3d') {
       const camBtn = document.createElement('button');
@@ -2362,12 +2381,13 @@ export class DesktopPianoController {
         this.cycleCameraViewpoint();
       });
       this.cameraBtnEl = camBtn;
+      this.dragBtnEl = null;
       leadBtn = camBtn;
     } else {
       const dragBtn = document.createElement('button');
       dragBtn.type = 'button';
       dragBtn.className = 'kc-piano-pill-btn kc-piano-drag-btn';
-      dragBtn.title = isZh() ? '拖动钢琴厅位置（也可直接左键拖动猫咪）' : 'Drag Piano Position';
+      dragBtn.title = pt('dragPianoTip', loc);
       dragBtn.textContent = '✥';
       dragBtn.addEventListener('mousedown', (ev) => {
         if (ev.button !== 0) return;
@@ -2375,6 +2395,7 @@ export class DesktopPianoController {
         this.callbacks.onDragWindowRequested?.();
       });
       this.cameraBtnEl = null;
+      this.dragBtnEl = dragBtn;
       leadBtn = dragBtn;
     }
 
@@ -2382,18 +2403,19 @@ export class DesktopPianoController {
     const statusBtn = document.createElement('button');
     statusBtn.type = 'button';
     statusBtn.className = 'kc-piano-status-pill';
-    statusBtn.title = isZh() ? '点击展开曲库与钢琴厅设置' : 'Open Repertoire & Piano Settings';
+    statusBtn.title = pt('openRepertoireTip', loc);
     const fill = document.createElement('span');
     fill.className = 'kc-piano-status-fill';
     const txt = document.createElement('span');
     txt.className = 'kc-piano-status-txt';
-    txt.textContent = `🎹 ${this.perf.piece.title}`;
+    txt.textContent = `🎹 ${getLocalizedPieceTitle(this.perf.activePieceKey, this.perf.piece.title, loc)}`;
     statusBtn.append(fill, txt);
     statusBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.perf.synth.unlock();
       this.setMenuOpen(!this.menuOpen);
     });
+    this.statusBtnEl = statusBtn;
     this.statusFillEl = fill;
     this.statusTextEl = txt;
 
@@ -2416,7 +2438,7 @@ export class DesktopPianoController {
     const playBtn = document.createElement('button');
     playBtn.type = 'button';
     playBtn.className = 'kc-piano-pill-btn';
-    playBtn.title = isZh() ? '播放 / 暂停自动伴奏' : 'Play / Pause';
+    playBtn.title = pt('playPauseTip', loc);
     playBtn.textContent = '⏸';
     playBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -2441,16 +2463,16 @@ export class DesktopPianoController {
     const nextBtn = document.createElement('button');
     nextBtn.type = 'button';
     nextBtn.className = 'kc-piano-pill-btn';
-    nextBtn.title = isZh() ? '切下一首' : 'Next Piece';
+    nextBtn.title = pt('nextPieceTip', loc);
     nextBtn.textContent = '⏭';
     nextBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.perf.synth.unlock();
       this.advanceTrack(1, true);
     });
+    this.nextBtnEl = nextBtn;
 
     // 5) Quick Rhythm Game Mode Toggle + First-Time Dismissible Guide Bubble
-    const zh = isZh();
     const rhythmWrap = document.createElement('div');
     rhythmWrap.className = 'kc-piano-rhythm-wrap';
 
@@ -2463,8 +2485,8 @@ export class DesktopPianoController {
     tipMain.className = 'kc-piano-rhythm-tip-main';
     tipMain.setAttribute('role', 'button');
     tipMain.tabIndex = 0;
-    tipMain.textContent = zh ? '✨ 音游模式' : '✨ Rhythm Game';
-    tipMain.title = zh ? '点击立即体验音游模式' : 'Try Rhythm Game Mode';
+    tipMain.textContent = pt('rhythmTipText', loc);
+    tipMain.title = pt('rhythmTipHover', loc);
     const activateFromTip = (ev: Event) => {
       ev.stopPropagation();
       this.perf.synth.unlock();
@@ -2483,8 +2505,8 @@ export class DesktopPianoController {
     tipClose.type = 'button';
     tipClose.className = 'kc-piano-rhythm-tip-close';
     tipClose.textContent = '×';
-    tipClose.setAttribute('aria-label', zh ? '关闭提示' : 'Dismiss tip');
-    tipClose.title = zh ? '关闭提示' : 'Dismiss';
+    tipClose.setAttribute('aria-label', pt('dismissTip', loc));
+    tipClose.title = pt('dismissTip', loc);
     tipClose.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.dismissRhythmTip();
@@ -2498,11 +2520,11 @@ export class DesktopPianoController {
     const rhythmBtn = document.createElement('button');
     rhythmBtn.type = 'button';
     rhythmBtn.className = 'kc-piano-pill-btn kc-piano-rhythm-btn';
-    rhythmBtn.title = zh ? '进入 / 退出音游模式' : 'Toggle Rhythm Game Mode';
+    rhythmBtn.title = pt('rhythmBtnEnterTip', loc);
     rhythmBtn.innerHTML = RHYTHM_BUTTON_ICON_SVG;
     const rhythmLabel = document.createElement('span');
     rhythmLabel.className = 'kc-piano-rhythm-label';
-    rhythmLabel.textContent = zh ? '音游' : 'Play';
+    rhythmLabel.textContent = pt('rhythmBtnLabel', loc);
     rhythmBtn.appendChild(rhythmLabel);
     rhythmBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -2519,19 +2541,20 @@ export class DesktopPianoController {
     const exitBtn = document.createElement('button');
     exitBtn.type = 'button';
     exitBtn.className = 'kc-piano-pill-btn kc-piano-exit-btn';
-    exitBtn.title = zh ? '退出钢琴厅，回到桌面打字' : 'Exit Piano Hall';
+    exitBtn.title = pt('exitPianoTip', loc);
     exitBtn.textContent = '✕';
     exitBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.callbacks.onExitRequested();
     });
+    this.exitBtnEl = exitBtn;
 
     bar.append(leadBtn, statusBtn, modeToggleBtn, playBtn, nextBtn, rhythmWrap, exitBtn);
     this.topBarEl.appendChild(bar);
   }
 
   private buildFreeKeyboardDeck(): HTMLDivElement {
-    const zh = isZh();
+    const loc = curLocale();
     const deck = document.createElement('div');
     deck.className = 'kc-piano-free-deck hidden';
     deck.addEventListener('mousedown', (ev) => ev.stopPropagation());
@@ -2545,11 +2568,12 @@ export class DesktopPianoController {
 
     const title = document.createElement('span');
     title.className = 'kc-piano-free-title';
-    title.textContent = zh ? '🎹 自由键位' : '🎹 Free Keys';
+    title.textContent = pt('freeDeckTitle', loc);
+    this.freeDeckTitleEl = title;
 
     const noteBadge = document.createElement('span');
     noteBadge.className = 'kc-piano-free-note';
-    noteBadge.textContent = zh ? "主音 A-L-;-' · 低音 Z-M" : "Main A-L-;-' · Low Z-M";
+    noteBadge.textContent = pt('freeDeckDefaultNote', loc);
     this.freeNoteBadgeEl = noteBadge;
 
     leftInfo.append(title, noteBadge);
@@ -2720,24 +2744,25 @@ export class DesktopPianoController {
     const visible = this.active && this.perf.mode === 'free';
     this.freeDeckEl.classList.toggle('hidden', !visible);
     if (!visible) return;
-    const zh = isZh();
+    const loc = curLocale();
+    if (this.freeDeckTitleEl) {
+      this.freeDeckTitleEl.textContent = pt('freeDeckTitle', loc);
+    }
     this.freeDeckEl.classList.toggle('is-collapsed', this.freeDeckCollapsed);
     this.freeKeysWrapEl?.classList.toggle('hidden', this.freeDeckCollapsed);
     if (this.freeKbToggleEl) {
       this.freeKbToggleEl.classList.toggle('active', this.freeKeyboardCapture);
       this.freeKbToggleEl.textContent = this.freeKeyboardCapture
-        ? zh ? '⌨️ 键盘开' : '⌨️ Keys On'
-        : zh ? '🖱️ 仅点按' : '🖱️ Click Only';
+        ? pt('freeKeysOn', loc)
+        : pt('freeClickOnly', loc);
       this.freeKbToggleEl.title = this.freeKeyboardCapture
-        ? zh
-          ? "全局键盘直弹已开启（中排白键 A..L..;..' / 上排黑键 WE·TYU·OP / 下排低音 Z-M）· 点此切为仅鼠标点按"
-          : 'Keyboard play active (Home Row A..L..;..\') · Click for mouse-only'
-        : zh ? '当前仅鼠标点按琴键（避免打字误触）· 点此开启键盘直弹' : 'Mouse-only · Click to enable keyboard play';
+        ? pt('freeKeysOnTip', loc)
+        : pt('freeClickOnlyTip', loc);
     }
     if (this.freeFoldBtnEl) {
       this.freeFoldBtnEl.textContent = this.freeDeckCollapsed
-        ? zh ? '展开' : 'Show'
-        : zh ? '收起' : 'Hide';
+        ? pt('freeShow', loc)
+        : pt('freeHide', loc);
     }
   }
 
@@ -2763,7 +2788,7 @@ export class DesktopPianoController {
   private renderRhythmQuickBar(): void {
     const qbar = this.rhythmQuickBarEl;
     if (!qbar || !this.rhythm) return;
-    const zh = isZh();
+    const loc = curLocale();
     const curLanes = this.rhythm.getLaneCount();
     const curDiff = this.rhythm.getDifficulty();
     const curKm = this.rhythm.getKeymap();
@@ -2773,9 +2798,9 @@ export class DesktopPianoController {
 
     // 1) Lane mode switcher: 4K (default) / 2K卷轴 / 6K
     const laneChoices: Array<{ id: RhythmLaneCount; label: string; tip: string }> = [
-      { id: 4, label: '4K', tip: zh ? '4K 星河瀑布（推荐）' : '4K Starlight Waterfall' },
-      { id: 2, label: zh ? '2K卷轴' : '2K', tip: zh ? '2K 横向五线谱卷轴' : '2K Staff Scroll' },
-      { id: 6, label: '6K', tip: zh ? '6K 进阶挑战 (SDF JKL)' : '6K Expert (SDF JKL)' },
+      { id: 4, label: '4K', tip: pt('lane4kTip', loc) },
+      { id: 2, label: pt('lane2kChip', loc), tip: pt('lane2kTip', loc) },
+      { id: 6, label: '6K', tip: pt('lane6kTip', loc) },
     ];
     for (const lc of laneChoices) {
       const btn = document.createElement('button');
@@ -2802,9 +2827,7 @@ export class DesktopPianoController {
       kmBtn.type = 'button';
       kmBtn.className = 'kc-piano-rq-btn';
       kmBtn.textContent = shortKeymapChip(curKm);
-      kmBtn.title = zh
-        ? `切换键位：${getKeymapLabel(curKm)}（点此循环 DFJK / QWER / WASD）`
-        : `Switch keymap (${getKeymapLabel(curKm)})`;
+      kmBtn.title = pt('kmSwitchTip', loc, { keymap: getKeymapLabel(curKm, loc) });
       kmBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         this.rhythm?.toggleKeymap();
@@ -2818,10 +2841,8 @@ export class DesktopPianoController {
     const diffBtn = document.createElement('button');
     diffBtn.type = 'button';
     diffBtn.className = 'kc-piano-rq-btn';
-    diffBtn.textContent = shortDifficultyChip(curDiff, zh);
-    diffBtn.title = zh
-      ? `切换难度：${getDifficultyLabel(curDiff)}（点击切换 轻松/半拍/标准/大师）`
-      : `Difficulty: ${getDifficultyLabel(curDiff)}`;
+    diffBtn.textContent = shortDifficultyChip(curDiff, loc);
+    diffBtn.title = pt('diffTip', loc, { diff: getDifficultyLabel(curDiff, loc) });
     diffBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.perf.synth.unlock();
@@ -2839,23 +2860,15 @@ export class DesktopPianoController {
     clipBtn.type = 'button';
     clipBtn.className = 'kc-piano-rq-btn' + (clipMode === 'full' ? ' active' : '');
     clipBtn.textContent =
-      clipMode === 'highlight'
-        ? zh ? '⏱精华' : '⏱Short'
-        : zh ? '🎼完整' : '🎼Full';
+      clipMode === 'highlight' ? pt('clipHighlightShort', loc) : pt('clipFullShort', loc);
     const curDurStr = formatDurationMMSS(curSnap.durationSec);
     const fullDurStr = formatDurationMMSS(curSnap.fullDurationSec);
     clipBtn.title =
       clipMode === 'highlight'
         ? curSnap.isClipped
-          ? zh
-            ? `当前「精华版 ${curDurStr}」（自然小节收尾）· 点此切换「🎼 完整版 ${fullDurStr}」`
-            : `Highlight Cut (${curDurStr}) · Click for Full (${fullDurStr})`
-          : zh
-            ? `本曲本身较短（${curDurStr}），已是完整版 · 点击偏好切换「完整版」`
-            : `Short piece (${curDurStr}), already full length`
-        : zh
-          ? `当前「完整版 ${fullDurStr}」· 点此切换「⏱ 精华版（约60~70s）」`
-          : `Full Piece (${fullDurStr}) · Click for ~65s Highlight Cut`;
+          ? pt('clipHighlightTip', loc, { cur: curDurStr, full: fullDurStr })
+          : pt('clipShortAlreadyTip', loc, { cur: curDurStr })
+        : pt('clipFullTip', loc, { full: fullDurStr });
     clipBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.perf.synth.unlock();
@@ -2872,8 +2885,8 @@ export class DesktopPianoController {
     const assistBtn = document.createElement('button');
     assistBtn.type = 'button';
     assistBtn.className = 'kc-piano-rq-btn' + (assistOn ? ' active' : '');
-    assistBtn.textContent = zh ? '🛡️护航' : '🛡️Safe';
-    assistBtn.title = zh ? '开启后漏键由猫咪自动补音，曲子不断奏' : 'Cat auto-plays missed notes';
+    assistBtn.textContent = pt('assistShort', loc);
+    assistBtn.title = pt('assistTip', loc);
     assistBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.rhythm?.toggleCatAssist();
@@ -2887,7 +2900,7 @@ export class DesktopPianoController {
     restartBtn.type = 'button';
     restartBtn.className = 'kc-piano-rq-btn';
     restartBtn.textContent = '↺';
-    restartBtn.title = zh ? '重新开始本局' : 'Restart Track';
+    restartBtn.title = pt('restartTrackTip', loc);
     restartBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.perf.synth.unlock();
@@ -2900,6 +2913,7 @@ export class DesktopPianoController {
 
   private syncToolbar(): void {
     const snap = this.getSnapshot();
+    const loc = curLocale();
     const fillPct = Math.round(snap.progress * 100);
     if (this.statusFillEl && fillPct !== this.lastToolbarFillPct) {
       this.lastToolbarFillPct = fillPct;
@@ -2926,61 +2940,58 @@ export class DesktopPianoController {
         this.statusTextEl.textContent = nextText;
       }
     }
-    const zh = isZh();
     if (this.modeToggleBtnEl) {
-      const modeKey = `${snap.mode}|${zh ? 1 : 0}`;
+      const modeKey = `${snap.mode}|${loc}`;
       if (modeKey !== this.lastToolbarModeKey) {
         this.lastToolbarModeKey = modeKey;
+        if (this.dragBtnEl) this.dragBtnEl.title = pt('dragPianoTip', loc);
+        if (this.statusBtnEl) this.statusBtnEl.title = pt('openRepertoireTip', loc);
+        if (this.playPauseBtnEl) this.playPauseBtnEl.title = pt('playPauseTip', loc);
+        if (this.nextBtnEl) this.nextBtnEl.title = pt('nextPieceTip', loc);
+        if (this.exitBtnEl) this.exitBtnEl.title = pt('exitPianoTip', loc);
+
         const isListen = snap.mode === 'listen';
         const isTyping = snap.mode === 'seamless' || snap.mode === 'duet';
         this.modeToggleBtnEl.classList.toggle('is-listen', isListen);
         this.modeToggleBtnEl.classList.toggle('is-typing', isTyping);
+        const setModeBtnContent = (ico: string, label: string) => {
+          if (!this.modeToggleBtnEl) return;
+          this.modeToggleBtnEl.innerHTML = `<span class="kc-piano-mode-ico" aria-hidden="true">${ico}</span><span class="kc-piano-mode-label">${label}</span>`;
+        };
         if (isListen) {
-          this.modeToggleBtnEl.textContent = zh ? '🎧听歌' : '🎧Solo';
-          this.modeToggleBtnEl.title = zh
-            ? '当前「纯听歌」：猫咪自己弹，你打字办公完全不触发琴声 · 点此切换「⌨️ 打字成曲」'
-            : 'Listen Only (typing ignored while working) · Click for Type-to-Play';
+          setModeBtnContent('🎧', pt('modeListenShort', loc));
+          this.modeToggleBtnEl.title = pt('modeListenBarTip', loc);
         } else if (snap.mode === 'seamless') {
-          this.modeToggleBtnEl.textContent = zh ? '⌨️打字' : '⌨️Type';
-          this.modeToggleBtnEl.title = zh
-            ? '当前「打字成曲」：敲键盘弹琴 · 点此切「🎧 纯听歌」安心办公'
-            : 'Type-to-Play active · Click for Listen Only (ignore typing)';
+          setModeBtnContent('⌨️', pt('modeSeamlessShort', loc));
+          this.modeToggleBtnEl.title = pt('modeSeamlessBarTip', loc);
         } else if (snap.mode === 'duet') {
-          this.modeToggleBtnEl.textContent = zh ? '🎵联弹' : '🎵Duet';
-          this.modeToggleBtnEl.title = zh
-            ? '当前「独奏联弹」：打字会加和声 · 点此切「🎧 纯听歌」安心办公'
-            : 'Duet mode · Click for Listen Only (ignore typing)';
+          setModeBtnContent('🎵', pt('modeDuetShort', loc));
+          this.modeToggleBtnEl.title = pt('modeDuetBarTip', loc);
         } else if (snap.mode === 'free') {
-          this.modeToggleBtnEl.textContent = zh ? '🎹自由' : '🎹Free';
-          this.modeToggleBtnEl.title = zh
-            ? '当前「自由弹」· 点此切「🎧 纯听歌」'
-            : 'Free Play · Click for Listen Only';
+          setModeBtnContent('🎹', pt('modeFreeShort', loc));
+          this.modeToggleBtnEl.title = pt('modeFreeBarTip', loc);
         } else {
-          this.modeToggleBtnEl.textContent = zh ? '🎧听歌' : '🎧Solo';
-          this.modeToggleBtnEl.title = zh
-            ? '退出音游，切回「🎧 纯听歌」办公模式'
-            : 'Exit Rhythm to Listen Only mode';
+          setModeBtnContent('🎧', pt('modeListenShort', loc));
+          this.modeToggleBtnEl.title = pt('modeRhythmBarTip', loc);
         }
       }
     }
     if (this.cameraBtnEl && this.stageKind === '3d') {
       const curCam = this.stage.getCameraPreset?.() ?? 'recital';
       const freeOrbitOn = Boolean(this.stage.isFreeOrbitMode?.());
-      const camKey = `${curCam}|${freeOrbitOn ? 1 : 0}|${zh ? 1 : 0}`;
+      const camKey = `${curCam}|${freeOrbitOn ? 1 : 0}|${loc}`;
       if (camKey !== this.lastToolbarCamKey) {
         this.lastToolbarCamKey = camKey;
         const camName =
           curCam === 'front'
-            ? zh ? '正面' : 'Front'
+            ? pt('camNameFront', loc)
             : curCam === 'back'
-              ? zh ? '俯视' : 'Top'
+              ? pt('camNameTop', loc)
               : curCam === 'rhythm'
-                ? zh ? '音游正面' : 'Rhythm'
-                : zh ? '音乐厅' : 'Hall';
+                ? pt('camNameRhythm', loc)
+                : pt('camNameHall', loc);
         this.cameraBtnEl.classList.toggle('is-orbit', freeOrbitOn);
-        this.cameraBtnEl.title = zh
-          ? `切换视角（当前：${camName}）· 左键拖猫移动位置，按住 Shift+左键可自由转视角`
-          : `Switch View (${camName}) · Left-drag moves window; Shift+drag orbits`;
+        this.cameraBtnEl.title = pt('camSwitchTip', loc, { cam: camName });
       }
     }
     if (this.playPauseBtnEl) {
@@ -2992,22 +3003,24 @@ export class DesktopPianoController {
     }
     if (this.rhythmBtnEl) {
       const isRhythmOn = snap.mode === 'rhythm';
-      const rhythmKey = `${isRhythmOn ? 1 : 0}|${zh ? 1 : 0}`;
+      const rhythmKey = `${isRhythmOn ? 1 : 0}|${loc}`;
       if (rhythmKey !== this.lastToolbarRhythmKey) {
         this.lastToolbarRhythmKey = rhythmKey;
         this.rhythmBtnEl.classList.toggle('is-on', isRhythmOn);
         this.rhythmBtnEl.setAttribute('aria-pressed', isRhythmOn ? 'true' : 'false');
         this.rhythmBtnEl.title = isRhythmOn
-          ? zh ? '退出音游模式' : 'Exit Rhythm Game Mode'
-          : zh ? '进入音游模式' : 'Enter Rhythm Game Mode';
+          ? pt('rhythmBtnExitTip', loc)
+          : pt('rhythmBtnEnterTip', loc);
         if (this.rhythmLabelEl) {
-          this.rhythmLabelEl.textContent = zh ? '音游' : 'Play';
+          this.rhythmLabelEl.textContent = pt('rhythmBtnLabel', loc);
         }
         if (this.rhythmTipMainEl) {
-          this.rhythmTipMainEl.textContent = zh ? '✨ 音游模式' : '✨ Rhythm Game';
+          this.rhythmTipMainEl.textContent = pt('rhythmTipText', loc);
+          this.rhythmTipMainEl.title = pt('rhythmTipHover', loc);
         }
         if (this.rhythmTipCloseEl) {
-          this.rhythmTipCloseEl.setAttribute('aria-label', zh ? '关闭提示' : 'Dismiss tip');
+          this.rhythmTipCloseEl.setAttribute('aria-label', pt('dismissTip', loc));
+          this.rhythmTipCloseEl.title = pt('dismissTip', loc);
         }
       }
     }
@@ -3031,9 +3044,7 @@ export class DesktopPianoController {
         ...this.customPieces.filter((c) => c.customId !== imported.customId),
       ].slice(0, 12);
       saveCustomPieces(this.customPieces);
-      this.importHintText = isZh()
-        ? `✓ 已导入《${imported.title}》`
-        : `✓ Imported "${imported.title}"`;
+      this.importHintText = pt('hintImported', curLocale(), { title: imported.title });
       this.importHintIsErr = false;
       this.activeCategory = 'custom';
       this.ensureAutoPlayingForNewSong();
@@ -3046,15 +3057,16 @@ export class DesktopPianoController {
   }
 
   private importPastedJsonScore(rawText: string): void {
+    const loc = curLocale();
     const trimmed = rawText.trim();
     if (!trimmed) {
-      this.importHintText = isZh() ? '请先粘贴 AI 生成的 JSON 乐谱' : 'Paste AI JSON score first';
+      this.importHintText = pt('aiPasteFirstErr', loc);
       this.importHintIsErr = true;
       if (this.menuOpen) this.renderPopover();
       return;
     }
     try {
-      const imported = parseKcScoreJson(trimmed, isZh() ? 'AI 生成钢琴曲' : 'AI Piano Piece');
+      const imported = parseKcScoreJson(trimmed, pt('defaultAiPieceTitle', loc));
       this.customPieces = [
         imported,
         ...this.customPieces.filter((c) => c.customId !== imported.customId),
@@ -3062,9 +3074,7 @@ export class DesktopPianoController {
       saveCustomPieces(this.customPieces);
       this.pasteDraft = '';
       this.aiImportOpen = false;
-      this.importHintText = isZh()
-        ? `✓ 已学会《${imported.title}》并开始演奏！`
-        : `✓ Learned "${imported.title}"!`;
+      this.importHintText = pt('hintLearned', loc, { title: imported.title });
       this.importHintIsErr = false;
       this.activeCategory = 'custom';
       this.ensureAutoPlayingForNewSong();
@@ -3087,7 +3097,7 @@ export class DesktopPianoController {
   private renderPopoverInline(): void {
     const pop = this.popoverEl;
     if (!pop) return;
-    const zh = isZh();
+    const loc = curLocale();
     pop.innerHTML = '';
 
     const mergedCustom = this.getMergedCustomPieces();
@@ -3098,9 +3108,7 @@ export class DesktopPianoController {
     const totalCount = this.catalog.length + mergedCustom.length;
     const stageTag = this.stageKind === '2d' ? '2D' : '3D';
     const titleSpan = document.createElement('span');
-    titleSpan.textContent = zh
-      ? `🎹 ${stageTag}钢琴厅（${totalCount} 首）`
-      : `🎹 ${stageTag} Piano (${totalCount})`;
+    titleSpan.textContent = pt('hallTitleWithCount', loc, { stage: stageTag, count: totalCount });
 
     const headRight = document.createElement('div');
     headRight.className = 'kc-piano-head-actions';
@@ -3110,10 +3118,10 @@ export class DesktopPianoController {
     orderBtn.className = 'kc-piano-mini-chip';
     orderBtn.textContent =
       this.playOrder === 'shuffle'
-        ? zh ? '🔀 随机' : '🔀 Shuf'
+        ? pt('orderShuffle', loc)
         : this.playOrder === 'list'
-          ? zh ? '🔁 列表' : '🔁 List'
-          : zh ? '🔂 单曲' : '🔂 One';
+          ? pt('orderList', loc)
+          : pt('orderSingle', loc);
     orderBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.playOrder =
@@ -3125,8 +3133,8 @@ export class DesktopPianoController {
     const histBtn = document.createElement('button');
     histBtn.type = 'button';
     histBtn.className = 'kc-piano-mini-chip' + (this.inlineHistoryOpen ? ' active' : '');
-    histBtn.textContent = zh ? '🏆 战绩' : '🏆 Scores';
-    histBtn.title = zh ? '查看音游历史战绩与 9:16 战绩图' : 'View Rhythm Mode history & posters';
+    histBtn.textContent = pt('histInlineBtn', loc);
+    histBtn.title = pt('histInlineTip', loc);
     histBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.inlineHistoryOpen = !this.inlineHistoryOpen;
@@ -3146,10 +3154,8 @@ export class DesktopPianoController {
     const importBtn = document.createElement('button');
     importBtn.type = 'button';
     importBtn.className = 'kc-piano-mini-chip accent' + (this.aiImportOpen ? ' active' : '');
-    importBtn.textContent = zh ? '+ AI/MIDI' : '+ AI/MIDI';
-    importBtn.title = zh
-      ? '导入 .mid / 粘贴 AI 乐谱 / 复制 AI 写谱与 MCP 直推指令'
-      : 'Import .mid, paste AI JSON, or copy AI/MCP prompts';
+    importBtn.textContent = '+ AI/MIDI';
+    importBtn.title = pt('fileDropTip', loc);
     importBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.aiImportOpen = !this.aiImportOpen;
@@ -3162,7 +3168,7 @@ export class DesktopPianoController {
     pop.appendChild(head);
 
     if (this.inlineHistoryOpen) {
-      this.renderInlineHistorySection(pop, zh);
+      this.renderInlineHistorySection(pop, loc);
       return;
     }
 
@@ -3197,7 +3203,7 @@ export class DesktopPianoController {
       tabAi.className = 'kc-piano-ai-tab' + (this.aiImportTab === 'ai' ? ' active' : '');
       tabAi.setAttribute('role', 'tab');
       tabAi.setAttribute('aria-selected', this.aiImportTab === 'ai' ? 'true' : 'false');
-      tabAi.textContent = zh ? '✨ AI 教歌' : '✨ AI Teach';
+      tabAi.textContent = pt('aiTabAiShort', loc);
       tabAi.addEventListener('click', (ev) => {
         ev.stopPropagation();
         if (this.aiImportTab === 'ai') return;
@@ -3210,7 +3216,7 @@ export class DesktopPianoController {
       tabFile.className = 'kc-piano-ai-tab' + (this.aiImportTab === 'file' ? ' active' : '');
       tabFile.setAttribute('role', 'tab');
       tabFile.setAttribute('aria-selected', this.aiImportTab === 'file' ? 'true' : 'false');
-      tabFile.textContent = zh ? '📁 本地文件' : '📁 Local File';
+      tabFile.textContent = pt('aiTabFile', loc);
       tabFile.addEventListener('click', (ev) => {
         ev.stopPropagation();
         if (this.aiImportTab === 'file') return;
@@ -3240,11 +3246,8 @@ export class DesktopPianoController {
         const step1 = document.createElement('div');
         step1.className = 'kc-piano-ai-step';
         step1.innerHTML =
-          `<span class="kc-piano-ai-step-left"><span class="kc-piano-step-num">1</span><span>${
-            zh ? '复制提示词发给 AI' : 'Copy prompt for AI'
-          }</span></span><span class="kc-piano-step-meta">${
-            zh ? '点击即复制' : 'Click to copy'
-          }</span>`;
+          `<span class="kc-piano-ai-step-left"><span class="kc-piano-step-num">1</span><span>${pt('aiStep1Label', loc)}</span></span>` +
+          `<span class="kc-piano-step-meta">${pt('aiStep1Meta', loc)}</span>`;
 
         const promptGrid = document.createElement('div');
         promptGrid.className = 'kc-piano-prompt-grid';
@@ -3253,30 +3256,26 @@ export class DesktopPianoController {
         const btnCopyChat = document.createElement('button');
         btnCopyChat.type = 'button';
         btnCopyChat.className = 'kc-piano-prompt-card' + (promptCopied ? ' copied' : '');
-        btnCopyChat.title = zh
-          ? '一键复制写谱提示词，发给任意网页 AI（豆包 / DeepSeek / ChatGPT），生成后粘回下方即可演奏'
-          : 'Copy AI composer prompt for any chat AI, then paste its JSON reply below';
+        btnCopyChat.title = pt('aiPromptTitle', loc);
         btnCopyChat.innerHTML =
           `<span class="kc-piano-prompt-top">` +
-          `<span class="kc-piano-prompt-name">${zh ? '✨ 网页AI写谱' : '✨ Chat AI'}</span>` +
+          `<span class="kc-piano-prompt-name">${pt('aiPromptName', loc)}</span>` +
           `<span class="kc-piano-copy-badge">${
             promptCopied
-              ? `${checkSvg}<span>${zh ? '已复制' : 'Copied'}</span>`
-              : `${copySvg}<span>${zh ? '复制' : 'Copy'}</span>`
+              ? `${checkSvg}<span>${pt('copied', loc)}</span>`
+              : `${copySvg}<span>${pt('copy', loc)}</span>`
           }</span>` +
           `</span>` +
           `<span class="kc-piano-prompt-sub">${
-            promptCopied
-              ? zh ? '发给 AI 后把回复粘回下框' : 'Send to AI, then paste below'
-              : zh ? '豆包/DeepSeek · 粘回下框' : 'ChatGPT/DS · Paste below'
+            promptCopied ? pt('aiPromptSubCopied', loc) : pt('aiPromptSub', loc)
           }</span>`;
         btnCopyChat.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          void copyTextToClipboard(AI_COMPOSER_PROMPT).then((ok) => {
+          void copyTextToClipboard(getAiComposerPrompt(loc)).then((ok) => {
             if (ok) {
               triggerCopied('prompt');
             } else {
-              this.importHintText = zh ? '复制失败，请检查剪贴板权限' : 'Clipboard copy failed';
+              this.importHintText = pt('copyFailed', loc);
               this.importHintIsErr = true;
               this.renderPopover();
             }
@@ -3287,30 +3286,26 @@ export class DesktopPianoController {
         const btnCopyMcp = document.createElement('button');
         btnCopyMcp.type = 'button';
         btnCopyMcp.className = 'kc-piano-prompt-card' + (mcpCopied ? ' copied' : '');
-        btnCopyMcp.title = zh
-          ? '一键复制 MCP 直推指令，发给 Cursor / Claude / Codex / Antigravity，AI 直接后台推歌并开弹'
-          : 'Copy MCP Agent prompt for Cursor/Claude/Codex to push songs directly without pasting';
+        btnCopyMcp.title = pt('aiMcpTitle', loc);
         btnCopyMcp.innerHTML =
           `<span class="kc-piano-prompt-top">` +
-          `<span class="kc-piano-prompt-name">${zh ? '🤖 MCP 直推' : '🤖 MCP Push'}</span>` +
+          `<span class="kc-piano-prompt-name">${pt('aiMcpName', loc)}</span>` +
           `<span class="kc-piano-copy-badge">${
             mcpCopied
-              ? `${checkSvg}<span>${zh ? '已复制' : 'Copied'}</span>`
-              : `${copySvg}<span>${zh ? '复制' : 'Copy'}</span>`
+              ? `${checkSvg}<span>${pt('copied', loc)}</span>`
+              : `${copySvg}<span>${pt('copy', loc)}</span>`
           }</span>` +
           `</span>` +
           `<span class="kc-piano-prompt-sub">${
-            mcpCopied
-              ? zh ? '发给 Agent 即可后台直推开弹' : 'Send to Agent to auto-play'
-              : zh ? 'Cursor/Claude · 免粘贴' : 'Cursor/Claude · Auto-push'
+            mcpCopied ? pt('aiMcpSubCopied', loc) : pt('aiMcpSub', loc)
           }</span>`;
         btnCopyMcp.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          void copyTextToClipboard(AGENT_AUTOTEACH_PROMPT).then((ok) => {
+          void copyTextToClipboard(getAgentAutoteachPrompt(loc)).then((ok) => {
             if (ok) {
               triggerCopied('mcp');
             } else {
-              this.importHintText = zh ? '复制失败，请检查剪贴板权限' : 'Clipboard copy failed';
+              this.importHintText = pt('copyFailed', loc);
               this.importHintIsErr = true;
               this.renderPopover();
             }
@@ -3322,18 +3317,13 @@ export class DesktopPianoController {
         const step2 = document.createElement('div');
         step2.className = 'kc-piano-ai-step';
         step2.innerHTML =
-          `<span class="kc-piano-ai-step-left"><span class="kc-piano-step-num">2</span><span>${
-            zh ? '粘贴 AI 回复的乐谱' : 'Paste AI score reply'
-          }</span></span><span class="kc-piano-step-meta">${
-            zh ? 'MCP 直推可跳过' : 'Skip if MCP'
-          }</span>`;
+          `<span class="kc-piano-ai-step-left"><span class="kc-piano-step-num">2</span><span>${pt('aiStep2Label', loc)}</span></span>` +
+          `<span class="kc-piano-step-meta">${pt('aiStep2Meta', loc)}</span>`;
 
         const pasteArea = document.createElement('textarea');
         pasteArea.className = 'kc-piano-ai-textarea' + (promptCopied ? ' nudge' : '');
         pasteArea.rows = 3;
-        pasteArea.placeholder = zh
-          ? '把 AI 生成的 JSON 乐谱（或整段回复）粘贴到这里…'
-          : 'Paste AI-generated kurocat-piano-v2 JSON here…';
+        pasteArea.placeholder = pt('aiTextareaPlaceholder', loc);
         pasteArea.value = this.pasteDraft;
         pasteArea.addEventListener('input', () => {
           this.pasteDraft = pasteArea.value;
@@ -3343,7 +3333,7 @@ export class DesktopPianoController {
         const submitBtn = document.createElement('button');
         submitBtn.type = 'button';
         submitBtn.className = 'kc-piano-ai-submit';
-        submitBtn.textContent = zh ? '🎹 导入并立即演奏' : '🎹 Import & Play Now';
+        submitBtn.textContent = pt('aiSubmitBtn', loc);
         submitBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           this.perf.synth.unlock();
@@ -3355,19 +3345,11 @@ export class DesktopPianoController {
         const dropBtn = document.createElement('button');
         dropBtn.type = 'button';
         dropBtn.className = 'kc-piano-file-drop';
-        dropBtn.title = zh
-          ? '选择或拖入本地 .mid / .midi / .json 钢琴谱'
-          : 'Pick or drop a local .mid / .midi / .json piano score';
+        dropBtn.title = pt('fileDropTip', loc);
         dropBtn.innerHTML =
           `<span class="kc-piano-file-drop-icon" aria-hidden="true">📂</span>` +
-          `<span class="kc-piano-file-drop-title">${
-            zh ? '点击选择或拖入 .mid / .json 乐谱' : 'Click or drop a .mid / .json score'
-          }</span>` +
-          `<span class="kc-piano-file-drop-sub">${
-            zh
-              ? '支持标准 MIDI 与 KuroCat JSON · 仅本地离线解析'
-              : 'Standard MIDI (.mid/.midi) or KuroCat JSON · Offline'
-          }</span>`;
+          `<span class="kc-piano-file-drop-title">${pt('fileDropTitle', loc)}</span>` +
+          `<span class="kc-piano-file-drop-sub">${pt('fileDropSub', loc)}</span>`;
         dropBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           this.fileInputEl?.click();
@@ -3402,11 +3384,11 @@ export class DesktopPianoController {
     const modeRow = document.createElement('div');
     modeRow.className = 'kc-piano-seg-row';
     const modes: Array<{ id: PianoPlayMode; label: string; tip: string }> = [
-      { id: 'listen', label: zh ? '🎧 纯听歌' : '🎧 Solo', tip: zh ? '猫咪自己独奏，你正常打字办公完全不触发琴声' : 'Cat plays solo; typing is ignored while you work' },
-      { id: 'seamless', label: zh ? '⌨️ 打字' : '⌨️ Type', tip: zh ? '敲键盘自动推进乐谱音符' : 'Every key plays next note' },
-      { id: 'duet', label: zh ? '🎵 联弹' : '🎵 Duet', tip: zh ? '小猫自动弹奏，打字加和声' : 'Auto recital + typing duet' },
-      { id: 'rhythm', label: zh ? '🎮 音游' : '🎮 Game', tip: zh ? '桌面 4K/2K/6K 节奏音游' : '4K/2K/6K rhythm game' },
-      { id: 'free', label: zh ? '🎹 自由' : '🎹 Free', tip: zh ? '自由点按琴键或键盘弹奏' : 'Free play on keys' },
+      { id: 'listen', label: pt('modeListenLabel', loc), tip: pt('modeListenTip', loc) },
+      { id: 'seamless', label: pt('modeSeamlessLabel', loc), tip: pt('modeSeamlessTip', loc) },
+      { id: 'duet', label: pt('modeDuetLabel', loc), tip: pt('modeDuetTip', loc) },
+      { id: 'rhythm', label: pt('modeRhythmLabel', loc), tip: pt('modeRhythmTip', loc) },
+      { id: 'free', label: pt('modeFreeLabel', loc), tip: pt('modeFreeTip', loc) },
     ];
     for (const m of modes) {
       const b = document.createElement('button');
@@ -3433,7 +3415,7 @@ export class DesktopPianoController {
         const lb = document.createElement('button');
         lb.type = 'button';
         lb.className = 'kc-piano-mini-chip' + (curLanes === lanes ? ' active' : '');
-        lb.textContent = lanes === 2 ? '2K卷轴' : `${lanes}K`;
+        lb.textContent = lanes === 2 ? pt('lane2kChip', loc) : `${lanes}K`;
         lb.addEventListener('click', (ev) => {
           ev.stopPropagation();
           this.clearRhythmResult();
@@ -3450,7 +3432,7 @@ export class DesktopPianoController {
         const kmBtn = document.createElement('button');
         kmBtn.type = 'button';
         kmBtn.className = 'kc-piano-mini-chip';
-        kmBtn.textContent = getKeymapLabel(this.rhythm.getKeymap());
+        kmBtn.textContent = getKeymapLabel(this.rhythm.getKeymap(), loc);
         kmBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           this.rhythm?.toggleKeymap();
@@ -3463,7 +3445,7 @@ export class DesktopPianoController {
       const diffBtn = document.createElement('button');
       diffBtn.type = 'button';
       diffBtn.className = 'kc-piano-mini-chip';
-      diffBtn.textContent = getDifficultyLabel(this.rhythm.getDifficulty());
+      diffBtn.textContent = getDifficultyLabel(this.rhythm.getDifficulty(), loc);
       diffBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         this.clearRhythmResult();
@@ -3477,9 +3459,7 @@ export class DesktopPianoController {
       clipBtn.type = 'button';
       clipBtn.className = 'kc-piano-mini-chip' + (clipMode === 'full' ? ' active' : '');
       clipBtn.textContent =
-        clipMode === 'highlight'
-          ? zh ? '⏱ 精华版' : '⏱ Highlight'
-          : zh ? '🎼 完整版' : '🎼 Full';
+        clipMode === 'highlight' ? pt('clipHighlight', loc) : pt('clipFull', loc);
       clipBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         this.clearRhythmResult();
@@ -3492,7 +3472,7 @@ export class DesktopPianoController {
       const assistBtn = document.createElement('button');
       assistBtn.type = 'button';
       assistBtn.className = 'kc-piano-mini-chip' + (this.rhythm.isCatAssist() ? ' active' : '');
-      assistBtn.textContent = zh ? '🛡️护航' : '🛡️Assist';
+      assistBtn.textContent = pt('assistShort', loc);
       assistBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         this.rhythm?.toggleCatAssist();
@@ -3510,9 +3490,9 @@ export class DesktopPianoController {
 
     if (this.stageKind === '3d') {
       const camCycle: Array<{ id: PianoCameraPresetId; label: string }> = [
-        { id: 'recital', label: zh ? '🎥 音乐厅' : '🎥 Hall' },
-        { id: 'front', label: zh ? '🎥 正面' : '🎥 Front' },
-        { id: 'back', label: zh ? '🎥 俯视' : '🎥 Top' },
+        { id: 'recital', label: pt('camHall', loc) },
+        { id: 'front', label: pt('camFront', loc) },
+        { id: 'back', label: pt('camTop', loc) },
       ];
       const curCam = this.stage.getCameraPreset?.() ?? 'recital';
       const curCamIdx = Math.max(0, camCycle.findIndex((c) => c.id === curCam));
@@ -3534,10 +3514,8 @@ export class DesktopPianoController {
       const orbitBtn = document.createElement('button');
       orbitBtn.type = 'button';
       orbitBtn.className = 'kc-piano-mini-chip' + (freeOrbitOn ? ' active' : '');
-      orbitBtn.textContent = zh ? '🔄 自由转角' : '🔄 Orbit';
-      orbitBtn.title = zh
-        ? '关闭时左键拖猫直接移动窗口位置；开启后左键拖动可自由旋转 3D 视角'
-        : 'Off: left-drag moves pet window; On: left-drag orbits 3D camera';
+      orbitBtn.textContent = pt('orbitShort', loc);
+      orbitBtn.title = pt('orbitTip', loc);
       orbitBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         this.stage.setFreeOrbitMode?.(!freeOrbitOn);
@@ -3549,10 +3527,10 @@ export class DesktopPianoController {
 
     if (this.callbacks.getCurrentBreedId() !== 'dafeiyu') {
       const attireCycle: Array<{ id: PianoAttireId; label: string }> = [
-        { id: 'white-tie', label: zh ? '🎩 燕尾服' : '🎩 Tails' },
-        { id: 'white-tux', label: zh ? '🤍 白礼服' : '🤍 Tux' },
-        { id: 'chopin-cravat', label: zh ? '🎀 领巾' : '🎀 Cravat' },
-        { id: 'none', label: zh ? '🐾 素身' : '🐾 Plain' },
+        { id: 'white-tie', label: pt('attireWhiteTieShort', loc) },
+        { id: 'white-tux', label: pt('attireWhiteTuxShort', loc) },
+        { id: 'chopin-cravat', label: pt('attireCravatShort', loc) },
+        { id: 'none', label: pt('attireNoneShort', loc) },
       ];
       const curAttIdx = Math.max(0, attireCycle.findIndex((a) => a.id === this.perf.attire));
       const attireBtn = document.createElement('button');
@@ -3574,9 +3552,7 @@ export class DesktopPianoController {
     finBtn.type = 'button';
     finBtn.className = 'kc-piano-mini-chip';
     finBtn.textContent =
-      this.perf.finish === 'ebony'
-        ? zh ? '🖤 乌木漆' : '🖤 Ebony'
-        : zh ? '🤎 胡桃木' : '🤎 Walnut';
+      this.perf.finish === 'ebony' ? pt('finishEbonyShort', loc) : pt('finishWalnutShort', loc);
     finBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.perf.setFinish(this.perf.finish === 'ebony' ? 'walnut' : 'ebony');
@@ -3586,7 +3562,7 @@ export class DesktopPianoController {
 
     const volWrap = document.createElement('label');
     volWrap.className = 'kc-piano-vol-wrap';
-    volWrap.title = zh ? '钢琴音色音量' : 'Piano Volume';
+    volWrap.title = pt('volTitle', loc);
     const volIco = document.createElement('span');
     volIco.textContent = '🔊';
     const volSlider = document.createElement('input');
@@ -3609,17 +3585,17 @@ export class DesktopPianoController {
     const filterWrap = document.createElement('div');
     filterWrap.className = 'kc-piano-filter-row';
     const cats: Array<{ id: CatalogCategoryFilter; label: string }> = [
-      { id: 'all', label: zh ? '全部' : 'All' },
-      { id: 'classical', label: zh ? '古典' : 'Classical' },
-      { id: 'jay', label: zh ? '周杰伦' : 'Jay' },
-      { id: 'beyond', label: 'Beyond' },
-      { id: 'douyin', label: zh ? '热曲' : 'Hits' },
-      { id: 'cpop', label: zh ? '华语' : 'C-Pop' },
-      { id: 'anime', label: zh ? '治愈' : 'OST' },
-      { id: 'virtuoso', label: zh ? '炫技' : 'Virtuoso' },
+      { id: 'all', label: getLocalizedCategoryLabel('all', loc) },
+      { id: 'classical', label: getLocalizedCategoryLabel('classical', loc) },
+      { id: 'jay', label: getLocalizedCategoryLabel('jay', loc) },
+      { id: 'beyond', label: getLocalizedCategoryLabel('beyond', loc) },
+      { id: 'douyin', label: getLocalizedCategoryLabel('douyin', loc) },
+      { id: 'cpop', label: getLocalizedCategoryLabel('cpop', loc) },
+      { id: 'anime', label: getLocalizedCategoryLabel('anime', loc) },
+      { id: 'virtuoso', label: getLocalizedCategoryLabel('virtuoso', loc) },
     ];
     if (mergedCustom.length > 0) {
-      cats.push({ id: 'custom', label: zh ? `自导(${mergedCustom.length})` : `Custom(${mergedCustom.length})` });
+      cats.push({ id: 'custom', label: getLocalizedCategoryLabel('custom', loc, mergedCustom.length) });
     }
     for (const c of cats) {
       const cb = document.createElement('button');
@@ -3638,7 +3614,7 @@ export class DesktopPianoController {
     const searchInput = document.createElement('input');
     searchInput.type = 'search';
     searchInput.className = 'kc-piano-search';
-    searchInput.placeholder = zh ? '搜索曲名 / 作曲家…' : 'Search piece or composer…';
+    searchInput.placeholder = pt('searchPlaceholderSimple', loc);
     searchInput.value = this.searchQuery;
     searchInput.addEventListener('input', () => {
       this.searchQuery = searchInput.value;
@@ -3654,17 +3630,20 @@ export class DesktopPianoController {
   }
 
   private renderPieceGrid(grid: HTMLElement): void {
+    const loc = curLocale();
     grid.innerHTML = '';
     const q = this.searchQuery.trim().toLowerCase();
 
-    const items: Array<{ key: string; title: string; sub: string; isCustom?: boolean; isMcp?: boolean }> = [];
+    const items: Array<{ key: string; title: string; sub: string; haystack: string; isCustom?: boolean; isMcp?: boolean }> = [];
     const mcpIdSet = new Set(this.mcpPieces.map((m) => m.customId));
     if (this.activeCategory === 'all' || this.activeCategory === 'custom') {
       for (const c of this.getMergedCustomPieces()) {
+        const sub = c.composer || 'MIDI';
         items.push({
           key: c.customId,
           title: c.title,
-          sub: c.composer || 'MIDI',
+          sub,
+          haystack: `${c.title} ${sub}`.toLowerCase(),
           isCustom: true,
           isMcp: mcpIdSet.has(c.customId),
         });
@@ -3673,18 +3652,23 @@ export class DesktopPianoController {
     if (this.activeCategory !== 'custom') {
       for (const e of this.catalog) {
         if (this.activeCategory !== 'all' && e.category !== this.activeCategory) continue;
-        items.push({ key: e.id, title: e.title, sub: e.composer });
+        items.push({
+          key: e.id,
+          title: getLocalizedPieceTitle(e.id, e.title, loc),
+          sub: getLocalizedPieceComposer(e.id, e.composer, loc),
+          haystack: getPieceSearchHaystack(e.id, e.title, e.composer, loc),
+        });
       }
     }
 
     const filtered = q
-      ? items.filter((it) => it.title.toLowerCase().includes(q) || it.sub.toLowerCase().includes(q))
+      ? items.filter((it) => it.haystack.includes(q))
       : items;
 
     if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'kc-piano-empty';
-      empty.textContent = isZh() ? '未找到匹配曲目' : 'No matching pieces';
+      empty.textContent = pt('noMatchingPieces', loc);
       grid.appendChild(empty);
       return;
     }
@@ -3712,7 +3696,7 @@ export class DesktopPianoController {
     }
   }
 
-  private renderInlineHistorySection(pop: HTMLElement, zh: boolean): void {
+  private renderInlineHistorySection(pop: HTMLElement, loc: string): void {
     const records = this.inlineHistoryList;
     const finished = records.filter((r) => r.finished !== false);
     const gradeRank = (g: string) => (g === 'S+' ? 5 : g === 'S' ? 4 : g === 'A' ? 3 : g === 'B' ? 2 : 1);
@@ -3727,18 +3711,18 @@ export class DesktopPianoController {
     const kpis = document.createElement('div');
     kpis.className = 'kc-piano-hist-kpis';
     kpis.innerHTML =
-      `<div class="kc-ph-kpi"><span>${zh ? '总局数' : 'Runs'}</span><b>${records.length}</b></div>` +
-      `<div class="kc-ph-kpi"><span>${zh ? '最高评级' : 'Best'}</span><b>${topGrade}</b></div>` +
-      `<div class="kc-ph-kpi"><span>${zh ? '平均准度' : 'Avg'}</span><b>${avgAcc}</b></div>` +
+      `<div class="kc-ph-kpi"><span>${pt('histPlays', loc)}</span><b>${records.length}</b></div>` +
+      `<div class="kc-ph-kpi"><span>${pt('histTopGrade', loc)}</span><b>${topGrade}</b></div>` +
+      `<div class="kc-ph-kpi"><span>${pt('histAvgAcc', loc)}</span><b>${avgAcc}</b></div>` +
       `<div class="kc-ph-kpi"><span>FC</span><b>${fcCount}</b></div>`;
     pop.appendChild(kpis);
 
     const bar = document.createElement('div');
     bar.className = 'kc-piano-hist-bar';
     const filters: Array<{ id: 'all' | 'song' | 'best'; label: string }> = [
-      { id: 'all', label: zh ? '全部' : 'All' },
-      { id: 'song', label: zh ? '当前曲' : 'Song' },
-      { id: 'best', label: zh ? '个人最佳' : 'PB' },
+      { id: 'all', label: pt('histAll', loc) },
+      { id: 'song', label: pt('histThisSong', loc) },
+      { id: 'best', label: pt('histBests', loc) },
     ];
     for (const f of filters) {
       const b = document.createElement('button');
@@ -3757,8 +3741,8 @@ export class DesktopPianoController {
     clearBtn.className = 'kc-piano-mini-chip' + (this.inlineHistoryClearConfirm ? ' active' : '');
     clearBtn.style.marginLeft = 'auto';
     clearBtn.textContent = this.inlineHistoryClearConfirm
-      ? zh ? '确认清空?' : 'Confirm?'
-      : zh ? '清空' : 'Clear';
+      ? pt('histConfirmClear', loc)
+      : pt('histClear', loc);
     clearBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (!this.inlineHistoryClearConfirm) {
@@ -3780,7 +3764,7 @@ export class DesktopPianoController {
     if (!this.inlineHistoryLoaded) {
       const loading = document.createElement('div');
       loading.className = 'kc-piano-empty';
-      loading.textContent = zh ? '加载中…' : 'Loading…';
+      loading.textContent = pt('histLoading', loc);
       listEl.appendChild(loading);
       pop.appendChild(listEl);
       return;
@@ -3795,7 +3779,7 @@ export class DesktopPianoController {
     if (!shown.length) {
       const empty = document.createElement('div');
       empty.className = 'kc-piano-empty';
-      empty.textContent = zh ? '暂无音游战绩，开打一首就会记在这里！' : 'No Rhythm scores yet!';
+      empty.textContent = pt('histEmptyInline', loc);
       listEl.appendChild(empty);
       pop.appendChild(listEl);
       return;
@@ -3818,20 +3802,20 @@ export class DesktopPianoController {
       const titleLine = document.createElement('div');
       titleLine.className = 'kc-ph-title';
       titleLine.textContent =
-        rec.pieceTitle +
+        getLocalizedPieceTitle(rec.pieceKey, rec.pieceTitle, loc) +
         (rec.isBest && rec.finished !== false ? ' 🏆' : '') +
         (rec.finished === false ? ` · ⏸ ${Math.round(rec.progress * 100)}%` : '');
       const subLine = document.createElement('div');
       subLine.className = 'kc-ph-sub';
       const laneTxt = rec.laneCount === 2 ? '2K' : `${rec.laneCount}K`;
-      subLine.textContent = `${rec.accuracy.toFixed(1)}% · ${Math.round(rec.score).toLocaleString()} · ${laneTxt} · ${formatHistoryTime(rec.playedAt, zh)}`;
+      subLine.textContent = `${rec.accuracy.toFixed(1)}% · ${Math.round(rec.score).toLocaleString()} · ${laneTxt} · ${formatHistoryTime(rec.playedAt, loc)}`;
       meta.append(titleLine, subLine);
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
       delBtn.className = 'kc-ph-del';
       delBtn.textContent = '×';
-      delBtn.title = zh ? '删除该条战绩' : 'Delete';
+      delBtn.title = pt('histDelTip', loc);
       delBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         void deletePianoHistory(rec.id).then(() => {

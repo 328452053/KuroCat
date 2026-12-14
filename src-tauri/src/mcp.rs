@@ -2531,7 +2531,7 @@ fn tool_definitions() -> Value {
                     "nameTagText": { "type": "string", "maxLength": 8, "description": "Custom cat name engraved on the active cat's little fish collar tag (bound per cat; empty string hides the fish tag for this cat)." },
                     "nameTagMaterial": { "type": "string", "enum": ["silver", "gold", "rose", "cobalt", "obsidian", "cream", "crimson"], "description": "Craft finish for the active cat's little fish collar name tag (default: silver)." },
                     "headphoneMode": { "type": "string", "enum": ["auto", "on", "off"], "description": "Gaming headset mode." },
-                    "scale": { "type": "number", "minimum": 0.2, "maximum": 1.5 },
+                    "scale": { "type": "number", "minimum": 0.2, "maximum": 2.0 },
                     "opacity": { "type": "number", "minimum": 0.2, "maximum": 1.0, "description": "Desktop pet overall opacity from 0.2 (20%) to 1.0 (100%, default)." },
                     "keyboardLayout": { "type": "string", "enum": ["65", "98", "108", "macbook"] },
                     "whiteKeyboard": { "type": "boolean", "description": "Use silver-white keycap finish when keyboardLayout is 'macbook'." },
@@ -2555,7 +2555,7 @@ fn tool_definitions() -> Value {
                     "clickThroughLocked": { "type": "boolean" },
                     "hoverFadeMode": { "type": "string", "enum": ["off", "ctrl", "locked"], "description": "Hover-peek transparency to reveal content under the pet: 'off' (default), 'ctrl' (hold Ctrl / macOS Control + hover to fade to 14% and temporarily pass clicks through without breaking normal clicks), or 'locked' (supports Ctrl+hover and also auto-fades on hover while clickThroughLocked is enabled; hold Alt/Option to interact)." },
                     "eyeGazeMode": { "type": "string", "enum": ["screen", "window"], "description": "Eye tracking reference: 'screen' (screen-center basis to avoid corner eye-rolling, default) or 'window' (classic pet-window-relative tracking)." },
-                    "fpsCap": { "type": "integer", "enum": [0, 30, 60], "description": "Frame rate mode: 0 (auto 60 FPS with 30 FPS game/CAD eco), 60 (always 60 FPS, disables game/CAD frame throttling), or 30 (always 30 FPS eco)." },
+                    "fpsCap": { "type": "integer", "enum": [0, 30, 60, 999], "description": "Frame rate mode: 0 (auto 60 FPS with 30 FPS game/CAD eco), 999 (uncapped native display refresh rate, disables game/CAD throttling), 60 (always 60 FPS, disables game/CAD frame throttling), or 30 (always 30 FPS eco)." },
                     "language": { "type": "string", "enum": ["auto", "zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "es-ES", "pt-BR", "ru-RU", "de-DE", "ar-EG"] },
                     "liveCaptureEnabled": { "type": "boolean", "description": "Enable/open the borderless chroma-key capture window ('KuroCat Live') for Live Companion Window Capture." },
                     "liveChromaColor": { "type": "string", "enum": ["blue", "green", "magenta"], "description": "Chroma-key background color for the KuroCat Live capture window ('blue', 'green', or 'magenta')." },
@@ -2852,7 +2852,7 @@ fn execute_tool(
                 s.lao_wu_handover = b;
             }
             if let Some(scale) = args.get("scale").and_then(|v| v.as_f64()) {
-                s.scale = scale.clamp(0.20, 1.50);
+                s.scale = scale.clamp(0.20, 2.00);
             }
             if let Some(opacity) = args.get("opacity").and_then(|v| v.as_f64()) {
                 s.opacity = crate::config::normalize_opacity(opacity);

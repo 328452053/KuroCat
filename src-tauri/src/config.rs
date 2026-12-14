@@ -28,6 +28,22 @@ pub fn default_pause_hotkey() -> String {
     "Alt+Shift+P".to_string()
 }
 
+pub fn default_desktop_hud_mode() -> String {
+    "auto".to_string()
+}
+
+pub fn normalize_desktop_hud_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "always" | "show" | "visible" => "always".to_string(),
+        "hidden" | "hide" | "off" => "hidden".to_string(),
+        _ => "auto".to_string(),
+    }
+}
+
+pub fn default_hud_hotkey() -> String {
+    "Alt+Shift+H".to_string()
+}
+
 /// Canonicalizes a user-configured global Pause/Resume hotkey string (e.g. `"Ctrl+Alt+P"`,
 /// `"Alt+Shift+P"`, `"F9"`, or `""` when disabled). Returns `""` if disabled or invalid.
 pub fn normalize_pause_hotkey(raw: &str) -> String {
@@ -500,6 +516,8 @@ pub fn normalize_obs_eye_anchor(raw: &str) -> String {
     }
 }
 
+pub const FPS_CAP_UNCAPPED: u16 = 999;
+
 pub fn default_fps_cap() -> u16 {
     0
 }
@@ -508,6 +526,7 @@ pub fn normalize_fps_cap(raw: u16) -> u16 {
     match raw {
         30 => 30,
         60 => 60,
+        FPS_CAP_UNCAPPED => FPS_CAP_UNCAPPED,
         _ => 0,
     }
 }
@@ -668,6 +687,10 @@ pub struct AppSettings {
     pub expression_hotkeys: bool,
     #[serde(default = "default_pause_hotkey")]
     pub pause_hotkey: String,
+    #[serde(default = "default_desktop_hud_mode")]
+    pub desktop_hud_mode: String,
+    #[serde(default = "default_hud_hotkey")]
+    pub hud_hotkey: String,
     #[serde(default = "default_autostart")]
     pub autostart: bool,
     #[serde(default)]
@@ -766,6 +789,8 @@ impl Default for AppSettings {
             sound_muted: false,
             expression_hotkeys: default_expression_hotkeys(),
             pause_hotkey: default_pause_hotkey(),
+            desktop_hud_mode: default_desktop_hud_mode(),
+            hud_hotkey: default_hud_hotkey(),
             autostart: default_autostart(),
             autostart_admin: false,
             cat_breed: default_cat_breed(),
@@ -848,7 +873,7 @@ pub fn load_settings() -> AppSettings {
                     parsed.mac_origin_y = None;
                 }
             }
-            parsed.scale = parsed.scale.clamp(0.20, 1.50);
+            parsed.scale = parsed.scale.clamp(0.20, 2.00);
             parsed.opacity = normalize_opacity(parsed.opacity);
             parsed.sound_volume = normalize_sound_volume(parsed.sound_volume);
             parsed.keyboard_layout = normalize_keyboard_layout(&parsed.keyboard_layout);
@@ -870,6 +895,8 @@ pub fn load_settings() -> AppSettings {
             parsed.fps_cap = normalize_fps_cap(parsed.fps_cap);
             parsed.language = normalize_language(&parsed.language);
             parsed.pause_hotkey = normalize_pause_hotkey(&parsed.pause_hotkey);
+            parsed.desktop_hud_mode = normalize_desktop_hud_mode(&parsed.desktop_hud_mode);
+            parsed.hud_hotkey = normalize_pause_hotkey(&parsed.hud_hotkey);
             parsed.treat_flavor = normalize_treat_flavor(&parsed.treat_flavor);
             parsed.companion_mode = normalize_companion_mode(&parsed.companion_mode);
             parsed.companion_bubble_style =
@@ -1263,9 +1290,10 @@ mod tests {
     }
 
     #[test]
-    fn fps_cap_normalizes_auto_60_and_30_modes() {
+    fn fps_cap_normalizes_auto_uncapped_60_and_30_modes() {
         assert_eq!(default_fps_cap(), 0);
         assert_eq!(normalize_fps_cap(0), 0);
+        assert_eq!(normalize_fps_cap(FPS_CAP_UNCAPPED), FPS_CAP_UNCAPPED);
         assert_eq!(normalize_fps_cap(60), 60);
         assert_eq!(normalize_fps_cap(30), 30);
         assert_eq!(normalize_fps_cap(120), 0);
@@ -1559,6 +1587,29 @@ mod tests {
         assert_eq!(saved["pauseHotkey"].as_str(), Some("Ctrl+Shift+K"));
         let back: AppSettings = serde_json::from_value(saved).unwrap();
         assert_eq!(back.pause_hotkey, "Ctrl+Shift+K");
+    }
+
+    #[test]
+    fn desktop_hud_mode_and_hotkey_default_normalize_and_round_trip() {
+        assert_eq!(default_desktop_hud_mode(), "auto");
+        assert_eq!(normalize_desktop_hud_mode("auto"), "auto");
+        assert_eq!(normalize_desktop_hud_mode(" ALWAYS "), "always");
+        assert_eq!(normalize_desktop_hud_mode("hidden"), "hidden");
+        assert_eq!(normalize_desktop_hud_mode("weird"), "auto");
+        assert_eq!(default_hud_hotkey(), "Alt+Shift+H");
+        assert_eq!(normalize_pause_hotkey("shift+alt+h"), "Alt+Shift+H");
+
+        let mut s = AppSettings::default();
+        assert_eq!(s.desktop_hud_mode, "auto");
+        assert_eq!(s.hud_hotkey, "Alt+Shift+H");
+        s.desktop_hud_mode = normalize_desktop_hud_mode("hidden");
+        s.hud_hotkey = normalize_pause_hotkey("ctrl+alt+h");
+        let saved = serde_json::to_value(&s).unwrap();
+        assert_eq!(saved["desktopHudMode"].as_str(), Some("hidden"));
+        assert_eq!(saved["hudHotkey"].as_str(), Some("Ctrl+Alt+H"));
+        let back: AppSettings = serde_json::from_value(saved).unwrap();
+        assert_eq!(back.desktop_hud_mode, "hidden");
+        assert_eq!(back.hud_hotkey, "Ctrl+Alt+H");
     }
 
     #[test]

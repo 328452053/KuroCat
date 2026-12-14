@@ -10,6 +10,11 @@ import {
 } from './pianoAudio';
 import { PianoNaiwa3D } from './pianoNaiwa3d';
 import { cropCanvasOpaqueDataUrl } from './pianoResultPoster';
+import {
+  getLocalizedPieceComposer,
+  getLocalizedPieceTitle,
+  resolvePianoLocale,
+} from './pianoPieceI18n';
 
 // =============================================================================
 // 3D Classical Concert Grand Piano Stage + Bespoke Cat Tailcoat
@@ -420,86 +425,175 @@ function midiToDiatonicInfo(midi: number, minD: number, maxD: number): { d: numb
 
 const SHEET_NOTES_PER_PAGE = 5;
 const SHEET_NOTES_PER_SPREAD = SHEET_NOTES_PER_PAGE * 2; // 10 notes across 2 open pages
+const SHEET_CANVAS_W = 1024;
+const SHEET_CANVAS_H = 512;
+const SHEET_PLANE_W = 0.92;
+const SHEET_PLANE_H = 0.425;
+// Pre-compensate canvas (2.00:1) vs 3D sheet plane (2.165:1) so CJK/Latin glyphs render 1:1 square on screen.
+const SHEET_TEXT_SCALE_X = (SHEET_CANVAS_W / SHEET_CANVAS_H) / (SHEET_PLANE_W / SHEET_PLANE_H);
+const SHEET_HEADER_FONT_FAMILY =
+  '"Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Segoe UI", sans-serif';
 
 /**
  * Reuse ONE single power-of-two 1024×512 canvas (~2.0 MB constant RAM, 0 extra bytes per song!)
- * with Ultra-Clear Large-Print Concert Engraving (1 giant 5-line staff per open page, 46px line gap,
- * 62px extra-bold title, thick beamed eighth notes, and live per-note golden playhead!)
- * so every staff line, clef, CJK title & real note is naked-eye readable in a compact pet window.
+ * with Ultra-Clear Large-Print Concert Engraving (aspect-compensated crisp Bold 700 headers,
+ * adaptive font sizing, clean hairline divider, 1 giant 5-line staff per open page, thick beamed
+ * eighth notes, and negative-LOD-bias WebGL sampling) so every CJK title, composer, clef & note
+ * stays razor-crisp even at oblique 3D angles and compact pet scales.
  */
+function fitSheetHeaderText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const chars = Array.from(text);
+  let lo = 1;
+  let hi = chars.length;
+  let best = '…';
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const cand = `${chars.slice(0, mid).join('')}…`;
+    if (ctx.measureText(cand).width <= maxWidth) {
+      best = cand;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
+function fitSheetHeaderAtBestSize(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxCanvasWidth: number,
+  sizes: readonly number[],
+  weight = 700,
+  family = SHEET_HEADER_FONT_FAMILY,
+): { text: string; font: string } {
+  const unscaledBudget = maxCanvasWidth / SHEET_TEXT_SCALE_X;
+  for (let i = 0; i < sizes.length; i++) {
+    const font = `${weight} ${sizes[i]}px ${family}`;
+    ctx.font = font;
+    if (ctx.measureText(text).width <= unscaledBudget) {
+      return { text, font };
+    }
+  }
+  const fallbackFont = `${weight} ${sizes[sizes.length - 1]}px ${family}`;
+  ctx.font = fallbackFont;
+  return {
+    text: fitSheetHeaderText(ctx, text, unscaledBudget),
+    font: fallbackFont,
+  };
+}
+
+function drawAspectCompensatedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(SHEET_TEXT_SCALE_X, 1);
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
 function renderLiveSheetMusicCanvas(
   c: HTMLCanvasElement,
   piece: ClassicalPiece | null,
   phraseIdx: number,
   activeSlotIdx: number,
+  activePieceKey?: string,
+  locale?: string,
 ): void {
   const W = c.width; // 1024
   const H = c.height; // 512
   const ctx = c.getContext('2d')!;
 
-  // Bright warm concert-ivory paper stock + crisp frame & realistic center bookbinding crease
-  ctx.fillStyle = '#fffaf0';
+  ctx.textBaseline = 'alphabetic';
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  // High-contrast bright warm concert-ivory paper stock + crisp frame & tight center bookbinding crease
+  ctx.fillStyle = '#fffcf4';
   ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(92, 68, 38, 0.42)';
+  ctx.strokeStyle = 'rgba(92, 68, 38, 0.36)';
   ctx.lineWidth = 6;
   ctx.strokeRect(5, 5, W - 10, H - 10);
 
-  const spine = ctx.createLinearGradient(W * 0.5 - 38, 0, W * 0.5 + 38, 0);
+  // Keep spine crease tight (±26px) so it never casts gray haze behind the first composer glyph on the right page.
+  const spine = ctx.createLinearGradient(W * 0.5 - 26, 0, W * 0.5 + 26, 0);
   spine.addColorStop(0, 'rgba(64, 46, 24, 0)');
-  spine.addColorStop(0.5, 'rgba(64, 46, 24, 0.40)');
+  spine.addColorStop(0.5, 'rgba(64, 46, 24, 0.28)');
   spine.addColorStop(1, 'rgba(64, 46, 24, 0)');
   ctx.fillStyle = spine;
-  ctx.fillRect(W * 0.5 - 40, 0, 80, H);
+  ctx.fillRect(W * 0.5 - 28, 0, 56, H);
 
-  // Clean concise CJK/English title (strip parenthetical subtitles so 62px bold title reads at a glance!)
-  const rawTitle = (piece?.title || 'KuroCat')
+  // Clean concise localized title & composer (fitted by actual aspect-compensated pixel width across all scripts!)
+  const pieceKey = activePieceKey || piece?.id || '';
+  const locTitle = piece ? getLocalizedPieceTitle(pieceKey, piece.title, locale) : 'KuroCat';
+  const locComposer = piece ? getLocalizedPieceComposer(pieceKey, piece.composer, locale) : 'KuroCat';
+  const rawTitle = locTitle
     .replace(/^🤖\s*/, '')
     .replace(/\s*[（(][^）)]*[）)]\s*/g, '')
-    .trim();
-  const isAsciiTitle = /^[\x20-\x7e]+$/.test(rawTitle);
-  const maxTitleChars = isAsciiTitle ? 15 : 8;
-  const titleText =
-    rawTitle.length > maxTitleChars ? rawTitle.slice(0, maxTitleChars - 1) + '…' : rawTitle;
-  const rawComp = (piece?.composer || 'KuroCat')
+    .trim() || locTitle;
+  const rawComp = locComposer
     .split(/[·/]/)[0]
     .replace(/\s*[（(][^）)]*[）)]\s*/g, '')
-    .trim();
-  const compText = rawComp.length > 7 ? rawComp.slice(0, 6) + '…' : rawComp;
+    .trim() || locComposer;
   const bpm = piece?.tempoBpm || 96;
   const timeSig = piece?.timeSig || '4/4';
   const [tsNum, tsDen] = timeSig.split('/');
 
-  // Extra-Bold Sans-Serif Headers across Left & Right Pages (survives 8x 3D downsampling cleanly!)
-  ctx.fillStyle = '#110b06';
-  ctx.font = '900 62px "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif';
+  // Native Bold (700) large-print headers — avoids Windows DirectWrite synthetic 900 CJK stroke clogging!
+  ctx.fillStyle = '#090603';
   ctx.textAlign = 'center';
-  ctx.fillText(titleText, 258, 84, 430);
+  const fittedTitle = fitSheetHeaderAtBestSize(ctx, rawTitle, 456, [76, 70, 64, 58], 700);
+  ctx.font = fittedTitle.font;
+  drawAspectCompensatedText(ctx, fittedTitle.text, 252, 102);
 
-  ctx.fillStyle = '#1e140b';
-  ctx.font = '900 50px "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(compText, W * 0.5 + 36, 82, 252);
-
-  ctx.fillStyle = '#6b471e';
-  ctx.font = '900 44px Georgia, "Microsoft YaHei", serif';
+  // Right-page tempo first so composer dynamically gets all remaining width without overlap.
+  const tempoLabel = `♩=${bpm}`;
+  ctx.fillStyle = '#4a2c0f';
+  ctx.font = '700 54px "Segoe UI", "Microsoft YaHei", "Segoe UI Symbol", Georgia, serif';
   ctx.textAlign = 'right';
-  ctx.fillText(`♩=${bpm}`, W - 34, 82);
+  const tempoCanvasW = ctx.measureText(tempoLabel).width * SHEET_TEXT_SCALE_X;
+  drawAspectCompensatedText(ctx, tempoLabel, W - 28, 100);
+
+  const compStartX = W * 0.5 + 38;
+  const compMaxW = Math.max(150, W - 28 - tempoCanvasW - 18 - compStartX);
+  ctx.fillStyle = '#120b06';
+  ctx.textAlign = 'left';
+  const fittedComp = fitSheetHeaderAtBestSize(ctx, rawComp, compMaxW, [66, 60, 54, 48], 700);
+  ctx.font = fittedComp.font;
+  drawAspectCompensatedText(ctx, fittedComp.text, compStartX, 100);
 
   const steps = piece?.steps ?? [];
   const totalSteps = steps.length;
   const baseStep = totalSteps > 0 ? (phraseIdx * SHEET_NOTES_PER_SPREAD) % totalSteps : 0;
 
-  const lineGap = 46; // 5 lines -> 184px tall staff!
+  const lineGap = 50; // 5 lines -> 200px tall staff, reclaiming wasted bottom margin!
   const halfStep = lineGap * 0.5;
-  const staffTop = 186;
-  const staffBot = staffTop + 4 * lineGap; // 370
+  const staffTop = 204;
+  const staffBot = staffTop + 4 * lineGap; // 404
 
   for (let p = 0; p < 2; p++) {
-    const pageX = p === 0 ? 36 : W * 0.5 + 34;
-    const pageW = W * 0.5 - 70; // 442px per page
-    const headerReserve = p === 0 ? 132 : 90;
+    const pageX = p === 0 ? 32 : W * 0.5 + 34;
+    const pageW = W * 0.5 - 64; // 448px per page
+    const headerReserve = p === 0 ? 130 : 84;
     const notesStartX = pageX + headerReserve;
     const notesSpanW = pageW - headerReserve - 14;
+
+    // Subtle concert-edition hairline under page header
+    ctx.strokeStyle = 'rgba(92, 68, 38, 0.22)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(pageX, 130);
+    ctx.lineTo(pageX + pageW, 130);
+    ctx.stroke();
 
     // Draw active-note golden reading column if activeSlotIdx falls on this page!
     if (
@@ -513,14 +607,14 @@ function renderLiveSheetMusicCanvas(
       ctx.strokeStyle = 'rgba(217, 119, 6, 0.62)';
       ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.roundRect(hx + 2, staffTop - 48, slotW - 4, 4 * lineGap + 96, 14);
+      ctx.roundRect(hx + 2, staffTop - 54, slotW - 4, 4 * lineGap + 120, 14);
       ctx.fill();
       ctx.stroke();
     }
 
     // Draw 5 ultra-crisp bold staff lines
-    ctx.strokeStyle = '#16100a';
-    ctx.lineWidth = 5.2;
+    ctx.strokeStyle = '#140e08';
+    ctx.lineWidth = 5.4;
     for (let l = 0; l < 5; l++) {
       const ly = staffTop + l * lineGap;
       ctx.beginPath();
@@ -530,8 +624,8 @@ function renderLiveSheetMusicCanvas(
     }
 
     // Left barline, mid-page measure barline, and right barline (thick double bar on right page!)
-    ctx.strokeStyle = '#120c07';
-    ctx.lineWidth = 5.6;
+    ctx.strokeStyle = '#100a06';
+    ctx.lineWidth = 5.8;
     ctx.beginPath();
     ctx.moveTo(pageX, staffTop);
     ctx.lineTo(pageX, staffBot);
@@ -549,15 +643,15 @@ function renderLiveSheetMusicCanvas(
       ctx.stroke();
     }
 
-    // Giant bold Treble Clef (𝄞) + Time Signature on Left Page
-    ctx.fillStyle = '#110b06';
+    // Giant crisp Treble Clef (𝄞) + Time Signature on Left Page (aspect-compensated!)
+    ctx.fillStyle = '#0e0905';
     ctx.textAlign = 'center';
-    ctx.font = '700 156px Georgia, "Segoe UI Symbol", serif';
-    ctx.fillText('𝄞', pageX + 44, staffTop + 146);
+    ctx.font = '700 166px Georgia, "Segoe UI Symbol", serif';
+    drawAspectCompensatedText(ctx, '𝄞', pageX + 40, staffTop + 158);
     if (p === 0) {
-      ctx.font = '900 68px Georgia, serif';
-      ctx.fillText(tsNum || '4', pageX + 102, staffTop + 76);
-      ctx.fillText(tsDen || '4', pageX + 102, staffTop + 168);
+      ctx.font = '700 72px Georgia, serif';
+      drawAspectCompensatedText(ctx, tsNum || '4', pageX + 98, staffTop + 82);
+      drawAspectCompensatedText(ctx, tsDen || '4', pageX + 98, staffTop + 182);
     }
 
     if (totalSteps === 0) continue;
@@ -646,9 +740,9 @@ function renderLiveSheetMusicCanvas(
         ctx.stroke();
       }
       if (g.sharp) {
-        ctx.fillStyle = g.isActive ? '#b45309' : '#181008';
-        ctx.font = '900 48px Georgia, serif';
-        ctx.fillText('♯', g.nx - 34, g.ny + 16);
+        ctx.fillStyle = g.isActive ? '#b45309' : '#140c06';
+        ctx.font = '700 50px Georgia, "Segoe UI Symbol", serif';
+        drawAspectCompensatedText(ctx, '♯', g.nx - 32, g.ny + 16);
       }
 
       const ink = g.isActive ? '#b45309' : '#110b06';
@@ -1749,19 +1843,35 @@ export class PianoStage3D {
     // enters a rear/over-the-shoulder angle where the front of the music desk is actually visible,
     // and IMMEDIATELY DISPOSED when switching back to front/recital/rhythm views!
     const musicDesk = new THREE.Group();
-    musicDesk.position.set(-0.11, CASE_TOP_Y + 0.205, KEY_REAR_Z + 0.12);
+    musicDesk.position.set(-0.11, CASE_TOP_Y + 0.222, KEY_REAR_Z + 0.12);
     musicDesk.rotation.set(0.24, Math.PI, 0); // faces -Z (toward cat), tilted slightly back!
-    const deskFrame = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.425, 0.024), woodDarkMat);
+    const deskFrame = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.465, 0.024), woodDarkMat);
     musicDesk.add(deskFrame);
-    const sheetMat = new THREE.MeshBasicMaterial({ color: 0xfbf5e8, side: THREE.FrontSide });
-    const sheetFront = new THREE.Mesh(new THREE.PlaneGeometry(0.90, 0.37), sheetMat);
+    // Use pure white tint + toneMapped:false + negative mipmap LOD bias (-0.75) so CJK sheet typography
+    // stays razor-crisp on oblique 3D angles instead of over-blurring into Mip 3 (128×64).
+    const sheetMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      toneMapped: false,
+      side: THREE.FrontSide,
+    });
+    sheetMat.customProgramCacheKey = () => 'kurocat-piano-sheet-sharp-v1';
+    sheetMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+          vec4 sampledDiffuseColor = texture2D( map, vMapUv, -0.75 );
+          diffuseColor *= sampledDiffuseColor;
+        #endif`,
+      );
+    };
+    const sheetFront = new THREE.Mesh(new THREE.PlaneGeometry(SHEET_PLANE_W, SHEET_PLANE_H), sheetMat);
     sheetFront.position.z = 0.015;
     sheetFront.visible = false;
     musicDesk.add(sheetFront);
     this.sheetMat = sheetMat;
     this.sheetFront = sheetFront;
     const deskLip = new THREE.Mesh(new THREE.BoxGeometry(1.00, 0.026, 0.058), brassMat);
-    deskLip.position.set(0, -0.21, 0.022);
+    deskLip.position.set(0, -0.23, 0.022);
     musicDesk.add(deskLip);
     this.musicDesk = musicDesk;
     this.root.add(musicDesk);
@@ -2795,7 +2905,7 @@ export class PianoStage3D {
     if (this.musicDesk.visible) {
       this.musicDesk.position.set(
         -0.11,
-        mix(CASE_TOP_Y - 0.02, CASE_TOP_Y + 0.205, d),
+        mix(CASE_TOP_Y - 0.02, CASE_TOP_Y + 0.222, d),
         mix(KEY_REAR_Z + 0.16, KEY_REAR_Z + 0.12, d),
       );
       this.musicDesk.rotation.set(mix(1.48, 0.24, d), Math.PI, 0);
@@ -2897,7 +3007,7 @@ export class PianoStage3D {
     window.addEventListener('blur', this.onWindowBlur);
   }
 
-  public stop(): void {
+  public stop(handoffToExclusive = false): void {
     if (!this.active) return;
     this.active = false;
     this.unloadSheetMusic();
@@ -2916,8 +3026,10 @@ export class PianoStage3D {
     this.cravatRoot.visible = false;
     for (const c of this.whiteTieCuffs) c.group.visible = false;
     for (const s of this.whiteTuxSleeves) s.group.visible = false;
-    this.intern.desk.deskGroup.visible = true;
-    this.intern.desk.deskGroup.position.y = 0;
+    if (!handoffToExclusive) {
+      this.intern.desk.deskGroup.visible = true;
+      this.intern.desk.deskGroup.position.y = 0;
+    }
     this.intern.catRoot.position.copy(this.intern.homePos);
 
     this.intern.camAnchor.copy(this.savedCamAnchor);
@@ -2925,7 +3037,9 @@ export class PianoStage3D {
     this.intern.orbitElevTarget = this.savedOrbitEl;
     this.intern.renderScale = this.savedRenderScale;
     this.intern.lastCamKey = '';
-    this.intern.wakeRendering?.();
+    if (!handoffToExclusive) {
+      this.intern.wakeRendering?.();
+    }
 
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('mousedown', this.onMouseDownFallback);
@@ -3155,8 +3269,8 @@ export class PianoStage3D {
   private ensureSheetMusicLoaded(): void {
     if (this.sheetCanvas && this.sheetTex) return;
     const sheetCanvas = document.createElement('canvas');
-    sheetCanvas.width = 1024;
-    sheetCanvas.height = 512;
+    sheetCanvas.width = SHEET_CANVAS_W;
+    sheetCanvas.height = SHEET_CANVAS_H;
     const sheetTex = new THREE.CanvasTexture(sheetCanvas);
     sheetTex.colorSpace = THREE.SRGBColorSpace;
     sheetTex.anisotropy = Math.max(8, Math.min(16, this.sheetMaxAniso || 16));
@@ -3212,10 +3326,11 @@ export class PianoStage3D {
     const stepIdx = Math.max(0, this.perf.stepIndex);
     const phraseIdx = Math.floor(stepIdx / SHEET_NOTES_PER_SPREAD);
     const activeSlotIdx = this.perf.mode === 'free' ? -1 : stepIdx % SHEET_NOTES_PER_SPREAD;
-    const key = `${this.perf.activePieceKey}|${piece.title}|${piece.steps.length}|${phraseIdx}|${activeSlotIdx}`;
+    const loc = resolvePianoLocale();
+    const key = `${loc}|${this.perf.activePieceKey}|${piece.title}|${piece.steps.length}|${phraseIdx}|${activeSlotIdx}`;
     if (key === this.lastSheetRenderKey) return;
     this.lastSheetRenderKey = key;
-    renderLiveSheetMusicCanvas(this.sheetCanvas, piece, phraseIdx, activeSlotIdx);
+    renderLiveSheetMusicCanvas(this.sheetCanvas, piece, phraseIdx, activeSlotIdx, this.perf.activePieceKey, loc);
     this.sheetTex.needsUpdate = true;
   }
 

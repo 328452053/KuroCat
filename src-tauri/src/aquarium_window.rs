@@ -384,7 +384,10 @@ pub async fn open_aquarium_window(app: AppHandle) -> Result<AquariumDockInfo, St
             }
             #[cfg(target_os = "linux")]
             {
-                let _ = crate::linux_webview::configure_transparent_webview(&created);
+                let _ = crate::linux_webview::configure_transparent_webview(
+                    &created,
+                    std::sync::Arc::new(AtomicBool::new(false)),
+                );
                 crate::linux_webview::apply_low_memory(&created);
             }
 

@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SUPPORTED_SKILL_API_VERSION: u32 = 1;
-const MAX_SKILL_PACK_BYTES: usize = 512 * 1024;
-const MAX_SKILL_STORAGE_BYTES: usize = 64 * 1024;
+pub const SUPPORTED_SKILL_API_VERSION: u32 = 2;
+const MAX_SKILL_PACK_BYTES: usize = 2 * 1024 * 1024;
+const MAX_SKILL_STORAGE_BYTES: usize = 512 * 1024;
+const MAX_REMINDERS_PER_SKILL: usize = 8;
 
 /// Multi-source skill registry & package mirrors:
 /// 1. Official kurocat.org (Cloudflare edge cached)
@@ -30,9 +31,40 @@ const ALLOWED_PERMISSIONS: &[&str] = &[
     "pet.snapshot",
     "pet.meta",
     "pet.memory",
+    "pet.react",
     "storage.local",
     "image.export",
     "pet.reminder",
+    "system.status",
+    "file.local",
+];
+
+const ALLOWED_PET_REACTIONS: &[&str] = &[
+    "happy",
+    "cheer",
+    "wave",
+    "curious",
+    "doze",
+    "yawn",
+    "stretch",
+    "groom",
+    "knead",
+    "slow_blink",
+    "chin_scratch",
+    "tail_pat",
+    "purr",
+    "wake",
+];
+
+const ALLOWED_PET_SFX: &[&str] = &[
+    "chime",
+    "notice",
+    "alert",
+    "sneeze",
+    "meow",
+    "purr",
+    "land",
+    "click",
 ];
 
 const SKILL_UPDATE_CACHE_TTL_SECS: u64 = 30 * 60;
@@ -624,9 +656,12 @@ fn save_installed_index_unlocked(idx: &InstalledIndex) -> Result<(), String> {
 fn has_enabled_activity_skill(idx: &InstalledIndex) -> bool {
     idx.skills.iter().any(|s| {
         s.enabled
-            && s.permissions
-                .iter()
-                .any(|p| p == "activity.daily_stats")
+            && s.permissions.iter().any(|p| {
+                matches!(
+                    p.as_str(),
+                    "activity.daily_stats" | "pet.reminder" | "system.status"
+                )
+            })
     })
 }
 
@@ -714,7 +749,7 @@ fn verify_and_parse_pack(
     entry: &SkillRegistryEntry,
 ) -> Result<SkillPackage, String> {
     if raw_pack.len() > MAX_SKILL_PACK_BYTES {
-        return Err("技能包超过 512 KB 安全体积限制".to_string());
+        return Err("技能包超过 2 MB 安全体积限制".to_string());
     }
     let actual_sha = crate::updater::sha256_hex(raw_pack.as_bytes());
     let expected_sha = entry.pack_sha256.trim().to_ascii_lowercase();
@@ -1185,6 +1220,7 @@ pub fn uninstall_skill(skill_id: &str) -> Result<Vec<InstalledSkillMeta>, String
     save_installed_index_unlocked(&idx)?;
     let _ = fs::remove_file(pack_file_path(&clean));
     let _ = fs::remove_file(storage_file_path(&clean));
+    remove_all_reminders_for_skill_unlocked(&clean);
     crate::activity_stats::set_tracking_enabled(
         has_enabled_activity_skill(&idx) || crate::companion_memory::wants_activity_tracking(),
     );
@@ -1258,9 +1294,789 @@ pub fn set_skill_storage(
     }
     let bytes = serde_json::to_vec(&map).map_err(|e| format!("序列化技能配置失败: {e}"))?;
     if bytes.len() > MAX_SKILL_STORAGE_BYTES {
-        return Err("技能本地存储超出 64 KB 上限".to_string());
+        return Err("技能本地存储超出 512 KB 上限".to_string());
     }
     write_file_atomic(&path, &bytes)
+}
+
+pub fn list_skill_storage_keys(skill_id: &str) -> Result<Vec<String>, String> {
+    let clean = sanitize_skill_id(skill_id);
+    if clean.is_empty() {
+        return Err("无效的技能 ID".to_string());
+    }
+    let _guard = skills_lock()
+        .lock()
+        .map_err(|_| "Skills lock poisoned".to_string())?;
+    let path = storage_file_path(&clean);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Ok(Vec::new());
+    };
+    let map: BTreeMap<String, serde_json::Value> = serde_json::from_str(&raw).unwrap_or_default();
+    Ok(map.into_keys().collect())
+}
+
+/// Atomically increments/decrements a numeric key inside a skill's isolated local storage
+/// for host-managed Skill Dock quick actions (e.g. "+1 cup of water") even while the skill
+/// window is closed.
+pub fn step_skill_storage_counter(
+    skill_id: &str,
+    key: &str,
+    delta: i64,
+    min_val: i64,
+    max_val: i64,
+) -> Result<i64, String> {
+    let clean = sanitize_skill_id(skill_id);
+    let clean_key = key.trim();
+    if clean.is_empty() || clean_key.is_empty() || clean_key.len() > 64 {
+        return Err("无效的计数器参数".to_string());
+    }
+    let lo = min_val.min(max_val);
+    let hi = min_val.max(max_val);
+    let _guard = skills_lock()
+        .lock()
+        .map_err(|_| "Skills lock poisoned".to_string())?;
+    let path = storage_file_path(&clean);
+    let mut map: BTreeMap<String, serde_json::Value> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let cur = map
+        .get(clean_key)
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f.round() as i64)))
+        .unwrap_or(0);
+    let next = cur.saturating_add(delta).clamp(lo, hi);
+    map.insert(clean_key.to_string(), serde_json::json!(next));
+    let bytes = serde_json::to_vec(&map).map_err(|e| format!("序列化技能配置失败: {e}"))?;
+    if bytes.len() > MAX_SKILL_STORAGE_BYTES {
+        return Err("技能本地存储超出 512 KB 上限".to_string());
+    }
+    write_file_atomic(&path, &bytes)?;
+    Ok(next)
+}
+
+// =============================================================================
+// Skill API v2: Desensitized System Status (`system.status`)
+// =============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillBatteryInfo {
+    pub percent: u8,
+    pub charging: bool,
+    pub on_ac_power: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillSystemStatus {
+    pub game_active: bool,
+    pub heavy_gpu_active: bool,
+    pub tablet_active: bool,
+    pub gamepad_active: bool,
+    pub idle_secs: u64,
+    pub battery: Option<SkillBatteryInfo>,
+    pub local_hour: u8,
+    pub local_minute: u8,
+    pub weekday: u8,
+    pub platform: &'static str,
+}
+
+#[cfg(windows)]
+fn read_os_battery_info() -> Option<SkillBatteryInfo> {
+    #[repr(C)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+    }
+    let mut sps = SystemPowerStatus {
+        ac_line_status: 255,
+        battery_flag: 255,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: u32::MAX,
+        battery_full_life_time: u32::MAX,
+    };
+    let ok = unsafe { GetSystemPowerStatus(&mut sps) };
+    if ok == 0 {
+        return None;
+    }
+    // 128 = No system battery (desktop PC), 255 = Unknown status
+    if (sps.battery_flag & 128) != 0 || sps.battery_flag == 255 || sps.battery_life_percent > 100 {
+        return None;
+    }
+    Some(SkillBatteryInfo {
+        percent: sps.battery_life_percent,
+        charging: (sps.battery_flag & 8) != 0,
+        on_ac_power: sps.ac_line_status == 1,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn read_os_battery_info() -> Option<SkillBatteryInfo> {
+    use std::process::Command;
+    static CACHE: OnceLock<Mutex<(u64, Option<SkillBatteryInfo>)>> = OnceLock::new();
+    let now = now_unix_secs();
+    let lock = CACHE.get_or_init(|| Mutex::new((0, None)));
+    if let Ok(guard) = lock.lock() {
+        if guard.0 > 0 && now.saturating_sub(guard.0) < 20 {
+            return guard.1.clone();
+        }
+    }
+    let parsed = Command::new("pmset")
+        .args(["-g", "batt"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            let text = String::from_utf8_lossy(&o.stdout);
+            let on_ac_power = text.contains("AC Power");
+            let line = text.lines().find(|l| l.contains('%'))?;
+            let pct_idx = line.find('%')?;
+            let digits: String = line[..pct_idx]
+                .chars()
+                .rev()
+                .take_while(|c| c.is_ascii_digit())
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            let percent = digits.parse::<u8>().ok()?.min(100);
+            let lower = line.to_ascii_lowercase();
+            let charging = lower.contains("charging") && !lower.contains("discharging");
+            Some(SkillBatteryInfo {
+                percent,
+                charging,
+                on_ac_power,
+            })
+        });
+    if let Ok(mut guard) = lock.lock() {
+        *guard = (now, parsed.clone());
+    }
+    parsed
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+fn read_os_battery_info() -> Option<SkillBatteryInfo> {
+    let entries = fs::read_dir("/sys/class/power_supply").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if !name_str.starts_with("BAT") {
+            continue;
+        }
+        let dir = entry.path();
+        let cap_raw = fs::read_to_string(dir.join("capacity")).ok()?;
+        let percent = cap_raw.trim().parse::<u8>().ok()?.min(100);
+        let status = fs::read_to_string(dir.join("status"))
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let charging = status == "charging";
+        let on_ac_power = charging || status == "full" || status == "not charging";
+        return Some(SkillBatteryInfo {
+            percent,
+            charging,
+            on_ac_power,
+        });
+    }
+    None
+}
+
+pub fn get_skill_system_status() -> SkillSystemStatus {
+    let clock = crate::activity_stats::now_local_clock();
+    #[cfg(windows)]
+    let idle_secs = crate::input_hook::windows_idle_ms()
+        .map(|ms| (ms / 1000) as u64)
+        .unwrap_or_else(|| crate::activity_stats::get_live_activity_state().idle_secs);
+    #[cfg(not(windows))]
+    let idle_secs = crate::activity_stats::get_live_activity_state().idle_secs;
+
+    SkillSystemStatus {
+        game_active: crate::game_detect::is_game_active(),
+        heavy_gpu_active: crate::game_detect::is_heavy_gpu_app_active(),
+        tablet_active: crate::game_detect::is_tablet_active(),
+        gamepad_active: crate::gamepad::is_gamepad_active(),
+        idle_secs,
+        battery: read_os_battery_info(),
+        local_hour: clock.hour as u8,
+        local_minute: clock.minute as u8,
+        weekday: clock.weekday,
+        platform: current_platform_name(),
+    }
+}
+
+// =============================================================================
+// Skill API v2: Host-Managed Background Reminders (`pet.reminder`)
+// =============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillReminderInput {
+    pub id: String,
+    /// One of: "interval" | "daily" | "focus_streak" | "idle"
+    pub kind: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub interval_minutes: Option<u32>,
+    #[serde(default)]
+    pub time: Option<String>,
+    #[serde(default)]
+    pub weekdays: Vec<u8>,
+    #[serde(default)]
+    pub threshold_minutes: Option<u32>,
+    #[serde(default)]
+    pub quiet_start: Option<String>,
+    #[serde(default)]
+    pub quiet_end: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub sub: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub accent: Option<String>,
+    #[serde(default)]
+    pub action_label: Option<String>,
+    #[serde(default)]
+    pub ttl_ms: Option<u32>,
+    #[serde(default)]
+    pub reaction: Option<String>,
+    #[serde(default)]
+    pub sfx: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillReminderRule {
+    pub skill_id: String,
+    pub id: String,
+    pub kind: String,
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weekdays: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet_end: Option<String>,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    pub icon: String,
+    pub accent: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_label: Option<String>,
+    pub ttl_ms: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sfx: Option<String>,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub last_fired_at: u64,
+    #[serde(default)]
+    pub last_fired_date: Option<String>,
+    #[serde(default = "default_true")]
+    pub armed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillReminderDue {
+    pub skill_id: String,
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub sub: String,
+    pub icon: String,
+    pub accent: String,
+    pub action_label: String,
+    pub ttl_ms: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sfx: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct ReminderStore {
+    #[serde(default = "default_api_v1")]
+    schema_version: u32,
+    #[serde(default)]
+    rules: Vec<SkillReminderRule>,
+}
+
+fn reminders_file_path() -> PathBuf {
+    skills_root_dir().join("reminders.json")
+}
+
+fn load_reminders_unlocked() -> ReminderStore {
+    let path = reminders_file_path();
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return ReminderStore::default();
+    };
+    serde_json::from_str::<ReminderStore>(&raw).unwrap_or_default()
+}
+
+fn save_reminders_unlocked(store: &ReminderStore) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(store).map_err(|e| format!("序列化技能提醒失败: {e}"))?;
+    write_file_atomic(&reminders_file_path(), &bytes)
+}
+
+fn remove_all_reminders_for_skill_unlocked(skill_id: &str) {
+    let mut store = load_reminders_unlocked();
+    let before = store.rules.len();
+    store.rules.retain(|r| r.skill_id != skill_id);
+    if store.rules.len() != before {
+        let _ = save_reminders_unlocked(&store);
+    }
+}
+
+fn sanitize_rule_id(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(48));
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+            out.push(ch.to_ascii_lowercase());
+            if out.len() >= 48 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn clamp_clean_text(raw: &str, max_chars: usize) -> String {
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(max_chars)
+        .collect()
+}
+
+fn parse_hhmm_to_mins(hhmm: &str) -> Option<u32> {
+    let norm = crate::activity_stats::normalize_hhmm(hhmm)?;
+    let mut it = norm.split(':');
+    let h = it.next()?.parse::<u32>().ok()?;
+    let m = it.next()?.parse::<u32>().ok()?;
+    Some(h * 60 + m)
+}
+
+pub fn is_in_quiet_hours(now_mins: u32, start: Option<&str>, end: Option<&str>) -> bool {
+    let (Some(s), Some(e)) = (start.and_then(parse_hhmm_to_mins), end.and_then(parse_hhmm_to_mins)) else {
+        return false;
+    };
+    if s == e {
+        return false;
+    }
+    if s < e {
+        now_mins >= s && now_mins < e
+    } else {
+        // Overnight window (e.g. 22:00 -> 08:00)
+        now_mins >= s || now_mins < e
+    }
+}
+
+pub fn upsert_skill_reminder(
+    skill_id: &str,
+    input: SkillReminderInput,
+) -> Result<SkillReminderRule, String> {
+    let clean_skill = sanitize_skill_id(skill_id);
+    let clean_id = sanitize_rule_id(&input.id);
+    if clean_skill.is_empty() || clean_id.is_empty() {
+        return Err("无效的提醒 ID".to_string());
+    }
+    let kind = input.kind.trim().to_ascii_lowercase();
+    if !matches!(kind.as_str(), "interval" | "daily" | "focus_streak" | "idle") {
+        return Err("不支持的提醒类型（仅支持 interval / daily / focus_streak / idle）".to_string());
+    }
+    let title = clamp_clean_text(&input.title, 72);
+    if title.is_empty() {
+        return Err("提醒标题不能为空".to_string());
+    }
+
+    let interval_minutes = if kind == "interval" {
+        let mins = input.interval_minutes.unwrap_or(0);
+        if !(1..=1440).contains(&mins) {
+            return Err("间隔提醒需在 1–1440 分钟之间".to_string());
+        }
+        Some(mins)
+    } else {
+        None
+    };
+
+    let time = if kind == "daily" {
+        let raw_t = input.time.as_deref().unwrap_or("");
+        let Some(norm) = crate::activity_stats::normalize_hhmm(raw_t) else {
+            return Err("每日定时提醒需提供 HH:MM 格式时间".to_string());
+        };
+        Some(norm)
+    } else {
+        None
+    };
+
+    let mut weekdays: Vec<u8> = input
+        .weekdays
+        .into_iter()
+        .filter(|&d| (1..=7).contains(&d))
+        .collect();
+    weekdays.sort_unstable();
+    weekdays.dedup();
+
+    let threshold_minutes = match kind.as_str() {
+        "focus_streak" => {
+            let mins = input.threshold_minutes.unwrap_or(0);
+            if !(5..=480).contains(&mins) {
+                return Err("连续专注提醒需在 5–480 分钟之间".to_string());
+            }
+            Some(mins)
+        }
+        "idle" => {
+            let mins = input.threshold_minutes.unwrap_or(0);
+            if !(2..=240).contains(&mins) {
+                return Err("空闲发呆提醒需在 2–240 分钟之间".to_string());
+            }
+            Some(mins)
+        }
+        _ => None,
+    };
+
+    let quiet_start = input
+        .quiet_start
+        .as_deref()
+        .and_then(crate::activity_stats::normalize_hhmm);
+    let quiet_end = input
+        .quiet_end
+        .as_deref()
+        .and_then(crate::activity_stats::normalize_hhmm);
+    let (quiet_start, quiet_end) = match (quiet_start, quiet_end) {
+        (Some(s), Some(e)) => (Some(s), Some(e)),
+        _ => (None, None),
+    };
+
+    let sub = input
+        .sub
+        .as_deref()
+        .map(|s| clamp_clean_text(s, 84))
+        .filter(|s| !s.is_empty());
+    let icon = input
+        .icon
+        .as_deref()
+        .map(|s| s.trim().chars().take(6).collect::<String>())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "✨".to_string());
+    let accent = match input.accent.as_deref().unwrap_or("violet") {
+        a @ ("violet" | "sky" | "amber" | "lime" | "rose") => a.to_string(),
+        _ => "violet".to_string(),
+    };
+    let action_label = input
+        .action_label
+        .as_deref()
+        .map(|s| clamp_clean_text(s, 18))
+        .filter(|s| !s.is_empty());
+    let ttl_ms = input.ttl_ms.unwrap_or(14_000).clamp(2_500, 60_000);
+    let reaction = input
+        .reaction
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| ALLOWED_PET_REACTIONS.contains(&s.as_str()));
+    let sfx = input
+        .sfx
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| ALLOWED_PET_SFX.contains(&s.as_str()));
+
+    let _guard = skills_lock()
+        .lock()
+        .map_err(|_| "Skills lock poisoned".to_string())?;
+    let mut store = load_reminders_unlocked();
+    let now = now_unix_secs();
+
+    if let Some(existing) = store
+        .rules
+        .iter_mut()
+        .find(|r| r.skill_id == clean_skill && r.id == clean_id)
+    {
+        let schedule_changed = existing.kind != kind
+            || existing.interval_minutes != interval_minutes
+            || existing.time != time
+            || existing.threshold_minutes != threshold_minutes;
+        existing.kind = kind;
+        existing.enabled = input.enabled;
+        existing.interval_minutes = interval_minutes;
+        existing.time = time;
+        existing.weekdays = weekdays;
+        existing.threshold_minutes = threshold_minutes;
+        existing.quiet_start = quiet_start;
+        existing.quiet_end = quiet_end;
+        existing.title = title;
+        existing.sub = sub;
+        existing.icon = icon;
+        existing.accent = accent;
+        existing.action_label = action_label;
+        existing.ttl_ms = ttl_ms;
+        existing.reaction = reaction;
+        existing.sfx = sfx;
+        if schedule_changed {
+            existing.last_fired_at = now;
+            existing.last_fired_date = None;
+            existing.armed = true;
+        }
+        let cloned = existing.clone();
+        save_reminders_unlocked(&store)?;
+        return Ok(cloned);
+    }
+
+    let count_for_skill = store.rules.iter().filter(|r| r.skill_id == clean_skill).count();
+    if count_for_skill >= MAX_REMINDERS_PER_SKILL {
+        return Err(format!("每个技能最多注册 {} 条后台提醒", MAX_REMINDERS_PER_SKILL));
+    }
+
+    let rule = SkillReminderRule {
+        skill_id: clean_skill,
+        id: clean_id,
+        kind,
+        enabled: input.enabled,
+        interval_minutes,
+        time,
+        weekdays,
+        threshold_minutes,
+        quiet_start,
+        quiet_end,
+        title,
+        sub,
+        icon,
+        accent,
+        action_label,
+        ttl_ms,
+        reaction,
+        sfx,
+        created_at: now,
+        last_fired_at: now,
+        last_fired_date: None,
+        armed: true,
+    };
+    store.rules.push(rule.clone());
+    save_reminders_unlocked(&store)?;
+    Ok(rule)
+}
+
+pub fn list_skill_reminders(skill_id: &str) -> Result<Vec<SkillReminderRule>, String> {
+    let clean = sanitize_skill_id(skill_id);
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let _guard = skills_lock()
+        .lock()
+        .map_err(|_| "Skills lock poisoned".to_string())?;
+    let store = load_reminders_unlocked();
+    Ok(store
+        .rules
+        .into_iter()
+        .filter(|r| r.skill_id == clean)
+        .collect())
+}
+
+pub fn remove_skill_reminder(skill_id: &str, rule_id: &str) -> Result<(), String> {
+    let clean_skill = sanitize_skill_id(skill_id);
+    let clean_id = sanitize_rule_id(rule_id);
+    let _guard = skills_lock()
+        .lock()
+        .map_err(|_| "Skills lock poisoned".to_string())?;
+    let mut store = load_reminders_unlocked();
+    let before = store.rules.len();
+    store
+        .rules
+        .retain(|r| !(r.skill_id == clean_skill && r.id == clean_id));
+    if store.rules.len() != before {
+        save_reminders_unlocked(&store)?;
+    }
+    Ok(())
+}
+
+pub fn clear_skill_reminders(skill_id: &str) -> Result<(), String> {
+    let clean_skill = sanitize_skill_id(skill_id);
+    let _guard = skills_lock()
+        .lock()
+        .map_err(|_| "Skills lock poisoned".to_string())?;
+    remove_all_reminders_for_skill_unlocked(&clean_skill);
+    Ok(())
+}
+
+fn evaluate_reminder_due(
+    rule: &mut SkillReminderRule,
+    clock: crate::activity_stats::LocalClock,
+    now_secs: u64,
+    active_session_secs: u64,
+    idle_secs: u64,
+) -> bool {
+    if !rule.enabled {
+        return false;
+    }
+    let now_mins = clock.minutes_of_day();
+    let in_quiet = is_in_quiet_hours(now_mins, rule.quiet_start.as_deref(), rule.quiet_end.as_deref());
+
+    match rule.kind.as_str() {
+        "interval" => {
+            if in_quiet {
+                return false;
+            }
+            let interval_secs = (rule.interval_minutes.unwrap_or(60) as u64).max(1) * 60;
+            let anchor = if rule.last_fired_at > 0 {
+                rule.last_fired_at
+            } else {
+                rule.created_at
+            };
+            if now_secs.saturating_sub(anchor) >= interval_secs {
+                rule.last_fired_at = now_secs;
+                return true;
+            }
+            false
+        }
+        "daily" => {
+            if in_quiet {
+                return false;
+            }
+            if !rule.weekdays.is_empty() && !rule.weekdays.contains(&clock.weekday) {
+                return false;
+            }
+            let Some(target_mins) = rule.time.as_deref().and_then(parse_hhmm_to_mins) else {
+                return false;
+            };
+            let today = clock.date_iso();
+            if rule.last_fired_date.as_deref() == Some(today.as_str()) {
+                return false;
+            }
+            // Trigger within a 15-minute window after target HH:MM so waking up hours later doesn't spam stale alerts
+            if now_mins >= target_mins && now_mins <= target_mins.saturating_add(15) {
+                rule.last_fired_date = Some(today);
+                rule.last_fired_at = now_secs;
+                return true;
+            }
+            false
+        }
+        "focus_streak" => {
+            let threshold_secs = (rule.threshold_minutes.unwrap_or(45) as u64).max(5) * 60;
+            if active_session_secs < 60 {
+                // User took a genuine break -> re-arm for the next focus streak
+                rule.armed = true;
+                return false;
+            }
+            if in_quiet || !rule.armed {
+                return false;
+            }
+            if active_session_secs >= threshold_secs {
+                rule.armed = false;
+                rule.last_fired_at = now_secs;
+                return true;
+            }
+            false
+        }
+        "idle" => {
+            let threshold_secs = (rule.threshold_minutes.unwrap_or(10) as u64).max(2) * 60;
+            if idle_secs < 30 {
+                // User became active again -> re-arm
+                rule.armed = true;
+                return false;
+            }
+            if in_quiet || !rule.armed {
+                return false;
+            }
+            if idle_secs >= threshold_secs {
+                rule.armed = false;
+                rule.last_fired_at = now_secs;
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+pub fn poll_due_custom_reminders() -> Vec<SkillReminderDue> {
+    let _guard = match skills_lock().lock() {
+        Ok(g) => g,
+        Err(_) => return Vec::new(),
+    };
+    let mut store = load_reminders_unlocked();
+    if store.rules.is_empty() {
+        return Vec::new();
+    }
+    let idx = load_installed_index_unlocked();
+    let enabled_reminder_skills: std::collections::HashSet<&str> = idx
+        .skills
+        .iter()
+        .filter(|s| s.enabled && s.permissions.iter().any(|p| p == "pet.reminder"))
+        .map(|s| s.id.as_str())
+        .collect();
+    if enabled_reminder_skills.is_empty() {
+        return Vec::new();
+    }
+
+    let clock = crate::activity_stats::now_local_clock();
+    let now_secs = now_unix_secs();
+    let live = crate::activity_stats::get_live_activity_state();
+    #[cfg(windows)]
+    let idle_secs = crate::input_hook::windows_idle_ms()
+        .map(|ms| (ms / 1000) as u64)
+        .unwrap_or(live.idle_secs);
+    #[cfg(not(windows))]
+    let idle_secs = live.idle_secs;
+
+    let mut due_out = Vec::new();
+    let mut dirty = false;
+    for rule in &mut store.rules {
+        if !enabled_reminder_skills.contains(rule.skill_id.as_str()) {
+            continue;
+        }
+        let prev_armed = rule.armed;
+        let prev_fired = rule.last_fired_at;
+        let fired = evaluate_reminder_due(
+            rule,
+            clock,
+            now_secs,
+            live.active_session_secs,
+            idle_secs,
+        );
+        if rule.armed != prev_armed || rule.last_fired_at != prev_fired {
+            dirty = true;
+        }
+        if fired {
+            due_out.push(SkillReminderDue {
+                skill_id: rule.skill_id.clone(),
+                id: rule.id.clone(),
+                kind: rule.kind.clone(),
+                title: rule.title.clone(),
+                sub: rule.sub.clone().unwrap_or_default(),
+                icon: rule.icon.clone(),
+                accent: rule.accent.clone(),
+                action_label: rule.action_label.clone().unwrap_or_default(),
+                ttl_ms: rule.ttl_ms,
+                reaction: rule.reaction.clone(),
+                sfx: rule.sfx.clone(),
+            });
+        }
+    }
+    if dirty {
+        let _ = save_reminders_unlocked(&store);
+    }
+    due_out
 }
 
 #[cfg(test)]
@@ -1314,12 +2130,95 @@ mod tests {
         assert!(validate_entry_compatibility(&entry, "5.2.3").is_ok());
         assert!(validate_entry_compatibility(&entry, "5.2.2").is_err());
 
+        // API v2 is supported alongside v1, while future v3 is cleanly rejected
         entry.api_version = 2;
+        assert!(validate_entry_compatibility(&entry, "5.3.0").is_ok());
+        entry.api_version = 3;
         assert!(validate_entry_compatibility(&entry, "5.3.0").is_err());
         entry.api_version = 1;
 
+        entry.permissions.push("pet.react".to_string());
+        entry.permissions.push("system.status".to_string());
+        entry.permissions.push("file.local".to_string());
+        assert!(validate_entry_compatibility(&entry, "5.3.0").is_ok());
+
         entry.permissions.push("system.shell".to_string());
         assert!(validate_entry_compatibility(&entry, "5.3.0").is_err());
+    }
+
+    #[test]
+    fn quiet_hours_and_custom_reminder_evaluator_cover_all_trigger_kinds() {
+        assert!(is_in_quiet_hours(23 * 60 + 30, Some("22:00"), Some("08:00")));
+        assert!(is_in_quiet_hours(7 * 60 + 15, Some("22:00"), Some("08:00")));
+        assert!(!is_in_quiet_hours(10 * 60, Some("22:00"), Some("08:00")));
+        assert!(is_in_quiet_hours(13 * 60, Some("12:00"), Some("14:00")));
+        assert!(!is_in_quiet_hours(15 * 60, Some("12:00"), Some("14:00")));
+
+        let clock = crate::activity_stats::LocalClock {
+            year: 2026,
+            month: 12,
+            day: 15,
+            hour: 10,
+            minute: 30,
+            weekday: 2,
+        };
+
+        // 1) Interval reminder fires once elapsed >= interval and respects quiet hours
+        let mut interval_rule = SkillReminderRule {
+            skill_id: "water".to_string(),
+            id: "hydrate".to_string(),
+            kind: "interval".to_string(),
+            enabled: true,
+            interval_minutes: Some(30),
+            time: None,
+            weekdays: vec![],
+            threshold_minutes: None,
+            quiet_start: Some("22:00".to_string()),
+            quiet_end: Some("08:00".to_string()),
+            title: "喝口水吧".to_string(),
+            sub: None,
+            icon: "💧".to_string(),
+            accent: "sky".to_string(),
+            action_label: None,
+            ttl_ms: 12_000,
+            reaction: Some("wave".to_string()),
+            sfx: Some("chime".to_string()),
+            created_at: 1_000,
+            last_fired_at: 1_000,
+            last_fired_date: None,
+            armed: true,
+        };
+        assert!(!evaluate_reminder_due(&mut interval_rule, clock, 2_799, 0, 0));
+        assert!(evaluate_reminder_due(&mut interval_rule, clock, 2_800, 0, 0));
+        assert!(!evaluate_reminder_due(&mut interval_rule, clock, 2_810, 0, 0));
+
+        // 2) Focus streak reminder fires once >= threshold and re-arms after break
+        let mut focus_rule = SkillReminderRule {
+            kind: "focus_streak".to_string(),
+            interval_minutes: None,
+            threshold_minutes: Some(45),
+            armed: true,
+            ..interval_rule.clone()
+        };
+        assert!(!evaluate_reminder_due(&mut focus_rule, clock, 5_000, 44 * 60, 0));
+        assert!(evaluate_reminder_due(&mut focus_rule, clock, 5_100, 45 * 60, 0));
+        assert!(!focus_rule.armed);
+        // Still focused -> does not double-fire
+        assert!(!evaluate_reminder_due(&mut focus_rule, clock, 5_200, 50 * 60, 0));
+        // Took a break (active_session_secs resets to 0) -> re-arms
+        assert!(!evaluate_reminder_due(&mut focus_rule, clock, 6_000, 0, 300));
+        assert!(focus_rule.armed);
+
+        // 3) Daily reminder fires once per day on matching weekday
+        let mut daily_rule = SkillReminderRule {
+            kind: "daily".to_string(),
+            interval_minutes: None,
+            time: Some("10:30".to_string()),
+            weekdays: vec![1, 2, 3, 4, 5],
+            ..interval_rule
+        };
+        assert!(evaluate_reminder_due(&mut daily_rule, clock, 7_000, 0, 0));
+        assert!(!evaluate_reminder_due(&mut daily_rule, clock, 7_060, 0, 0));
     }
 
     #[test]

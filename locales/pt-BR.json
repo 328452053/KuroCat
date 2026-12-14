@@ -152,9 +152,11 @@
     "opacity_reset_title": "Clique para voltar a 100%",
     "perf_lang_label": "Limite de FPS e idioma",
     "fps_auto": "Auto",
+    "fps_uncapped": "Máx",
     "fps_60": "60 FPS",
     "fps_eco": "30 FPS",
     "fps_auto_title": "60 FPS normal; reduz automaticamente para 30 FPS em jogos ou apps CAD/3D",
+    "fps_uncapped_title": "Segue a taxa nativa do monitor (120/144/240 Hz; sem redução automática)",
     "fps_60_title": "Sempre 60 FPS (desativa a redução automática em jogos ou CAD)",
     "fps_eco_title": "Sempre 30 FPS modo econômico",
     "lang_auto": "Automático",
@@ -223,6 +225,7 @@
     "tagmat_crimson": "Esmalte carmesim",
     "crown_label": "Coroa dourada",
     "santa_hat_label": "Gorro natalino",
+    "christmas_scarf_label": "Cachecol natalino",
     "gold_rod_label": "✨ Vara dourada",
     "gold_rod_tip": "Barra de captura maior para pescar mais fácil",
     "dafeiyu_fishing_note": "🐳 BigFish suporta pesca 2D (petiscos só para gatos)",
@@ -358,7 +361,17 @@
     "skill_check_failed": "Falha ao verificar atualizações de habilidades",
     "skill_update_ok": "«{name}» atualizado para v{ver}",
     "skill_update_all_ok": "{count} habilidade(s) atualizada(s)",
-    "skill_update_failed": "Falha ao atualizar habilidade: {err}"
+    "skill_update_failed": "Falha ao atualizar habilidade: {err}",
+    "desktop_hud_short": "Botões",
+    "desktop_hud_title": "Controla os botões flutuantes do Aquário, Pesca, Cat Café e Piano (ao passar o mouse por padrão)",
+    "desktop_hud_auto": "Passar",
+    "desktop_hud_auto_title": "Oculta os botões quando ocioso e exibe ao passar o mouse",
+    "desktop_hud_always": "Sempre",
+    "desktop_hud_always_title": "Mantém todos os botões flutuantes sempre visíveis",
+    "desktop_hud_hidden": "Ocultar",
+    "desktop_hud_hidden_title": "Modo limpo: oculta todos os botões flutuantes (botão direito ou atalho para restaurar)",
+    "hud_hotkey_label": "Atalho dos botões",
+    "hud_hotkey_title": "Clique e pressione uma combinação para ocultar ou exibir botões (Esc cancela)"
   },
   "privacy": {
     "keys_hidden": "🔒 Senha · teclas ocultas",
@@ -401,7 +414,11 @@
     "btn_changelog": "Novidades ↗",
     "changelog_title": "Ver notas completas da versão",
     "btn_details": "Detalhes",
-    "btn_details_collapse": "Ocultar"
+    "btn_details_collapse": "Ocultar",
+    "desktop_hud_hidden_hk": "Botões ocultos · Pressione {hotkey} para restaurar",
+    "desktop_hud_hidden": "Botões ocultos · Botão direito para restaurar",
+    "desktop_hud_auto": "Botões: Mostrar ao passar",
+    "desktop_hud_always": "Botões: Mostrar sempre"
   },
   "tray": {
     "tooltip": "KuroCat",
@@ -449,6 +466,7 @@
     "scale_100": "100% (Padrão)",
     "scale_125": "125% (Grande)",
     "scale_150": "150% (Extra grande)",
+    "scale_200": "200% (Gigante)",
     "kb_menu": "Teclado e visão",
     "kb_65": "Teclado compacto 65%",
     "kb_98": "Teclado compacto 98 teclas",
@@ -466,6 +484,7 @@
     "lang_auto": "Seguir idioma do sistema",
     "fps_menu": "Limite de FPS",
     "fps_auto": "Auto 60 FPS (Eco jogos/CAD · Padrão)",
+    "fps_uncapped": "Sem limite (Taxa nativa · Sem eco auto)",
     "fps_60": "Sempre 60 FPS (Sem eco automático)",
     "fps_30": "30 FPS eco (Menos CPU/GPU)",
     "reset_pos": "Redefinir no canto inferior direito",
@@ -480,7 +499,11 @@
     "interact_menu": "Companhia",
     "system_menu": "Preferências",
     "quit": "Sair do KuroCat",
-    "feed_treat": "🐟 Dar petisco de gato"
+    "feed_treat": "🐟 Dar petisco de gato",
+    "desktop_hud_menu": "Botões na tela",
+    "desktop_hud_auto": "Mostrar ao passar (Recomendado)",
+    "desktop_hud_always": "Mostrar sempre",
+    "desktop_hud_hidden": "Ocultar todos"
   },
   "fishing": {
     "catch_drumstick_name": "Coxa crocante",
@@ -639,6 +662,7 @@
   },
   "knitting": {
     "unlock_bubble": "Enquanto você descansava, tricotei um gorro natalino sozinho!",
+    "scarf_unlock_bubble": "Enquanto você descansava, tricotei um cachecol natalino vermelho sozinho!",
     "close_title": "Fechar"
   },
   "agent": {

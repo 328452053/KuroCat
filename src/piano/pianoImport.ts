@@ -12,6 +12,8 @@ import {
   type KcScoreV2Json,
   type PianoScoreAudit,
 } from './pianoArranger';
+import { resolvePianoLocale } from './pianoPieceI18n';
+import { pt } from './pianoUiI18n';
 
 // =============================================================================
 // KuroCat Standalone Piano Score Importer & Exporter
@@ -116,6 +118,76 @@ export const AI_COMPOSER_PROMPT = `你现在是我的桌面宠物黑猫「KuroCa
 \`\`\`
 
 现在请教小猫学会：《请在这里替换成你想让小猫学的歌名，或写“一首 30 秒雨夜治愈钢琴小曲”》`;
+
+export const AGENT_AUTOTEACH_PROMPT_EN = `Please use KuroCat's built-in MCP server (http://127.0.0.1:27420/mcp) to teach my desktop pet cat a new piano piece.
+
+[Whenever I say "teach the cat to play <song name>", follow this fast workflow within 60 seconds]
+1. Direct MCP push (no extra handshake):
+   - If the KuroCat MCP tool is attached, call learn_piano_song directly; otherwise send a JSON-RPC 2.0 POST to http://127.0.0.1:27420/mcp (method="tools/call").
+2. Path A — Authentic .mid piano files for known songs (API fast lookup, timeout <= 8s per request):
+   - Prefer https://api.github.com (with a User-Agent header, Contents API returns Base64 directly; avoid flaky raw.githubusercontent.com):
+   - (1) Classical piano: check https://api.github.com/repos/cheriell/ClassicalPianoMIDI-dataset/git/trees/HEAD?recursive=1 or mfiles.co.uk.
+   - (2) C-Pop: check POP909 at https://api.github.com/repos/music-x-lab/POP909-Dataset/contents/POP909/index.xlsx then fetch .../contents/POP909/{id}/{id}.mid.
+   - (3) Other songs: search https://api.github.com/search/repositories?q=<song+or+composer>+piano+midi&sort=stars&per_page=8 or bitmidi.com.
+   - (4) Verify & push: confirm decoded bytes start with MThd and size > 500 bytes, then call learn_piano_song(midiBase64=... or midiPath=..., title="Clean Song Title", composer="Artist or Composer", playNow=true). Use clean display title & composer without .mid or technical suffixes.
+   - 60-second stop-loss: if no login-free .mid is found within 60s, stop and send me the download page link so I can drag-and-drop it into Piano Hall; do NOT fabricate a known song's melody from memory.
+3. Path B — Original / ambient pieces via kurocat-piano-v2 JSON:
+   - Only when I ask for an original/ambient composition or explicitly request an AI arrangement, call get_piano_score_schema and push scoreJson.
+4. Safety rules:
+   - Never open a browser to solve CAPTCHAs or stall on slow/403 sites.
+   - Never kill or restart the KuroCat process; if port 27420 is unreachable, just remind me to open KuroCat.
+
+Please teach my cat to play: <replace with the song title you want>`;
+
+export const AI_COMPOSER_PROMPT_EN = `You are the personal piano teacher for my desktop pet cat "KuroCat". Please arrange a piano piece (an original ambient piece or a classic whose exact melody you know well) following these rules:
+
+[Musical Guidelines]
+1. Stay faithful and melodic:
+   - Use the compact kurocat-piano-v2 schema (specify chords per bar + right-hand melody; KuroCat's built-in arranger generates the 88-key left-hand accompaniment and sustain automatically).
+   - For well-known pop songs, verify the real key, BPM, time signature, chords, and melody. If you are unsure of the exact melody, say so honestly (and suggest dragging a .mid file into KuroCat Piano Hall) and optionally include an original piece in a similar style.
+2. Musical structure:
+   - 16 to 32 bars with clear phrasing (intro / verse / chorus / outro). Total beats in each bar's "mel" must match timeSig (e.g. 4/4 = 4 beats, 3/4 = 3 beats).
+   - Mix 0.5 / 1 / 1.5 / 2 beats and "R" rests naturally; avoid robotic repetition of a single note.
+
+[Output Format]
+Output ONLY one valid \`\`\`json code block (no // comments or trailing commas):
+- style: "waltz" (3/4) | "ballad" (4/4) | "arpeggio" | "pop" | "musicbox"
+- Each bar has chord (or chords:["Ebm7","Ab7"]), mel ([["PitchOrR", beats], ...]), optional dyn ("pp"|"p"|"mp"|"mf"|"f"), rit (e.g. 1.15), bliss (true for expressive phrase endings)
+- Keep title and composer clean (they appear directly on the Piano Hall list and 9:16 result poster).
+
+Example:
+\`\`\`json
+{
+  "format": "kurocat-piano-v2",
+  "title": "Moonlit Window Waltz",
+  "composer": "KuroCat AI",
+  "bpm": 112,
+  "timeSig": "3/4",
+  "keySignature": "Db Major",
+  "style": "waltz",
+  "bars": [
+    { "chord": "Gbmaj7", "dyn": "p", "mel": [["Eb5", 0.5], ["F5", 0.5], ["Eb5", 0.5], ["F5", 0.5], ["Eb5", 0.5], ["F5", 0.5]] },
+    { "chord": "Gbmaj7", "mel": [["Ab5", 2], ["F5", 1]] },
+    { "chord": "Fm7", "mel": [["Eb5", 1.5], ["F5", 0.5], ["Eb5", 1]] },
+    { "chord": "Ebm7", "chords": ["Ebm7", "Ab7"], "mel": [["Db5", 1.5], ["C5", 1.5]] },
+    { "chord": "Dbmaj7", "dyn": "pp", "rit": 1.15, "bliss": true, "mel": [["Db5", 3]] }
+  ]
+}
+\`\`\`
+
+Now please compose / teach my cat: <replace with a song title or e.g. "a cozy 30-second rainy night piano piece">`;
+
+export function getAgentAutoteachPrompt(locale?: string | null): string {
+  const loc = resolvePianoLocale(locale);
+  if (loc === 'zh-CN' || loc === 'zh-TW') return AGENT_AUTOTEACH_PROMPT;
+  return AGENT_AUTOTEACH_PROMPT_EN;
+}
+
+export function getAiComposerPrompt(locale?: string | null): string {
+  const loc = resolvePianoLocale(locale);
+  if (loc === 'zh-CN' || loc === 'zh-TW') return AI_COMPOSER_PROMPT;
+  return AI_COMPOSER_PROMPT_EN;
+}
 
 // ---- Helpers ----
 
@@ -285,7 +357,8 @@ export function extractJsonBlock(rawText: string): string {
   return trimmed;
 }
 
-export function parseKcScoreJson(rawText: string, fallbackTitle = '自定义曲谱'): ImportedPianoPiece {
+export function parseKcScoreJson(rawText: string, fallbackTitle = pt('defaultCustomTitle')): ImportedPianoPiece {
+  const isZhLoc = resolvePianoLocale().startsWith('zh');
   const jsonStr = extractJsonBlock(rawText);
   let parsed: unknown;
   try {
@@ -294,11 +367,16 @@ export function parseKcScoreJson(rawText: string, fallbackTitle = '自定义曲�
     try {
       parsed = JSON.parse(stripJsonCommentsAndTrailingCommas(jsonStr));
     } catch {
-      throw new Error(`JSON 格式解析失败：${strictErr instanceof Error ? strictErr.message : String(strictErr)}`);
+      const msg = strictErr instanceof Error ? strictErr.message : String(strictErr);
+      throw new Error(isZhLoc ? `JSON 格式解析失败：${msg}` : `Invalid JSON score: ${msg}`);
     }
   }
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error('曲谱 JSON 必须是一个对象（支持 kurocat-piano-v2 的 bars 或 v1 的 steps）');
+    throw new Error(
+      isZhLoc
+        ? '曲谱 JSON 必须是一个对象（支持 kurocat-piano-v2 的 bars 或 v1 的 steps）'
+        : 'Score JSON must be an object (kurocat-piano-v2 "bars" or v1 "steps")',
+    );
   }
 
   // Auto-detect ultra-compact `kurocat-piano-v2` (chord + melody auto-accompaniment!)
@@ -329,7 +407,11 @@ export function parseKcScoreJson(rawText: string, fallbackTitle = '自定义曲�
 
   const obj = parsed as Partial<KcScoreJson>;
   if (!Array.isArray(obj.steps) || obj.steps.length === 0) {
-    throw new Error('曲谱缺少有效的 bars（v2 和弦旋律）或 steps（v1 音符）数组');
+    throw new Error(
+      isZhLoc
+        ? '曲谱缺少有效的 bars（v2 和弦旋律）或 steps（v1 音符）数组'
+        : 'Score is missing a valid "bars" (v2) or "steps" (v1) array',
+    );
   }
 
   const title =
@@ -339,7 +421,7 @@ export function parseKcScoreJson(rawText: string, fallbackTitle = '自定义曲�
   const composer =
     typeof obj.composer === 'string' && obj.composer.trim()
       ? obj.composer.trim().slice(0, 36)
-      : '自定义 JSON 曲谱';
+      : pt('defaultJsonComposer');
   const bpmRaw = typeof obj.bpm === 'number' && Number.isFinite(obj.bpm) ? obj.bpm : 100;
   const tempoBpm = Math.max(40, Math.min(220, Math.round(bpmRaw)));
   const timeSig: '3/4' | '4/4' | '3/8' =
@@ -397,7 +479,11 @@ export function parseKcScoreJson(rawText: string, fallbackTitle = '自定义曲�
   }
 
   if (!steps.length) {
-    throw new Error('steps 中没有解析到有效音符（请检查 r / l 音名如 "E5"、"A3"）');
+    throw new Error(
+      isZhLoc
+        ? 'steps 中没有解析到有效音符（请检查 r / l 音名如 "E5"、"A3"）'
+        : 'No valid notes found in "steps" (check r / l pitches like "E5", "A3")',
+    );
   }
 
   const customId = typeof obj.id === 'string' && obj.id.startsWith('custom-') ? obj.id : sanitizeId(title);
@@ -812,7 +898,7 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
   }
 
   const cleanFileTitle = fileName.replace(/\.(midi?|kcscore\.json|json)$/i, '').trim().slice(0, 32);
-  const title = cleanFileTitle || trackTitle || '导入的 MIDI 钢琴曲';
+  const title = cleanFileTitle || trackTitle || pt('defaultMidiTitle');
   const customId = sanitizeId(title);
 
   return {
@@ -820,7 +906,7 @@ export function parseStandardMidiFile(buf: ArrayBuffer, fileName = 'imported.mid
     customId,
     sourceKind: 'midi',
     title,
-    composer: `本地 MIDI · ${tempoBpm} BPM`,
+    composer: pt('defaultMidiComposer', undefined, { bpm: tempoBpm }),
     tempoBpm,
     timeSig,
     keySignature: 'MIDI',

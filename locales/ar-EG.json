@@ -152,9 +152,11 @@
     "opacity_reset_title": "انقر لإعادة الضبط إلى 100%",
     "perf_lang_label": "حد FPS واللغة",
     "fps_auto": "تلقائي",
+    "fps_uncapped": "أقصى",
     "fps_60": "60 FPS",
     "fps_eco": "30 FPS",
     "fps_auto_title": "60 FPS عادةً؛ ينخفض تلقائيًا إلى 30 FPS في وضع التوفير أثناء الألعاب أو تطبيقات CAD/3D",
+    "fps_uncapped_title": "مطابقة معدل تحديث الشاشة الأصلي (120/144/240Hz دون تقليل تلقائي)",
     "fps_60_title": "دائمًا 60 FPS (يعطّل خفض 30 FPS التلقائي أثناء الألعاب أو تطبيقات CAD)",
     "fps_eco_title": "دائمًا 30 FPS في وضع توفير الطاقة",
     "lang_auto": "تلقائي",
@@ -223,6 +225,7 @@
     "tagmat_crimson": "مينا قرمزي",
     "crown_label": "تاج ذهبي",
     "santa_hat_label": "قبعة بابا نويل المحبوكة",
+    "christmas_scarf_label": "وشاح عيد الميلاد المحبوك",
     "gold_rod_label": "✨ صنارة ذهبية",
     "gold_rod_tip": "منطقة صيد أعرض لتسهيل الصيد",
     "dafeiyu_fishing_note": "🐳 يدعم BigFish الصيد ثنائي الأبعاد (المكافآت للقطط فقط)",
@@ -358,7 +361,17 @@
     "skill_check_failed": "تعذّر التحقق من تحديثات المهارات",
     "skill_update_ok": "تم تحديث «{name}» إلى v{ver}",
     "skill_update_all_ok": "تم تحديث المهارات: {count}",
-    "skill_update_failed": "تعذّر تحديث المهارة: {err}"
+    "skill_update_failed": "تعذّر تحديث المهارة: {err}",
+    "desktop_hud_short": "أزرار الشاشة",
+    "desktop_hud_title": "التحكم في أزرار الحوض والصيد ومقهى القطط والبيانو (تظهر عند التمرير افتراضياً)",
+    "desktop_hud_auto": "تمرير",
+    "desktop_hud_auto_title": "إخفاء الأزرار تلقائياً وإظهارها عند تمرير المؤشر",
+    "desktop_hud_always": "دائماً",
+    "desktop_hud_always_title": "إبقاء جميع أزرار التحكم ظاهرة دائماً",
+    "desktop_hud_hidden": "إخفاء",
+    "desktop_hud_hidden_title": "وضع العرض النقي: إخفاء جميع الأزرار العائمة (الزر الأيمن أو الاختصار للاستعادة)",
+    "hud_hotkey_label": "اختصار إظهار الأزرار",
+    "hud_hotkey_title": "اضغط ثم اختر اختصاراً لإخفاء أو إظهار الأزرار (Esc للإلغاء)"
   },
   "privacy": {
     "keys_hidden": "🔒 إدخال كلمة المرور · المفاتيح مخفية",
@@ -401,7 +414,11 @@
     "btn_changelog": "ما الجديد ↗",
     "changelog_title": "عرض ملاحظات الإصدار الكاملة",
     "btn_details": "التفاصيل",
-    "btn_details_collapse": "إخفاء"
+    "btn_details_collapse": "إخفاء",
+    "desktop_hud_hidden_hk": "تم إخفاء الأزرار · اضغط {hotkey} للاستعادة",
+    "desktop_hud_hidden": "تم إخفاء الأزرار · انقر بالزر الأيمن للاستعادة",
+    "desktop_hud_auto": "أزرار الشاشة: عند التمرير",
+    "desktop_hud_always": "أزرار الشاشة: دائماً"
   },
   "tray": {
     "tooltip": "KuroCat",
@@ -449,6 +466,7 @@
     "scale_100": "100% (افتراضي)",
     "scale_125": "125% (كبير)",
     "scale_150": "150% (كبير جدًا)",
+    "scale_200": "200% (ضخم)",
     "kb_menu": "تخطيط لوحة المفاتيح والعرض",
     "kb_65": "لوحة 65% المدمجة",
     "kb_98": "لوحة 98 مفتاحًا مدمجة (1800، لوحة الأرقام)",
@@ -466,6 +484,7 @@
     "lang_auto": "اتبع لغة النظام",
     "fps_menu": "حد معدل الإطارات",
     "fps_auto": "تلقائي 60 FPS (توفير للألعاب/CAD · افتراضي)",
+    "fps_uncapped": "غير محدود (تحديث الشاشة الأصلي · بدون توفير)",
     "fps_60": "60 FPS دائمًا (بدون توفير تلقائي)",
     "fps_30": "توفير 30 FPS (استهلاك أقل للمعالج/GPU)",
     "reset_pos": "إعادة الضبط إلى الزاوية السفلية اليمنى",
@@ -480,7 +499,11 @@
     "interact_menu": "الرفيق",
     "system_menu": "التفضيلات",
     "quit": "الخروج من KuroCat",
-    "feed_treat": "🐟 إطعام مكافأة للقطة"
+    "feed_treat": "🐟 إطعام مكافأة للقطة",
+    "desktop_hud_menu": "أزرار سطح المكتب",
+    "desktop_hud_auto": "إظهار عند التمرير (موصى به)",
+    "desktop_hud_always": "إظهار دائماً",
+    "desktop_hud_hidden": "إخفاء الكل"
   },
   "fishing": {
     "catch_drumstick_name": "ساق دجاج مقرمشة",
@@ -639,6 +662,7 @@
   },
   "knitting": {
     "unlock_bubble": "وأنت ترتاح، نسجتُ بنفسي قبعة بابا نويل!",
+    "scarf_unlock_bubble": "وأنت ترتاح، نسجتُ بنفسي وشاح عيد ميلاد أحمر!",
     "close_title": "إغلاق"
   },
   "agent": {

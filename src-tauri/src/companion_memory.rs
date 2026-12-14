@@ -4,14 +4,16 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(windows))]
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SCHEMA_VERSION: u32 = 1;
 const MAX_MILESTONES: usize = 60;
 const MAX_GIFTS: usize = 60;
-const FLUSH_INTERVAL_SECS: u64 = 10;
+const FLUSH_INTERVAL_SECS: u64 = 60;
 const CHIN_ANTICIPATE_THRESHOLD: u32 = 12;
 const TAIL_GUARD_THRESHOLD: u32 = 8;
 const FAVORITE_TREAT_THRESHOLD: u32 = 2;
@@ -171,10 +173,13 @@ struct RuntimeState {
     store: CompanionMemoryStore,
     dirty: bool,
     last_flush: Instant,
+    last_observed_activity_date: String,
+    last_observed_activity_total: u64,
 }
 
 static RUNTIME: OnceLock<Mutex<RuntimeState>> = OnceLock::new();
 static BOOT_ABSENCE_HOURS: AtomicU64 = AtomicU64::new(0);
+#[cfg(not(windows))]
 static WRITE_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// Companion v1 always uses pure local numeric counts from `activity_stats` (zero keystroke
@@ -412,32 +417,61 @@ fn load_store_from(path: &Path) -> CompanionMemoryStore {
     CompanionMemoryStore::default()
 }
 
+fn write_bytes_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    f.write_all(bytes)?;
+    let _ = f.sync_all();
+    Ok(())
+}
+
 fn save_store_atomic(path: &Path, store: &CompanionMemoryStore) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed to create companion dir: {e}"))?;
     }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| format!("Failed to serialize companion memory: {e}"))?;
-    let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let mut tmp_os = path.as_os_str().to_os_string();
-    tmp_os.push(format!(".{}.{seq}.tmp", std::process::id()));
-    let tmp = PathBuf::from(tmp_os);
-    {
-        let mut f = fs::File::create(&tmp).map_err(|e| format!("Failed to create tmp: {e}"))?;
-        f.write_all(json.as_bytes())
-            .map_err(|e| format!("Failed to write tmp: {e}"))?;
-        let _ = f.sync_all();
-    }
     let bak = backup_path(path);
-    if path.exists() {
-        let _ = fs::copy(path, &bak);
+    if let Ok(prev_bytes) = fs::read(path) {
+        if serde_json::from_slice::<CompanionMemoryStore>(&prev_bytes).is_ok() {
+            let _ = write_bytes_in_place(&bak, &prev_bytes);
+        }
     }
-    if fs::rename(&tmp, path).is_err() {
-        fs::write(path, json.as_bytes())
+
+    // On Windows (#295), write in-place after syncing `.bak` to avoid `.tmp` rename/delete
+    // syscalls that third-party recycle-bin / anti-delete minifilters intercept.
+    #[cfg(windows)]
+    {
+        write_bytes_in_place(path, json.as_bytes())
             .map_err(|e| format!("Failed to write companion memory: {e}"))?;
-        let _ = fs::remove_file(&tmp);
+        if !bak.exists() {
+            let _ = write_bytes_in_place(&bak, json.as_bytes());
+        }
+        return Ok(());
     }
-    Ok(())
+
+    #[cfg(not(windows))]
+    {
+        let seq = WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let mut tmp_os = path.as_os_str().to_os_string();
+        tmp_os.push(format!(".{}.{seq}.tmp", std::process::id()));
+        let tmp = PathBuf::from(tmp_os);
+        {
+            let mut f = fs::File::create(&tmp).map_err(|e| format!("Failed to create tmp: {e}"))?;
+            f.write_all(json.as_bytes())
+                .map_err(|e| format!("Failed to write tmp: {e}"))?;
+            let _ = f.sync_all();
+        }
+        if fs::rename(&tmp, path).is_err() {
+            write_bytes_in_place(path, json.as_bytes())
+                .map_err(|e| format!("Failed to write companion memory: {e}"))?;
+            let _ = fs::remove_file(&tmp);
+        }
+        Ok(())
+    }
 }
 
 fn runtime() -> &'static Mutex<RuntimeState> {
@@ -510,6 +544,12 @@ fn runtime() -> &'static Mutex<RuntimeState> {
             store.active_days = store.active_days.saturating_add(1).max(1);
             store.last_active_date = today.clone();
         }
+        let initial_today_total = recent
+            .iter()
+            .find(|(d, _)| d == &today)
+            .map(|(_, r)| r.total_keys().saturating_add(r.total_clicks()))
+            .unwrap_or(0);
+        let initial_today_date = today.clone();
         if store.daily_bubble_date != today {
             store.daily_bubble_date = today;
             store.daily_bubbles_used = 0;
@@ -522,6 +562,8 @@ fn runtime() -> &'static Mutex<RuntimeState> {
             store,
             dirty: false,
             last_flush: Instant::now(),
+            last_observed_activity_date: initial_today_date,
+            last_observed_activity_total: initial_today_total,
         })
     })
 }
@@ -554,20 +596,25 @@ pub fn touch_last_active(force_flush: bool) {
     }
 }
 
-pub fn flush_if_dirty(force: bool) {
-    let clock = activity_stats::now_local_clock();
-    let today = clock.date_iso();
-    let now_ts = now_unix_secs();
-    let today_has_activity = activity_stats::get_recent_day_records(2)
-        .iter()
-        .any(|(d, r)| d == &today && (r.total_keys() > 0 || r.total_clicks() > 0));
-    let Ok(mut st) = runtime().lock() else {
-        return;
-    };
-    if today_has_activity {
+fn apply_observed_activity_delta(
+    st: &mut RuntimeState,
+    today: &str,
+    now_ts: u64,
+    today_activity_total: u64,
+) {
+    let has_new_activity = today_activity_total > 0
+        && (st.last_observed_activity_date != today
+            || today_activity_total > st.last_observed_activity_total);
+    if st.last_observed_activity_date != today {
+        st.last_observed_activity_date = today.to_string();
+        st.last_observed_activity_total = today_activity_total;
+    } else if today_activity_total > st.last_observed_activity_total {
+        st.last_observed_activity_total = today_activity_total;
+    }
+    if has_new_activity {
         if st.store.last_active_date != today {
             st.store.active_days = st.store.active_days.saturating_add(1).max(1);
-            st.store.last_active_date = today.clone();
+            st.store.last_active_date = today.to_string();
             st.dirty = true;
         }
         if now_ts.saturating_sub(st.store.last_active_ts) >= 60 {
@@ -575,6 +622,21 @@ pub fn flush_if_dirty(force: bool) {
             st.dirty = true;
         }
     }
+}
+
+pub fn flush_if_dirty(force: bool) {
+    let clock = activity_stats::now_local_clock();
+    let today = clock.date_iso();
+    let now_ts = now_unix_secs();
+    let today_activity_total = activity_stats::get_recent_day_records(2)
+        .iter()
+        .find(|(d, _)| d == &today)
+        .map(|(_, r)| r.total_keys().saturating_add(r.total_clicks()))
+        .unwrap_or(0);
+    let Ok(mut st) = runtime().lock() else {
+        return;
+    };
+    apply_observed_activity_delta(&mut st, &today, now_ts, today_activity_total);
     if !st.dirty {
         return;
     }
@@ -1089,6 +1151,7 @@ mod tests {
             day: 1,
             hour: 9,
             minute: 0,
+            weekday: 5,
         };
         assert_eq!(yesterday_iso(jan1), "2026-12-31");
 
@@ -1098,6 +1161,7 @@ mod tests {
             day: 1,
             hour: 9,
             minute: 0,
+            weekday: 5,
         };
         assert_eq!(yesterday_iso(mar1_leap), "2024-02-29");
         assert_eq!(days_between_iso("2026-12-01", "2026-12-12"), 11);
@@ -1140,6 +1204,7 @@ mod tests {
             day: 12,
             hour: 14,
             minute: 30,
+            weekday: 6,
         };
         let snap = build_snapshot(&store, "black", clock, 80, &recent);
 
@@ -1175,6 +1240,7 @@ mod tests {
             day: 12,
             hour: 11,
             minute: 0,
+            weekday: 6,
         };
         let snap = build_snapshot(&store, "black", clock, 0, &[]);
         assert_eq!(snap.preferred_pet_zone.as_deref(), Some("chin"));
@@ -1193,6 +1259,7 @@ mod tests {
             day: 12,
             hour: 10,
             minute: 0,
+            weekday: 6,
         };
         let snap = build_snapshot(&store, "black", day7, 0, &[]);
         assert_eq!(snap.days_together, 7);
@@ -1242,6 +1309,7 @@ mod tests {
             day: 12,
             hour: 14,
             minute: 30,
+            weekday: 6,
         };
         let utc_secs = (days_from_civil(2026, 12, 12) * 86_400 + 6 * 3_600 + 30 * 60 + 42) as u64;
         assert_eq!(local_utc_offset_secs(clock, utc_secs), 8 * 3_600);
@@ -1250,6 +1318,31 @@ mod tests {
             system_time_to_local_iso(st, 8 * 3_600).as_deref(),
             Some("2026-12-12")
         );
+    }
+
+    #[test]
+    fn idle_activity_delta_does_not_dirty_companion_memory() {
+        let mut st = RuntimeState {
+            store: CompanionMemoryStore {
+                last_active_date: "2026-12-14".to_string(),
+                last_active_ts: 1_000,
+                ..CompanionMemoryStore::default()
+            },
+            dirty: false,
+            last_flush: Instant::now(),
+            last_observed_activity_date: "2026-12-14".to_string(),
+            last_observed_activity_total: 250,
+        };
+        // Unchanged daily count while idle should NEVER bump last_active_ts or mark dirty (#295)
+        apply_observed_activity_delta(&mut st, "2026-12-14", 1_120, 250);
+        assert!(!st.dirty);
+        assert_eq!(st.store.last_active_ts, 1_000);
+
+        // Real new input after >= 60s advances last_active_ts and marks dirty
+        apply_observed_activity_delta(&mut st, "2026-12-14", 1_120, 255);
+        assert!(st.dirty);
+        assert_eq!(st.store.last_active_ts, 1_120);
+        assert_eq!(st.last_observed_activity_total, 255);
     }
 
     #[test]
@@ -1265,10 +1358,16 @@ mod tests {
             note: "autumn leaf".to_string(),
         });
         save_store_atomic(&p, &store).expect("save");
+        save_store_atomic(&p, &store).expect("second save updates backup");
         let reloaded = load_store_from(&p);
         assert_eq!(reloaded.first_met_date, "2026-12-01");
         assert_eq!(reloaded.gifts.len(), 1);
         assert_eq!(reloaded.gifts[0].kind, "ginkgo");
+        // Corrupt primary and ensure .bak recovers cleanly
+        fs::write(&p, b"{corrupt").expect("corrupt primary");
+        let recovered = load_store_from(&p);
+        assert_eq!(recovered.first_met_date, "2026-12-01");
+        assert_eq!(recovered.gifts.len(), 1);
         let _ = fs::remove_file(&p);
         let _ = fs::remove_file(backup_path(&p));
     }

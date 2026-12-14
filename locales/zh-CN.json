@@ -152,9 +152,11 @@
     "opacity_reset_title": "点击复位 100%",
     "perf_lang_label": "帧率上限与界面语言",
     "fps_auto": "自动",
+    "fps_uncapped": "不限",
     "fps_60": "60 帧",
     "fps_eco": "30 帧",
     "fps_auto_title": "日常 60 FPS，游戏或 CAD/设计软件前台自动省电 30 FPS",
+    "fps_uncapped_title": "跟随显示器原生刷新率（120/144/240Hz），不因游戏或 CAD 自动降帧",
     "fps_60_title": "始终保持 60 FPS，不因游戏或 CAD/设计软件自动降帧",
     "fps_eco_title": "始终保持 30 FPS 省电模式",
     "lang_auto": "跟随系统",
@@ -223,6 +225,7 @@
     "tagmat_crimson": "朱砂烤漆",
     "crown_label": "黄金皇冠",
     "santa_hat_label": "手织圣诞帽",
+    "christmas_scarf_label": "手织圣诞红围巾",
     "gold_rod_label": "✨ 黄金鱼竿",
     "gold_rod_tip": "控竿浮标条更大，钓所有鱼更轻松",
     "dafeiyu_fishing_note": "🐳 大肥鱼已支持 2D 钓鱼（猫条仅猫咪可投喂）",
@@ -358,7 +361,17 @@
     "skill_check_failed": "检查技能更新失败，请稍后重试",
     "skill_update_ok": "已更新「{name}」至 v{ver}",
     "skill_update_all_ok": "已更新 {count} 个技能",
-    "skill_update_failed": "技能更新失败：{err}"
+    "skill_update_failed": "技能更新失败：{err}",
+    "desktop_hud_short": "桌面按钮",
+    "desktop_hud_title": "控制鱼缸、钓鱼、猫咖、钢琴等桌面悬浮按钮的显示方式（默认鼠标悬停时显示）",
+    "desktop_hud_auto": "悬停",
+    "desktop_hud_auto_title": "平时隐藏按钮保持简洁，鼠标移上去自动浮现",
+    "desktop_hud_always": "常显",
+    "desktop_hud_always_title": "所有悬浮操作按钮始终保持显示",
+    "desktop_hud_hidden": "隐藏",
+    "desktop_hud_hidden_title": "纯净观赏模式：彻底隐藏鱼缸与玩法悬浮按钮（右键或快捷键可恢复）",
+    "hud_hotkey_label": "显隐按钮快捷键",
+    "hud_hotkey_title": "点击后按下组合键自定义（一键隐藏或恢复桌面悬浮按钮；Esc 取消）"
   },
   "privacy": {
     "keys_hidden": "🔒 密码输入中 · 已隐藏按键",
@@ -401,7 +414,11 @@
     "btn_changelog": "更新内容 ↗",
     "changelog_title": "查看完整更新日志",
     "btn_details": "详情",
-    "btn_details_collapse": "收起"
+    "btn_details_collapse": "收起",
+    "desktop_hud_hidden_hk": "已隐藏桌面按钮 · 按 {hotkey} 恢复",
+    "desktop_hud_hidden": "已隐藏桌面按钮 · 右键可恢复",
+    "desktop_hud_auto": "桌面按钮：悬停显示",
+    "desktop_hud_always": "桌面按钮：始终显示"
   },
   "tray": {
     "tooltip": "KuroCat",
@@ -449,6 +466,7 @@
     "scale_100": "100%（默认）",
     "scale_125": "125%（偏大）",
     "scale_150": "150%（大号）",
+    "scale_200": "200%（超大）",
     "kb_menu": "键盘配列与方向",
     "kb_65": "65% 紧凑键盘",
     "kb_98": "98 键紧凑配列（含小键盘）",
@@ -466,6 +484,7 @@
     "lang_auto": "跟随系统语言",
     "fps_menu": "帧率模式",
     "fps_auto": "智能 60 FPS（游戏/CAD 自动省电 · 默认）",
+    "fps_uncapped": "不限帧率（原生高刷 · 不自动降帧）",
     "fps_60": "始终 60 FPS（不自动降帧）",
     "fps_30": "省电 30 FPS（老电脑推荐）",
     "reset_pos": "重置位置到右下角",
@@ -480,7 +499,11 @@
     "interact_menu": "陪伴与互动",
     "system_menu": "偏好与系统",
     "quit": "退出 KuroCat",
-    "feed_treat": "🐟 喂一根猫条"
+    "feed_treat": "🐟 喂一根猫条",
+    "desktop_hud_menu": "桌面按钮显示",
+    "desktop_hud_auto": "悬停显示（推荐）",
+    "desktop_hud_always": "始终显示",
+    "desktop_hud_hidden": "全部隐藏"
   },
   "fishing": {
     "catch_drumstick_name": "鲜嫩大鸡腿",
@@ -639,6 +662,7 @@
   },
   "knitting": {
     "unlock_bubble": "趁主人你休息，我亲手织了一顶圣诞帽！",
+    "scarf_unlock_bubble": "趁主人你休息，我亲手织了一条圣诞红围巾！",
     "close_title": "关闭提示"
   },
   "agent": {

@@ -815,6 +815,17 @@ html.win7-ulw-mode .kc-piano-rhythm-tip::after {
   animation: agentBubbleOut 0.18s ease-in forwards;
 }
 
+.agent-bubble-overflow-pill {
+  padding: 2px 9px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: rgba(235, 240, 250, 0.88);
+  background: rgba(24, 27, 36, 0.86);
+  border-color: rgba(255, 255, 255, 0.22);
+  animation: none;
+}
+
 @keyframes agentBubbleOut {
   from {
     opacity: 1;
@@ -1046,10 +1057,14 @@ html.win7-ulw-mode .santa-hat-bubble::after {
   bottom: 6px;
   top: auto;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, 0);
   z-index: 16;
   max-width: calc(100% - 10px);
   pointer-events: auto;
+  opacity: 1;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .kc-fish-topbar-inner {
@@ -1362,7 +1377,7 @@ html.win7-ulw-mode .santa-hat-bubble::after {
   bottom: 8px;
   top: auto;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate(-50%, 0);
   z-index: 16;
   width: calc(100% - 12px);
   max-width: 398px;
@@ -1371,7 +1386,10 @@ html.win7-ulw-mode .santa-hat-bubble::after {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  transition: opacity 0.15s ease;
+  opacity: 1;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html.cafe-latte-open .cafe-top-bar {
@@ -2213,7 +2231,57 @@ html.cafe-latte-open .cafe-top-bar * {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: opacity 150ms ease;
   animation: skillDockIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.skill-dock.opacity-dragging,
+.overhead-stack.opacity-dragging {
+  transition: none;
+}
+
+.skill-dock[data-placement='custom'] {
+  bottom: auto;
+  transform: translate(-50%, -50%);
+}
+
+.skill-dock.is-dragging {
+  z-index: 9999;
+  animation: none;
+  transition: none;
+}
+
+.skill-dock.is-dragging .skill-dock-tray {
+  cursor: grabbing;
+  transform: scale(1.04);
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.skill-dock.is-dragging[data-snap='top'] .skill-dock-tray,
+.skill-dock.is-dragging[data-snap='bottom'] .skill-dock-tray {
+  border-color: rgba(200, 245, 56, 0.82);
+  box-shadow:
+    0 0 0 2px rgba(200, 245, 56, 0.24),
+    0 10px 26px rgba(0, 0, 0, 0.52);
+}
+
+/* Scheme A: Top-mounted Skill Dock joins `#overhead-stack` at Order 0 (closest to cat ears),
+   so AI bubbles (Order 1), Skill Reminders (Order 2), Companion (Order 3), and Update Toast (Order 4)
+   flow smoothly ABOVE it with zero overlap. */
+.overhead-stack > .skill-dock {
+  order: 0;
+  position: relative;
+  top: auto;
+  bottom: auto;
+  left: auto;
+  right: auto;
+  transform: none;
+  max-width: 100%;
+  z-index: 0;
+  animation: overheadChildIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .skill-dock.hidden {
@@ -2249,7 +2317,10 @@ html.cafe-latte-open .cafe-top-bar * {
   backdrop-filter: blur(12px);
   white-space: nowrap;
   overflow: hidden;
-  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
 }
 
 .skill-dock-tray:hover {
@@ -2269,6 +2340,8 @@ html.cafe-latte-open .cafe-top-bar * {
 }
 
 .skill-dock-chip {
+  position: relative;
+  overflow: hidden;
   appearance: none;
   border: 0;
   background: transparent;
@@ -2384,6 +2457,76 @@ html.cafe-latte-open .cafe-top-bar * {
   line-height: 1.1;
 }
 
+.skill-dock-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(167, 139, 250, 0.72), #c4b5fd);
+  transition: width 0.22s ease;
+}
+
+.skill-dock-chip.accent-lime .skill-dock-progress {
+  background: linear-gradient(90deg, rgba(200, 245, 56, 0.72), #e6ff8a);
+}
+
+.skill-dock-chip.accent-amber .skill-dock-progress {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.76), #fde68a);
+}
+
+.skill-dock-quick-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(167, 139, 250, 0.22);
+  color: #ede9fe;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1;
+  height: 17px;
+  padding: 0 5.5px;
+  margin-left: 2px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, transform 0.12s ease, border-color 0.14s ease;
+}
+
+.skill-dock-quick-btn:hover {
+  background: rgba(167, 139, 250, 0.36);
+  border-color: rgba(196, 181, 253, 0.56);
+  color: #ffffff;
+}
+
+.skill-dock-quick-btn:active {
+  transform: scale(0.93);
+}
+
+.skill-dock-quick-btn.accent-lime {
+  background: rgba(200, 245, 56, 0.2);
+  border-color: rgba(200, 245, 56, 0.42);
+  color: #e6ff8a;
+}
+
+.skill-dock-quick-btn.accent-lime:hover {
+  background: rgba(200, 245, 56, 0.34);
+}
+
+.skill-dock-quick-btn.accent-amber {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.44);
+  color: #fde68a;
+}
+
+.skill-dock-quick-btn.accent-amber:hover {
+  background: rgba(251, 191, 36, 0.36);
+}
+
 @media (max-width: 280px), (max-height: 280px) {
   .skill-dock {
     bottom: 3px;
@@ -2465,7 +2608,7 @@ html.cafe-latte-open .cafe-top-bar * {
   left: 0;
   top: 0;
   transform: translate(-50%, -100%);
-  z-index: 32;
+  z-index: 46;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -2483,6 +2626,20 @@ html.cafe-latte-open .cafe-top-bar * {
   pointer-events: auto;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42), 0 0 12px rgba(255, 192, 92, 0.16);
   transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.companion-lamp-close.is-compact {
+  height: 19px;
+  padding: 0 6.5px 0 5.5px;
+  gap: 2px;
+  font-size: 10px;
+}
+
+.companion-lamp-close.is-mini {
+  height: 17px;
+  padding: 0 5px;
+  gap: 2px;
+  font-size: 9.5px;
 }
 
 .companion-lamp-close:hover {
@@ -3171,8 +3328,8 @@ html.win7-ulw-mode .companion-night-lamp {
   left: 50%;
   transform: translate(-50%, 0);
   z-index: 17;
-  width: calc(100% - 10px);
-  max-width: 416px;
+  width: max-content;
+  max-width: min(416px, calc(100vw - 6px));
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -3185,16 +3342,103 @@ html.win7-ulw-mode .companion-night-lamp {
     bottom 0.18s ease;
 }
 
-/* Proposal A: Default auto-hide when idle outside Rhythm Mode; glides back on hover! */
-html.piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide {
-  opacity: 0;
+/* Proposal A: Default auto-hide when idle outside Rhythm Mode; glides back on hover!
+   Scoped with `:not([data-hud-mode='always'])` + `!important` so Ctrl hover-fade inline opacity
+   never ghosts an auto-hidden Piano toolbar back into view at 14%. */
+html:not([data-hud-mode='always']).piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide {
+  opacity: 0 !important;
   transform: translate(-50%, 6px);
-  pointer-events: none;
+  pointer-events: none !important;
 }
 
-html.piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide .kc-piano-topbar-inner,
-html.piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide .kc-piano-rhythm-tip {
+html:not([data-hud-mode='always']).piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide .kc-piano-topbar-inner,
+html:not([data-hud-mode='always']).piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide .kc-piano-rhythm-tip {
+  pointer-events: none !important;
+}
+
+/* Unified Desktop HUD Display Modes (#299):
+   - auto (default): smoothly hide Fishing / Cat Cafe / Piano bars when idle, reveal on hover
+   - always: keep all active mode bars permanently visible (overrides Piano autohide too)
+   - hidden: pure scenic / screenshot mode — hide all floating mode toolbars (except active Rhythm HUD) */
+html[data-hud-mode='always'].piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+html[data-hud-mode='always'].piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide .kc-piano-topbar-inner,
+html[data-hud-mode='always'].piano-mode-active:not(.piano-rhythm-active) .piano-top-bar.kc-piano-bar-autohide .kc-piano-rhythm-tip {
+  pointer-events: auto;
+}
+
+html[data-hud-mode='auto']:not(.kc-hud-stage-hover):not(.kc-hud-intro-reveal) .fishing-top-bar:not(:has(.kc-fish-test-menu:not(.hidden))),
+html[data-hud-mode='auto']:not(.kc-hud-stage-hover):not(.kc-hud-intro-reveal) .cafe-top-bar:not(:has(.kc-cafe-popover:not(.hidden))) {
+  opacity: 0 !important;
+  transform: translate(-50%, 6px);
+  pointer-events: none !important;
+}
+
+html[data-hud-mode='auto']:not(.kc-hud-stage-hover):not(.kc-hud-intro-reveal) .fishing-top-bar:not(:has(.kc-fish-test-menu:not(.hidden))) *,
+html[data-hud-mode='auto']:not(.kc-hud-stage-hover):not(.kc-hud-intro-reveal) .cafe-top-bar:not(:has(.kc-cafe-popover:not(.hidden))) * {
+  pointer-events: none !important;
+}
+
+html[data-hud-mode='hidden'] .fishing-top-bar,
+html[data-hud-mode='hidden'] .cafe-top-bar,
+html[data-hud-mode='hidden']:not(.piano-rhythm-active) .piano-top-bar {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+html[data-hud-mode='hidden'] .fishing-top-bar *,
+html[data-hud-mode='hidden'] .cafe-top-bar *,
+html[data-hud-mode='hidden']:not(.piano-rhythm-active) .piano-top-bar * {
+  pointer-events: none !important;
+}
+
+/* While click-through lock is active (without Alt override), keep Fishing, Piano Hall & Cat Cafe
+   floating toolbars completely hidden and non-interactive outside Rhythm Mode. */
+html.pet-click-through-locked .fishing-top-bar,
+html.pet-click-through-locked:not(.piano-rhythm-active) .piano-top-bar,
+html.pet-click-through-locked .cafe-top-bar {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+html.pet-click-through-locked .fishing-top-bar *,
+html.pet-click-through-locked:not(.piano-rhythm-active) .piano-top-bar *,
+html.pet-click-through-locked .cafe-top-bar * {
+  pointer-events: none !important;
+}
+
+/* Brief non-interactive feedback pill when toggling Desktop HUD via global hotkey */
+.hud-mode-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translate(-50%, 8px);
+  z-index: 32;
+  max-width: calc(100vw - 16px);
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(15, 18, 28, 0.92);
+  border: 1px solid rgba(200, 245, 56, 0.42);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+  color: #f3f7fa;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 0.18s ease,
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hud-mode-toast.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
 }
 
 html.piano-rhythm-active .piano-top-bar {
@@ -3215,7 +3459,9 @@ html.piano-mode-active .companion-gift-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
+  width: max-content;
+  min-width: min-content;
+  max-width: var(--piano-bar-max-w, min(416px, calc(100vw - 8px)));
   padding: 4px 7px;
   border-radius: 999px;
   background: rgba(15, 16, 24, 0.88);
@@ -3225,6 +3471,12 @@ html.piano-mode-active .companion-gift-chip {
   -webkit-backdrop-filter: blur(12px);
   white-space: nowrap;
   overflow: visible;
+  transform: scale(var(--piano-bar-scale, 1));
+  transform-origin: center bottom;
+}
+
+html.piano-rhythm-active .kc-piano-topbar-inner {
+  transform-origin: center top;
 }
 
 .kc-piano-pill-btn {
@@ -3458,9 +3710,22 @@ html.piano-mode-active .companion-gift-chip {
 }
 
 .kc-piano-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
   padding: 3px 7px;
   font-size: 10.5px;
   letter-spacing: -0.01em;
+}
+
+.kc-piano-mode-ico {
+  line-height: 1;
+}
+
+.kc-piano-mode-label {
+  display: inline-block;
+  line-height: 1.15;
 }
 
 .kc-piano-mode-btn.is-listen {
@@ -3524,7 +3789,7 @@ html.piano-mode-active .companion-gift-chip {
 .kc-piano-popover {
   box-sizing: border-box;
   pointer-events: auto;
-  width: min(334px, 100%);
+  width: min(334px, calc(100vw - 10px));
   max-height: calc(
     var(--pet-stage-h, calc(100vh - var(--bubble-headroom, 0px))) - var(--piano-topbar-push-y, 0px) - 54px
   );
@@ -4180,7 +4445,11 @@ body.kuro-rhythm-fullscreen .kc-piano-free-deck {
   padding: 10px 0;
 }
 
-@media (max-width: 280px) {
+@media (max-width: 390px) {
+  .piano-top-bar {
+    bottom: calc(clamp(8px, 5%, 24px) + var(--piano-bottom-lift-y, 0px));
+  }
+
   .kc-piano-topbar-inner {
     gap: 3px;
     padding: 3px 5px;
@@ -4191,26 +4460,164 @@ body.kuro-rhythm-fullscreen .kc-piano-free-deck {
     font-size: 10px;
   }
 
+  .kc-piano-cam-btn {
+    padding: 2.5px 5px;
+  }
+
+  .kc-piano-mode-btn {
+    padding: 2.5px 5.5px;
+    font-size: 10px;
+  }
+
   .kc-piano-rhythm-btn {
     padding: 2.5px 6px 2.5px 5.5px;
-    gap: 2.5px;
-    font-size: 9.5px;
-  }
-
-  .kc-piano-rhythm-tip {
-    right: -6px;
+    gap: 2px;
     font-size: 10px;
-    padding: 3.5px 4px 3.5px 8px;
-  }
-
-  .kc-piano-rhythm-tip::after {
-    right: 26px;
   }
 
   .kc-piano-status-pill {
-    padding: 2.5px 7px;
+    flex: 1 1 40px;
+    min-width: 28px;
+    padding: 2.5px 6px;
     font-size: 10px;
   }
+}
+
+.piano-top-bar.kc-piano-compact-icons {
+  bottom: calc(4px + var(--piano-bottom-lift-y, 0px));
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-topbar-inner {
+  gap: 2px;
+  padding: 2.5px 4.5px;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-pill-btn {
+  padding: 2px 4.5px;
+  font-size: 9.5px;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-cam-btn {
+  padding: 2px 4.5px;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-mode-btn {
+  padding: 2px 5px;
+  gap: 0;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-mode-label,
+.piano-top-bar.kc-piano-compact-icons .kc-piano-rhythm-label {
+  display: none;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-rhythm-btn {
+  padding: 2px 5px;
+  gap: 0;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-rhythm-ico {
+  width: 12px;
+  height: 12px;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-rhythm-tip {
+  right: -6px;
+  font-size: 10px;
+  padding: 3.5px 4px 3.5px 8px;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-rhythm-tip::after {
+  right: 14px;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-status-pill {
+  flex: 1 1 28px;
+  min-width: 22px;
+  padding: 2px 5px;
+  font-size: 9.5px;
+}
+
+.piano-top-bar.kc-piano-compact-icons .kc-piano-exit-btn {
+  padding: 2px 5px;
+}
+
+.piano-top-bar.kc-piano-compact-tight {
+  bottom: calc(2px + var(--piano-bottom-lift-y, 0px));
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-rhythm-tip {
+  display: none !important;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-topbar-inner {
+  gap: 2px;
+  padding: 2px 4px;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-pill-btn {
+  padding: 1.5px 3.5px;
+  font-size: 9px;
+  line-height: 1.1;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-cam-btn,
+.piano-top-bar.kc-piano-compact-tight .kc-piano-mode-btn {
+  padding: 1.5px 3.5px;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-cam-btn svg {
+  width: 11px;
+  height: 11px;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-rhythm-btn,
+.piano-top-bar.kc-piano-compact-tight .kc-piano-exit-btn {
+  padding: 1.5px 4px;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-rhythm-ico {
+  width: 11px;
+  height: 11px;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-status-pill {
+  flex: 1 1 20px;
+  min-width: 20px;
+  padding: 1.5px 4px;
+  font-size: 9px;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-rhythm-bar {
+  border-radius: 10px;
+  padding: 2px 4px;
+  gap: 2px;
+}
+
+.piano-top-bar.kc-piano-compact-tight .kc-piano-rq-btn {
+  font-size: 9px;
+  padding: 1.5px 4.5px;
+}
+
+.piano-top-bar.kc-piano-compact-mini .kc-piano-topbar-inner {
+  max-width: none;
+}
+
+.piano-top-bar.kc-piano-compact-mini .kc-piano-status-pill {
+  flex: 0 0 auto;
+  width: 21px;
+  min-width: 21px;
+  max-width: 21px;
+  padding: 1.5px 0;
+  text-align: center;
+}
+
+.piano-top-bar.kc-piano-compact-mini .kc-piano-status-txt {
+  display: inline-block;
+  width: 13px;
+  margin: 0 auto;
+  overflow: hidden;
+  text-overflow: clip;
 }
 
 /* Always-visible Rhythm Mode Quick Switcher Bar */

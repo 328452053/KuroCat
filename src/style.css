@@ -281,12 +281,12 @@ html.win7-ulw-mode .context-menu {
 }
 
 .scale-tick-mid {
-  margin-left: 16%;
+  margin-right: 11%;
 }
 
 [dir='rtl'] .scale-tick-mid {
-  margin-left: 0;
-  margin-right: 16%;
+  margin-right: 0;
+  margin-left: 11%;
 }
 
 .kb-pills {
@@ -1383,6 +1383,25 @@ html.win7-ulw-mode .floating-side-menu.scheme-a-menu {
   font-size: 9px;
   opacity: 0.72;
   color: #c8f538;
+}
+
+.breed-3d-tag {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: rgba(200, 245, 56, 0.14);
+  border: 1px solid rgba(200, 245, 56, 0.34);
+  color: #c8f538;
+  letter-spacing: 0.02em;
+}
+
+.breed-chips .breed-pill.active .breed-3d-tag {
+  background: rgba(17, 18, 20, 0.14);
+  border-color: rgba(17, 18, 20, 0.3);
+  color: #111214;
 }
 
 .breed-chips .breed-pill.active .breed-custom-dot {

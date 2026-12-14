@@ -48,6 +48,7 @@
         <span data-i18n="companion.lamp_close_btn">关灯</span>
       </button>
       <div id="skill-dock" class="skill-dock hidden" role="toolbar" aria-label="Pinned Skills Dock"></div>
+      <div id="hud-mode-toast" class="hud-mode-toast" role="status" aria-live="polite"></div>
     </div>
     <div id="overhead-stack" class="overhead-stack hidden" data-peek="none">
       <div id="agent-bubble" class="agent-bubble-stack hidden" role="status" aria-live="polite"></div>
@@ -345,14 +346,14 @@
             id="scale-slider"
             class="scale-slider"
             min="20"
-            max="150"
+            max="200"
             step="1"
             value="100"
           />
           <div class="scale-ticks">
             <span>20%</span>
             <span class="scale-tick-mid">100%</span>
-            <span>150%</span>
+            <span>200%</span>
           </div>
         </div>
       </div>
@@ -424,6 +425,7 @@
         <span class="menu-scale-label" data-i18n="menu.perf_lang_label">帧率上限与界面语言</span>
         <div class="kb-pills">
           <button class="kb-pill active" data-fpscap="0" data-i18n="menu.fps_auto" data-i18n-title="menu.fps_auto_title" title="日常 60 FPS，游戏或 CAD/设计软件前台自动省电 30 FPS" type="button">自动</button>
+          <button class="kb-pill" data-fpscap="999" data-i18n="menu.fps_uncapped" data-i18n-title="menu.fps_uncapped_title" title="跟随显示器原生刷新率（120/144/240Hz），不因游戏或 CAD 自动降帧" type="button">不限</button>
           <button class="kb-pill" data-fpscap="60" data-i18n="menu.fps_60" data-i18n-title="menu.fps_60_title" title="始终保持 60 FPS，不因游戏或 CAD/设计软件自动降帧" type="button">60 帧</button>
           <button class="kb-pill" data-fpscap="30" data-i18n="menu.fps_eco" data-i18n-title="menu.fps_eco_title" title="始终保持 30 FPS 省电模式" type="button">30 帧</button>
         </div>

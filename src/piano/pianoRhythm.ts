@@ -1,4 +1,5 @@
 import type { ClassicalPianoPerformance, ClassicalPiece, ScoreNote } from './pianoAudio';
+import { pt } from './pianoUiI18n';
 
 // =============================================================================
 // KuroCat Piano — Starlight Rhythm Engine (4K · 2K Staff Scroll · 6K Highway)
@@ -178,22 +179,22 @@ export function get2KOrbKeys(keymap: RhythmKeymap): { left: readonly [string, st
   return { left: ['D', 'F'] as const, right: ['J', 'K'] as const };
 }
 
-export function getKeymapLabel(keymap: RhythmKeymap): string {
-  if (keymap === 'qwer') return '🤚 单手 QWER';
-  if (keymap === 'wasd') return '🎮 WASD/方向';
-  return '⌨️ 双手 DFJK';
+export function getKeymapLabel(keymap: RhythmKeymap, locale?: string): string {
+  if (keymap === 'qwer') return pt('kmQwer', locale);
+  if (keymap === 'wasd') return pt('kmWasd', locale);
+  return pt('kmDfjk', locale);
 }
 
-export function getModeShortLabel(lanes: RhythmLaneCount): string {
-  if (lanes === 2) return '2键卷轴';
-  return `${lanes}K 瀑布`;
+export function getModeShortLabel(lanes: RhythmLaneCount, locale?: string): string {
+  if (lanes === 2) return pt('lane2kLabel', locale);
+  return pt('laneFallLabel', locale, { lanes });
 }
 
-export function getDifficultyLabel(diff: RhythmDifficulty): string {
-  if (diff === 'easy') return '🌸 轻松';
-  if (diff === 'halfbeat') return '🎵 1拍2音';
-  if (diff === 'normal') return '🎹 标准';
-  return '🔥 大师';
+export function getDifficultyLabel(diff: RhythmDifficulty, locale?: string): string {
+  if (diff === 'easy') return pt('diffEasy', locale);
+  if (diff === 'halfbeat') return pt('diffHalfbeat', locale);
+  if (diff === 'normal') return pt('diffNormal', locale);
+  return pt('diffMaster', locale);
 }
 
 function getJudgeWindows(diff: RhythmDifficulty): {
@@ -1833,7 +1834,7 @@ export class PianoRhythmEngine {
       target.state = 'done';
     }
 
-    const sub = target.isChord ? '双手合击' : target.holdSec > 0 ? '延音长按' : '';
+    const sub = target.isChord ? pt('judgeChord') : target.holdSec > 0 ? pt('judgeHold') : '';
     this.setJudgeFeedback(kind, sub);
     this.hitRings.push({ lane, age: 0, life: 0.34, color });
     this.spawnLaneSparks(lane, kind === 'PERFECT' ? 14 : 8, color);
@@ -1865,7 +1866,7 @@ export class PianoRhythmEngine {
           this.hitRings.push({ lane, age: 0, life: 0.28, color: c });
           this.spawnLaneSparks(lane, 8, c);
           if (nowT >= tailEnd - 0.16) {
-            this.setJudgeFeedback('PERFECT', '延音收尾');
+            this.setJudgeFeedback('PERFECT', pt('judgeHoldClear'));
           }
           this.emitSnapshot(true);
         }
@@ -2037,7 +2038,7 @@ export class PianoRhythmEngine {
             const c = this.laneAccentHex(n.lane);
             this.hitRings.push({ lane: n.lane, age: 0, life: 0.30, color: c });
             this.spawnLaneSparks(n.lane, 10, c);
-            this.setJudgeFeedback('PERFECT', '延音收尾');
+            this.setJudgeFeedback('PERFECT', pt('judgeHoldClear'));
             stateChanged = true;
           }
         } else {
@@ -2053,7 +2054,7 @@ export class PianoRhythmEngine {
             n.audioFired = true;
             this.fireAudioNotes(n.audioNotes, 'cat', 0.80);
           }
-          this.setJudgeFeedback('MISS', '猫咪准拍兜底');
+          this.setJudgeFeedback('MISS', pt('judgeCatAssist'));
         } else {
           this.setJudgeFeedback('MISS', '');
         }
@@ -2364,7 +2365,7 @@ export class PianoRhythmEngine {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillStyle = '#1e1204';
-          ctx.fillText('合', x, y + 0.5);
+          ctx.fillText(pt('orbChordGlyph'), x, y + 0.5);
           ctx.restore();
           continue;
         }
@@ -2478,7 +2479,7 @@ export class PianoRhythmEngine {
     const orbKeys = get2KOrbKeys(this.keymap);
     const leftKeysStr = this.keymap === 'wasd' ? '←↓ (A/S)' : `${orbKeys.left[0]} / ${orbKeys.left[1]}`;
     const rightKeysStr = this.keymap === 'wasd' ? '↑→ (W/D)' : `${orbKeys.right[0]} / ${orbKeys.right[1]}`;
-    const allKeysCompact = this.keymap === 'wasd' ? 'WASD/方向' : `${orbKeys.left[0]}${orbKeys.left[1]}/${orbKeys.right[0]}${orbKeys.right[1]}`;
+    const allKeysCompact = this.keymap === 'wasd' ? pt('kmArrowsCompact') : `${orbKeys.left[0]}${orbKeys.left[1]}/${orbKeys.right[0]}${orbKeys.right[1]}`;
 
     // Left Blue Pill
     const leftLit = this.laneDown[0] || flBlue > 0.36;
@@ -2493,7 +2494,7 @@ export class PianoRhythmEngine {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = leftLit ? '#061a2b' : '#bae6fd';
-    ctx.fillText(`● 蓝 ${leftKeysStr}`, d.dockX + 10 + pillW * 0.5, footY + pillH * 0.52);
+    ctx.fillText(`● ${pt('hudBlue')} ${leftKeysStr}`, d.dockX + 10 + pillW * 0.5, footY + pillH * 0.52);
     ctx.restore();
 
     // Right Gold Pill
@@ -2510,7 +2511,7 @@ export class PianoRhythmEngine {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = rightLit ? '#1c1304' : '#fde68a';
-    ctx.fillText(`● 金 ${rightKeysStr}`, rightPillX + pillW * 0.5, footY + pillH * 0.52);
+    ctx.fillText(`● ${pt('hudGold')} ${rightKeysStr}`, rightPillX + pillW * 0.5, footY + pillH * 0.52);
     ctx.restore();
 
     // Center micro-hint
@@ -2528,7 +2529,7 @@ export class PianoRhythmEngine {
             : `🔥 ${this.combo} COMBO`
           : centerGap < 126
             ? allKeysCompact
-            : `◀ 点左右半区或按 ${allKeysCompact}`;
+            : pt('hudTapOrPress', undefined, { keys: allKeysCompact });
       ctx.fillText(midHint, d.dockX + d.dockW * 0.5, footY + pillH * 0.52, centerGap);
       ctx.restore();
     }
@@ -2549,8 +2550,8 @@ export class PianoRhythmEngine {
       ctx.save();
       ctx.globalAlpha = pulse;
       if (!portrait2k) {
-        const line1 = `${getDifficultyLabel(this.difficulty)} · 2K卷轴`;
-        const line2 = `蓝 ${leftKeysStr} | 金 ${rightKeysStr}`;
+        const line1 = `${getDifficultyLabel(this.difficulty)} · ${pt('lane2kChip')}`;
+        const line2 = `${pt('hudBlue')} ${leftKeysStr} | ${pt('hudGold')} ${rightKeysStr}`;
         ctx.font = '800 11px "Microsoft YaHei UI", "PingFang SC", sans-serif';
         const w1 = ctx.measureText(line1).width;
         ctx.font = '700 10.5px "Microsoft YaHei UI", "PingFang SC", sans-serif';
@@ -2577,7 +2578,7 @@ export class PianoRhythmEngine {
         ctx.lineWidth = 3.2;
         ctx.strokeStyle = 'rgba(0,0,0,0.82)';
         ctx.fillStyle = '#fde68a';
-        const promptTxt = `${getDifficultyLabel(this.difficulty)} 2键卷轴 · 蓝 ${leftKeysStr} · 金 ${rightKeysStr}`;
+        const promptTxt = `${getDifficultyLabel(this.difficulty)} ${pt('lane2kLabel')} · ${pt('hudBlue')} ${leftKeysStr} · ${pt('hudGold')} ${rightKeysStr}`;
         const promptY2k = Math.max(safeTopY, d.dockY - 14);
         ctx.strokeText(promptTxt, d.w * 0.5, promptY2k, d.w - 20);
         ctx.fillText(promptTxt, d.w * 0.5, promptY2k, d.w - 20);
@@ -2642,9 +2643,9 @@ export class PianoRhythmEngine {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#fde68a';
-      const resumeKeys = this.keymap === 'qwer' ? 'Q/W/E/R' : this.keymap === 'wasd' ? 'WASD/方向键' : 'D/F/J/K';
+      const resumeKeys = this.keymap === 'qwer' ? 'Q/W/E/R' : this.keymap === 'wasd' ? pt('kmArrowsCompact') : 'D/F/J/K';
       ctx.fillText(
-        `⏸ 已暂停 · 按空格或 ${resumeKeys} 继续`,
+        pt('hudPaused2k', undefined, { keys: resumeKeys }),
         d.dockX + d.dockW * 0.5,
         d.dockY + d.dockH * 0.5,
         d.dockW - 24,
@@ -3058,7 +3059,7 @@ export class PianoRhythmEngine {
 
         ctx.font = '700 10px "Microsoft YaHei UI", sans-serif';
         ctx.fillStyle = pressed ? (isLeft ? '#071a2b' : '#1b1407') : isLeft ? 'rgba(147, 197, 253, 0.45)' : 'rgba(253, 230, 138, 0.45)';
-        ctx.fillText(isLeft ? '左手' : '右手', cxLane, capY + capH * 0.78);
+        ctx.fillText(isLeft ? pt('hudLeftHand') : pt('hudRightHand'), cxLane, capY + capH * 0.78);
       } else {
         const capFontPx =
           lanes === 6
@@ -3093,7 +3094,7 @@ export class PianoRhythmEngine {
       ctx.globalAlpha = pulse;
       if (!g.portrait) {
         const line1 = getDifficultyLabel(this.difficulty);
-        const line2 = showTouchPads ? '点按蓝 / 金轨' : `${leftStr}  |  ${rightStr}`;
+        const line2 = showTouchPads ? pt('hudTapBlueGold') : `${leftStr}  |  ${rightStr}`;
         ctx.font = '800 11px "Microsoft YaHei UI", "PingFang SC", sans-serif';
         const w1 = ctx.measureText(line1).width;
         ctx.font = '700 10.5px ui-monospace, Consolas, "Microsoft YaHei UI", sans-serif';
@@ -3118,8 +3119,8 @@ export class PianoRhythmEngine {
         const promptFontPx = 14;
         ctx.font = `800 ${promptFontPx}px "Microsoft YaHei UI", "PingFang SC", sans-serif`;
         const promptText = showTouchPads
-          ? `${getDifficultyLabel(this.difficulty)} · 双拇指点击下方蓝/金触控键`
-          : `${getDifficultyLabel(this.difficulty)} · 蓝轨 ${leftStr}  |  金轨 ${rightStr}`;
+          ? pt('hudPortraitTouchPrompt', undefined, { diff: getDifficultyLabel(this.difficulty) })
+          : pt('hudPortraitKeyPrompt', undefined, { diff: getDifficultyLabel(this.difficulty), left: leftStr, right: rightStr });
         const promptY = Math.max(highwaySafeHudTop + 6, g.yTop + (g.yHit - g.yTop) * 0.36);
         const textW = Math.min(g.w - 36, ctx.measureText(promptText).width);
         const pillW = textW + 22;
@@ -3198,7 +3199,7 @@ export class PianoRhythmEngine {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#fde68a';
       ctx.fillText(
-        showTouchPads ? '⏸ 已暂停 · 点任意轨道继续' : '⏸ 已暂停 · 按空格或轨道键继续',
+        showTouchPads ? pt('hudPausedTouch') : pt('hudPausedKeys'),
         g.cx,
         (g.yTop + g.yHit) * 0.5,
         g.w - 24,

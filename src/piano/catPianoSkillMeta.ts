@@ -17,3 +17,26 @@ export const CAT_PIANO_DOCK_ICON_SVG =
   '<path d="M8 4v9M12 4v9M16 4v9"/>' +
   '<path d="M9.5 13v7M14.5 13v7"/>' +
   '</svg>';
+
+const PIANO_TILE_TEXT: Record<string, { unsupported: string; playing: string; playingExit: string; def: string }> = {
+  'zh-CN': { unsupported: '暂不支持开放角色', playing: '演奏中 · {title}', playingExit: '演奏中 · 点击退出', def: '2D / 3D 音乐厅钢琴' },
+  'zh-TW': { unsupported: '暫不支援開放角色', playing: '演奏中 · {title}', playingExit: '演奏中 · 點擊退出', def: '2D / 3D 音樂廳鋼琴' },
+  'en-US': { unsupported: 'Open skins unsupported', playing: 'Playing · {title}', playingExit: 'Playing · Click to exit', def: '2D / 3D Concert Piano' },
+  'ja-JP': { unsupported: 'このキャラは非対応です', playing: '演奏中 · {title}', playingExit: '演奏中 · クリックで終了', def: '2D / 3D コンサートピアノ' },
+  'ko-KR': { unsupported: '지원하지 않는 캐릭터입니다', playing: '연주 중 · {title}', playingExit: '연주 중 · 클릭하여 종료', def: '2D / 3D 콘서트 피아노' },
+  'es-ES': { unsupported: 'Aspecto abierto no compatible', playing: 'Tocando · {title}', playingExit: 'Tocando · Clic para salir', def: 'Piano de concierto 2D / 3D' },
+  'pt-BR': { unsupported: 'Skin aberta não suportada', playing: 'Tocando · {title}', playingExit: 'Tocando · Clique para sair', def: 'Piano de concerto 2D / 3D' },
+  'ru-RU': { unsupported: 'Открытый скин не поддерживается', playing: 'Играет · {title}', playingExit: 'Играет · Клик для выхода', def: '2D / 3D концертный рояль' },
+  'de-DE': { unsupported: 'Offener Skin nicht unterstützt', playing: 'Spielt · {title}', playingExit: 'Spielt · Klicken zum Beenden', def: '2D / 3D Konzertflügel' },
+  'ar-EG': { unsupported: 'المظهر المفتوح غير مدعوم', playing: 'يعزف · {title}', playingExit: 'يعزف · انقر للخروج', def: 'بيانو حفلات 2D / 3D' },
+};
+
+export function getCatPianoTileSubText(
+  locale: string,
+  kind: 'unsupported' | 'playing' | 'playingExit' | 'def',
+  pieceTitle?: string,
+): string {
+  const rec = PIANO_TILE_TEXT[locale] ?? PIANO_TILE_TEXT['en-US'];
+  const raw = rec[kind];
+  return pieceTitle ? raw.replace('{title}', pieceTitle) : raw;
+}

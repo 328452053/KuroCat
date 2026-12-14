@@ -415,6 +415,24 @@
                   <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
                 </button>
               </div>
+
+              <div class="setting-row hidden" id="christmas-scarf-row">
+                <span class="setting-label crown-label-wrap">
+                  <span class="crown-emoji" id="christmas-scarf-emoji" aria-hidden="true">🧣</span>
+                  <span id="christmas-scarf-row-label" data-i18n="menu.christmas_scarf_label">手织圣诞红围巾</span>
+                </span>
+                <button
+                  class="inline-switch-btn"
+                  data-action="toggle-wear-christmas-scarf"
+                  id="sw-wear-christmas-scarf"
+                  type="button"
+                  role="switch"
+                  aria-checked="false"
+                  aria-label="Knitted Christmas Scarf"
+                >
+                  <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                </button>
+              </div>
             </div>
           </section>
 
@@ -458,14 +476,14 @@
                 id="scale-slider"
                 class="scale-slider"
                 min="20"
-                max="150"
+                max="200"
                 step="1"
                 value="100"
               />
               <div class="scale-ticks">
                 <span>20%</span>
                 <span class="scale-tick-mid">100%</span>
-                <span>150%</span>
+                <span>200%</span>
               </div>
             </div>
             <div class="card-divider"></div>
@@ -1112,6 +1130,58 @@
                 <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
               </button>
 
+              <div class="setting-row" id="desktop-hud-row" data-i18n-title="menu.desktop_hud_title" title="控制鱼缸、钓鱼、猫咖、钢琴等桌面悬浮按钮的显示方式（默认鼠标悬停时显示）">
+                <span class="setting-label" data-i18n="menu.desktop_hud_short">桌面按钮</span>
+                <div class="seg-control seg-3">
+                  <button
+                    class="seg-btn active"
+                    data-hudmode="auto"
+                    data-i18n="menu.desktop_hud_auto"
+                    data-i18n-title="menu.desktop_hud_auto_title"
+                    type="button"
+                    title="平时隐藏按钮保持简洁，鼠标移上去自动浮现"
+                  >悬停</button>
+                  <button
+                    class="seg-btn"
+                    data-hudmode="always"
+                    data-i18n="menu.desktop_hud_always"
+                    data-i18n-title="menu.desktop_hud_always_title"
+                    type="button"
+                    title="所有悬浮操作按钮始终保持显示"
+                  >常显</button>
+                  <button
+                    class="seg-btn"
+                    data-hudmode="hidden"
+                    data-i18n="menu.desktop_hud_hidden"
+                    data-i18n-title="menu.desktop_hud_hidden_title"
+                    type="button"
+                    title="纯净观赏模式：彻底隐藏鱼缸与玩法悬浮按钮（右键或快捷键可恢复）"
+                  >隐藏</button>
+                </div>
+              </div>
+
+              <div class="setting-row hotkey-row">
+                <span class="setting-label" data-i18n="menu.hud_hotkey_label">显隐按钮快捷键</span>
+                <div class="hotkey-controls">
+                  <button
+                    class="hotkey-record-btn"
+                    id="btn-hud-hotkey"
+                    type="button"
+                    data-i18n-title="menu.hud_hotkey_title"
+                    title="点击后按下组合键自定义（一键隐藏或恢复桌面悬浮按钮；Esc 取消）"
+                  >Alt+Shift+H</button>
+                  <button
+                    class="hotkey-clear-btn"
+                    id="btn-hud-hotkey-clear"
+                    type="button"
+                    data-i18n-title="menu.pause_hotkey_clear"
+                    title="清除快捷键"
+                    aria-label="清除快捷键"
+                  >✕</button>
+                </div>
+              </div>
+              <div class="hotkey-status-hint hidden" id="hud-hotkey-hint"></div>
+
               <button class="toggle-row" data-action="toggle-autostart" type="button" role="switch" aria-checked="false" id="sw-autostart">
                 <span class="toggle-label" data-i18n="menu.toggle_autostart">开机自动启动</span>
                 <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
@@ -1548,10 +1618,13 @@
                   </div>
                   <div class="hotkey-status-hint hidden" id="pause-hotkey-hint"></div>
 
-                  <div class="setting-row">
-                    <span class="setting-label" data-i18n="menu.fps_short">帧率上限</span>
-                    <div class="seg-control seg-3">
+                  <div class="tail-section">
+                    <div class="card-head">
+                      <span class="setting-label" data-i18n="menu.fps_short">帧率上限</span>
+                    </div>
+                    <div class="seg-control seg-4">
                       <button class="seg-btn active" data-fpscap="0" data-i18n="menu.fps_auto" data-i18n-title="menu.fps_auto_title" title="日常 60 FPS，游戏或 CAD/设计软件前台自动省电 30 FPS" type="button">自动</button>
+                      <button class="seg-btn" data-fpscap="999" data-i18n="menu.fps_uncapped" data-i18n-title="menu.fps_uncapped_title" title="跟随显示器原生刷新率（120/144/240Hz），不因游戏或 CAD 自动降帧" type="button">不限</button>
                       <button class="seg-btn" data-fpscap="60" data-i18n="menu.fps_60" data-i18n-title="menu.fps_60_title" title="始终保持 60 FPS，不因游戏或 CAD/设计软件自动降帧" type="button">60 帧</button>
                       <button class="seg-btn" data-fpscap="30" data-i18n="menu.fps_eco" data-i18n-title="menu.fps_eco_title" title="始终保持 30 FPS 省电模式" type="button">30 帧</button>
                     </div>

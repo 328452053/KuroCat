@@ -14,7 +14,7 @@ use crate::handover_stage::{self, HandoverStage};
 use crate::linux_webview::{build_linux_input_region_shape, LinuxInputRegionSpec};
 use crate::{
     activity_stats, companion_memory, game_detect, gamepad, input_hook, mcp, obs, piano_history,
-    piano_scores, privacy, skills, skills_image, tray, updater, wardrobe,
+    piano_scores, privacy, skills, skills_file, skills_image, tray, updater, wardrobe,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -58,7 +58,7 @@ pub fn base_dimensions(layout: &str) -> (f64, f64) {
 
 pub fn window_dimensions(layout: &str, scale: f64) -> (f64, f64) {
     let (bw, bh) = base_dimensions(layout);
-    let s = scale.clamp(0.20, 1.50);
+    let s = scale.clamp(0.20, 2.00);
     (
         (bw * s).round().max(MIN_WINDOW_WIDTH),
         (bh * s).round().max(MIN_WINDOW_HEIGHT),
@@ -168,7 +168,10 @@ pub struct AppState {
     pub headroom_banner_open: Arc<AtomicBool>,
     pub treat_active: Arc<AtomicBool>,
     pub fishing_active: Arc<AtomicBool>,
+    pub rhythm_capture_active: Arc<AtomicBool>,
     pub skill_dock_active: Arc<AtomicBool>,
+    pub skill_dock_hit_rect: Arc<Mutex<Option<[f64; 4]>>>,
+    pub skill_dock_dragging: Arc<AtomicBool>,
     pub night_lamp_hit_rect: Arc<Mutex<Option<[f64; 4]>>>,
     pub companion_gift_hit_rect: Arc<Mutex<Option<[f64; 4]>>>,
     pub fishing_snapshot: Mutex<Option<Value>>,
@@ -1604,8 +1607,8 @@ pub fn open_skill_host_window_kylin(app: &AppHandle, skill_id: &str) -> Result<(
     close_context_menu(app);
     let clean_id = skills::sanitize_skill_id(skill_id);
     let meta = skills::get_installed_skill(&clean_id).ok_or_else(|| "技能未安装".to_string())?;
-    let win_w = meta.window.width.clamp(380.0, 960.0).round() as i32;
-    let win_h = meta.window.height.clamp(480.0, 960.0).round() as i32;
+    let win_w = meta.window.width.clamp(240.0, 960.0).round() as i32;
+    let win_h = meta.window.height.clamp(110.0, 960.0).round() as i32;
     let title = meta
         .name
         .get("zh-CN")
@@ -1652,7 +1655,7 @@ pub fn open_skill_host_window_kylin(app: &AppHandle, skill_id: &str) -> Result<(
 
 fn start_kylin_skills_workday_watcher(app: AppHandle) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(20));
+        std::thread::sleep(Duration::from_secs(15));
         activity_stats::flush_if_dirty(false);
         companion_memory::flush_if_dirty(false);
         if let Some(due) = activity_stats::check_workday_reminder_due() {
@@ -1669,6 +1672,9 @@ fn start_kylin_skills_workday_watcher(app: AppHandle) {
                 });
                 let _ = app.emit_to("main", "kuro-skill-workday-reminder", payload);
             }
+        }
+        for custom_due in skills::poll_due_custom_reminders() {
+            let _ = app.emit_to("main", "kuro-skill-custom-reminder", &custom_due);
         }
     });
 }
@@ -1801,7 +1807,7 @@ fn should_cancel_handover_stage_on_settings_change(
 
 pub fn update_settings(app: &AppHandle, mut patch: AppSettings) -> AppSettings {
     let state = app.state::<AppState>();
-    patch.scale = patch.scale.clamp(0.20, 1.50);
+    patch.scale = patch.scale.clamp(0.20, 2.00);
     patch.opacity = config::normalize_opacity(patch.opacity);
     patch.sound_volume = config::normalize_sound_volume(patch.sound_volume);
     let clean_breed = sanitize_cat_id(&patch.cat_breed);
@@ -1842,6 +1848,8 @@ pub fn update_settings(app: &AppHandle, mut patch: AppSettings) -> AppSettings {
     patch.fps_cap = config::normalize_fps_cap(patch.fps_cap);
     patch.language = config::normalize_language(&patch.language);
     patch.pause_hotkey = config::normalize_pause_hotkey(&patch.pause_hotkey);
+    patch.desktop_hud_mode = config::normalize_desktop_hud_mode(&patch.desktop_hud_mode);
+    patch.hud_hotkey = config::normalize_pause_hotkey(&patch.hud_hotkey);
     patch.treat_flavor = config::normalize_treat_flavor(&patch.treat_flavor);
     patch.companion_mode = config::normalize_companion_mode(&patch.companion_mode);
     patch.companion_bubble_style =
@@ -1866,6 +1874,7 @@ pub fn update_settings(app: &AppHandle, mut patch: AppSettings) -> AppSettings {
         prev_hide_pet,
         prev_live_enabled,
         prev_pause_hotkey,
+        prev_hud_hotkey,
         prev_always_on_top,
         prev_yield_on_fullscreen,
         prev_render_mode,
@@ -1879,6 +1888,7 @@ pub fn update_settings(app: &AppHandle, mut patch: AppSettings) -> AppSettings {
             should_hide_desktop_pet(&s),
             s.live_capture_enabled,
             s.pause_hotkey.clone(),
+            s.hud_hotkey.clone(),
             s.always_on_top,
             s.yield_on_fullscreen,
             s.render_mode.clone(),
@@ -1897,6 +1907,10 @@ pub fn update_settings(app: &AppHandle, mut patch: AppSettings) -> AppSettings {
     if patch.pause_hotkey != prev_pause_hotkey {
         input_hook::set_pause_hotkey(&patch.pause_hotkey);
     }
+    if patch.hud_hotkey != prev_hud_hotkey {
+        input_hook::set_hud_hotkey(&patch.hud_hotkey);
+    }
+    tray::remember_visible_hud_mode(&patch.desktop_hud_mode);
     obs::sync_obs_server(app, patch.obs_enabled, patch.obs_port);
 
     let next_hide_pet = should_hide_desktop_pet(&patch);
@@ -2929,6 +2943,8 @@ fn reload_and_emit_all(app: &AppHandle) {
         .store(disk_settings.mcp_enabled, Ordering::Relaxed);
     input_hook::set_expression_hotkeys_enabled(disk_settings.expression_hotkeys);
     input_hook::set_pause_hotkey(&disk_settings.pause_hotkey);
+    input_hook::set_hud_hotkey(&disk_settings.hud_hotkey);
+    tray::remember_visible_hud_mode(&disk_settings.desktop_hud_mode);
     obs::sync_obs_server(app, disk_settings.obs_enabled, disk_settings.obs_port);
     if live_needs_sync
         || (disk_settings.live_capture_enabled && app.get_webview_window("live").is_none())
@@ -3261,6 +3277,7 @@ fn start_hit_test_loop(app: AppHandle) {
                 let is_headroom_banner = state.headroom_banner_open.load(Ordering::Acquire);
                 let is_treat = state.treat_active.load(Ordering::Acquire);
                 let is_fishing = state.fishing_active.load(Ordering::Acquire);
+                let is_rhythm_capture = state.rhythm_capture_active.load(Ordering::Acquire);
                 let picker_bounds = *state.tail_picker_bounds.lock().unwrap();
 
                 if always_on_top && !is_menu && picker_bounds.is_none() && !is_drag {
@@ -3301,7 +3318,7 @@ fn start_hit_test_loop(app: AppHandle) {
                     && !is_menu
                     && !is_banner
                     && !is_treat
-                    && !is_fishing
+                    && !is_rhythm_capture
                     && picker_bounds.is_none()
                     && ctrl_pressed;
 
@@ -3364,6 +3381,13 @@ fn start_hit_test_loop(app: AppHandle) {
                 });
 
                 let skill_dock_active = state.skill_dock_active.load(Ordering::Relaxed);
+                let is_skill_dock_dragging = state.skill_dock_dragging.load(Ordering::Relaxed);
+                let skill_dock_rect = state
+                    .skill_dock_hit_rect
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .map(|r| crate::linux_webview::norm_box_to_logical_rect(r, win_log_w, win_log_h));
                 let night_lamp_rect = state.night_lamp_hit_rect.lock().ok().and_then(|g| *g).map(|r| {
                     shift_rect(crate::linux_webview::norm_box_to_logical_rect(
                         r,
@@ -3387,10 +3411,14 @@ fn start_hit_test_loop(app: AppHandle) {
                 let spec = LinuxInputRegionSpec {
                     win_log_w,
                     win_log_h,
-                    full_capture: is_drag || is_treat || is_fishing,
-                    locked: (effective_locked || ctrl_click_through) && !(is_treat || is_fishing),
+                    full_capture: is_drag
+                        || is_treat
+                        || is_rhythm_capture
+                        || is_skill_dock_dragging
+                        || (is_fishing && !effective_locked && !ctrl_click_through),
+                    locked: (effective_locked || ctrl_click_through) && !(is_treat || is_rhythm_capture),
                     layout: layout_static,
-                    scale_millis: (scale.clamp(0.20, 1.50) * 1000.0).round() as u16,
+                    scale_millis: (scale.clamp(0.20, 2.00) * 1000.0).round() as u16,
                     peek_edge: peek_static,
                     banner_open: is_banner,
                     banner_height_log: state
@@ -3403,6 +3431,7 @@ fn start_hit_test_loop(app: AppHandle) {
                     right_offset_log,
                     is_2d_stage,
                     skill_dock_active,
+                    skill_dock_rect,
                     night_lamp_rect,
                     companion_gift_rect,
                     picker_rects,
@@ -3439,7 +3468,7 @@ fn start_hit_test_loop(app: AppHandle) {
                 let stage_log_w_f = (stage_w / sf).max(1.0);
                 let stage_log_h_f = (stage_h / sf).max(1.0);
                 let (pet_rx, pet_ry) = if is_2d_stage {
-                    let cur_scale = scale.clamp(0.20, 1.50);
+                    let cur_scale = scale.clamp(0.20, 2.00);
                     let pet_w_frac = ((bw * cur_scale) / stage_log_w_f).clamp(0.05, 1.0);
                     let pet_h_frac = ((bh * cur_scale) / stage_log_h_f).clamp(0.05, 1.0);
                     let pet_x0 = 1.0 - pet_w_frac;
@@ -3469,7 +3498,8 @@ fn start_hit_test_loop(app: AppHandle) {
                     || is_banner
                     || over_headroom_banner
                     || is_treat
-                    || is_fishing
+                    || is_rhythm_capture
+                    || is_skill_dock_dragging
                     || picker_bounds.is_some();
                 let hover_fade_active = compute_hover_fade_active(
                     hover_fade_mode,
@@ -3722,6 +3752,8 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
         "get_tablet_active" => json_ok(json!(game_detect::is_tablet_active())),
         "get_gamepad_active" => json_ok(json!(gamepad::is_gamepad_active())),
         "get_pause_hotkey_status" => json_ok(json!(input_hook::pause_hotkey_status())),
+        "get_hud_hotkey_status" => json_ok(json!(input_hook::hud_hotkey_status())),
+        "toggle_desktop_hud_mode" => json_ok(json!(tray::toggle_desktop_hud_hidden(app))),
         "get_mcp_config" => json_ok(json!(get_mcp_config())),
         "copy_text_to_clipboard" => {
             let text = args
@@ -4183,6 +4215,83 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
                 Err(e) => IpcReply::Error(e),
             }
         }
+        "skills_storage_list_keys" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            match skills::list_skill_storage_keys(id) {
+                Ok(keys) => json_ok(keys),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skills_storage_step_counter" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let delta = args.get("delta").and_then(|v| v.as_i64()).unwrap_or(1);
+            let min_val = args.get("minVal").and_then(|v| v.as_i64()).unwrap_or(0);
+            let max_val = args.get("maxVal").and_then(|v| v.as_i64()).unwrap_or(9999);
+            match skills::step_skill_storage_counter(id, key, delta, min_val, max_val) {
+                Ok(next) => json_ok(next),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skills_get_system_status" => json_ok(skills::get_skill_system_status()),
+        "skills_reminder_upsert" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let parsed = args
+                .get("rule")
+                .cloned()
+                .and_then(|v| serde_json::from_value::<skills::SkillReminderInput>(v).ok());
+            match parsed {
+                Some(rule) => match skills::upsert_skill_reminder(id, rule) {
+                    Ok(saved) => json_ok(saved),
+                    Err(e) => IpcReply::Error(e),
+                },
+                None => IpcReply::Error("无效的提醒规则参数".to_string()),
+            }
+        }
+        "skills_reminder_list" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            match skills::list_skill_reminders(id) {
+                Ok(list) => json_ok(list),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skills_reminder_remove" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let rule_id = args.get("ruleId").and_then(|v| v.as_str()).unwrap_or("");
+            match skills::remove_skill_reminder(id, rule_id) {
+                Ok(()) => json_ok(Value::Null),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skills_reminder_clear" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            match skills::clear_skill_reminders(id) {
+                Ok(()) => json_ok(Value::Null),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skill_pick_text_file" => {
+            let title = args.get("title").and_then(|v| v.as_str());
+            let exts: Option<Vec<String>> = args
+                .get("extensions")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            match skills_file::pick_text_file(title, exts.as_deref()) {
+                Ok(res) => json_ok(res),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skill_save_text_file" => {
+            let title = args.get("title").and_then(|v| v.as_str());
+            let default_name = args.get("defaultName").and_then(|v| v.as_str());
+            let exts: Option<Vec<String>> = args
+                .get("extensions")
+                .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            match skills_file::save_text_file(title, default_name, exts.as_deref(), content) {
+                Ok(res) => json_ok(res),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
         "skills_open_plaza_url" => {
             updater::open_url_in_browser("https://kurocat.org/skills/");
             json_ok(Value::Null)
@@ -4212,6 +4321,7 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
             let date = args.get("date").and_then(|v| v.as_str());
             json_ok(activity_stats::get_day_snapshot(date))
         }
+        "activity_get_live_state" => json_ok(activity_stats::get_live_activity_state()),
         "activity_get_history" => {
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(90) as usize;
             json_ok(activity_stats::get_recent_history(limit))
@@ -4442,9 +4552,43 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
             }
             json_ok(Value::Null)
         }
+        "set_main_keyboard_capture" => {
+            let active = args
+                .get("active")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            state.rhythm_capture_active.store(active, Ordering::Release);
+            json_ok(Value::Null)
+        }
         "set_skill_dock_active" => {
             let active = args.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
             state.skill_dock_active.store(active, Ordering::Relaxed);
+            if !active {
+                state.skill_dock_dragging.store(false, Ordering::Relaxed);
+                if let Ok(mut guard) = state.skill_dock_hit_rect.lock() {
+                    *guard = None;
+                }
+            }
+            json_ok(Value::Null)
+        }
+        "set_skill_dock_hit_rect" => {
+            let parsed = args
+                .get("rect")
+                .cloned()
+                .and_then(|v| serde_json::from_value::<Option<[f64; 4]>>(v).ok())
+                .flatten()
+                .filter(|r| r.iter().all(|v| v.is_finite()) && r[2] > r[0] && r[3] > r[1]);
+            if let Ok(mut guard) = state.skill_dock_hit_rect.lock() {
+                *guard = parsed;
+            }
+            json_ok(Value::Null)
+        }
+        "set_skill_dock_dragging" => {
+            let dragging = args
+                .get("dragging")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            state.skill_dock_dragging.store(dragging, Ordering::Relaxed);
             json_ok(Value::Null)
         }
         "set_night_lamp_hit_rect" => {
@@ -4683,7 +4827,7 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
         }
         "preview_scale" => {
             if let Some(scale) = args.get("scale").and_then(|v| v.as_f64()) {
-                let clamped = scale.clamp(0.20, 1.50);
+                let clamped = scale.clamp(0.20, 2.00);
                 let _ = app.emit("kuro-scale-preview", clamped);
             }
             json_ok(Value::Null)
@@ -5111,7 +5255,10 @@ pub fn run_kylin_app() -> Result<(), String> {
         headroom_banner_open: Arc::new(AtomicBool::new(false)),
         treat_active: Arc::new(AtomicBool::new(false)),
         fishing_active: Arc::new(AtomicBool::new(false)),
+        rhythm_capture_active: Arc::new(AtomicBool::new(false)),
         skill_dock_active: Arc::new(AtomicBool::new(false)),
+        skill_dock_hit_rect: Arc::new(Mutex::new(None)),
+        skill_dock_dragging: Arc::new(AtomicBool::new(false)),
         night_lamp_hit_rect: Arc::new(Mutex::new(None)),
         companion_gift_hit_rect: Arc::new(Mutex::new(None)),
         fishing_snapshot: Mutex::new(crate::progress::load_fishing_state()),
@@ -5200,6 +5347,8 @@ pub fn run_kylin_app() -> Result<(), String> {
     // Start shared Linux native background watchers
     input_hook::set_expression_hotkeys_enabled(initial_settings.expression_hotkeys);
     input_hook::set_pause_hotkey(&initial_settings.pause_hotkey);
+    input_hook::set_hud_hotkey(&initial_settings.hud_hotkey);
+    tray::remember_visible_hud_mode(&initial_settings.desktop_hud_mode);
     input_hook::start_global_hooks(app.clone());
     privacy::start_password_privacy_watcher(app.clone(), settings_arc.clone(), paused_arc.clone());
     game_detect::start_game_detection_watcher(app.clone(), settings_arc, paused_arc.clone());

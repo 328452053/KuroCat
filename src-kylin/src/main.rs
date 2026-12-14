@@ -49,6 +49,8 @@ pub mod privacy;
 pub mod progress;
 #[path = "../../src-tauri/src/skills.rs"]
 pub mod skills;
+#[path = "../../src-tauri/src/skills_file.rs"]
+pub mod skills_file;
 #[path = "../../src-tauri/src/skills_image.rs"]
 pub mod skills_image;
 #[path = "../../src-tauri/src/updater.rs"]

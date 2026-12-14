@@ -1,12 +1,16 @@
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getActiveLocale, onLocaleChange, t } from './i18n';
-import { CAT_PIANO_SKILL_ID } from './piano/catPianoSkillMeta';
+import { CAT_PIANO_SKILL_ID, getCatPianoTileSubText } from './piano/catPianoSkillMeta';
 import {
   isSkillPinnedToDock,
+  loadSkillDockPlacement,
+  saveSkillDockPlacement,
   setSkillPinnedToDock,
   SKILL_DOCK_EVENT_PIN,
+  SKILL_DOCK_EVENT_PLACEMENT,
   supportsSkillDock,
+  type SkillDockPlacement,
 } from './skillDockPrefs';
 
 export interface InstalledSkillMeta {
@@ -118,6 +122,7 @@ function computeSkillsRenderSignature(visibleSkills: InstalledSkillMeta[]): stri
   const cafeOn = Boolean(host?.isCafeActive?.());
   const cafeCups = host?.getCafeTodayCups?.() ?? 0;
   const pianoOn = Boolean(host?.isPianoActive?.());
+  const dockPlacement = loadSkillDockPlacement().mode;
   const pianoTitle = host?.getPianoPieceTitle?.() ?? '';
   const actKey = todayActivity
     ? `${todayActivity.totalKeys}:${todayActivity.totalClicks}:${todayActivity.clockOutAt ?? ''}`
@@ -127,7 +132,7 @@ function computeSkillsRenderSignature(visibleSkills: InstalledSkillMeta[]): stri
       const upd = skillUpdatesMap.get(s.id);
       const updKey = upd ? `${upd.latestVersion}:${upd.compatible ? 1 : 0}` : '';
       const busy = updatingSkillIds.has(s.id) ? 1 : 0;
-      return `${s.id}@${s.version}:${s.enabled ? 1 : 0}:${isSkillPinnedToDock(s.id) ? 1 : 0}:${updKey}:${busy}`;
+      return `${s.id}@${s.version}:${s.enabled ? 1 : 0}:${isSkillPinnedToDock(s.id) ? 1 : 0}:${dockPlacement}:${updKey}:${busy}`;
     })
     .join(',');
   return `${loc}|n:${nonCat ? 1 : 0}|${itemsKey}|d:${openDrawerSkillId ?? ''}|x:${pendingDeleteSkillId ?? ''}|u:${checkingUpdates ? 1 : 0}:${updatingAll ? 1 : 0}|c:${cafeOn ? 1 : 0}:${cafeCups}|p:${pianoOn ? 1 : 0}:${pianoTitle}|a:${actKey}`;
@@ -426,8 +431,9 @@ function renderSkillsList(force = false): void {
       updateStrip.append(copyWrap, ctaBtn);
     }
 
-    // Optional Scheme-1 Bottom Skill Dock pin toggle (for skills supporting live bottom status pill)
+    // Optional Skill Dock pin toggle & placement switcher (bottom / top / drag-reset)
     let dockRow: HTMLDivElement | null = null;
+    let dockPosRow: HTMLDivElement | null = null;
     if (supportsSkillDock(skill)) {
       const pinned = isSkillPinnedToDock(skill.id);
       const zh = getActiveLocale().toLowerCase().startsWith('zh');
@@ -438,10 +444,10 @@ function renderSkillsList(force = false): void {
       dockMeta.className = 'inline-skill-drawer-meta';
       const dockLabel = document.createElement('span');
       dockLabel.className = 'setting-label';
-      dockLabel.textContent = zh ? '底部铭牌常驻' : 'Pin to Bottom Dock';
+      dockLabel.textContent = zh ? '贴猫铭牌常驻' : 'Pin Skill Dock';
       const dockHint = document.createElement('span');
       dockHint.className = 'inline-skill-code-tag';
-      dockHint.textContent = zh ? '键盘下方常驻，不挡头顶 AI 气泡' : 'Under keyboard · clear of AI bubbles';
+      dockHint.textContent = zh ? '可直接按住拖动改位置，自动防遮挡' : 'Drag dock directly · auto-avoids bubbles';
       dockMeta.append(dockLabel, dockHint);
 
       const dockToggleBtn = document.createElement('button');
@@ -449,7 +455,7 @@ function renderSkillsList(force = false): void {
       dockToggleBtn.className = 'inline-switch-btn inline-skill-toggle' + (pinned ? ' is-on' : '');
       dockToggleBtn.setAttribute('role', 'switch');
       dockToggleBtn.setAttribute('aria-checked', pinned ? 'true' : 'false');
-      dockToggleBtn.title = zh ? '在键盘下方常驻实时状态铭牌' : 'Show compact live pill below keyboard';
+      dockToggleBtn.title = zh ? '常驻实时状态铭牌（支持拖动改位置）' : 'Show live Skill Dock (draggable)';
       dockToggleBtn.innerHTML =
         '<span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>';
       dockToggleBtn.addEventListener('click', (ev) => {
@@ -464,6 +470,55 @@ function renderSkillsList(force = false): void {
       });
 
       dockRow.append(dockMeta, dockToggleBtn);
+
+      if (pinned) {
+        const curPlace = loadSkillDockPlacement();
+        dockPosRow = document.createElement('div');
+        dockPosRow.className = 'setting-row inline-skill-drawer-row inline-skill-dock-pos-row';
+
+        const posLabel = document.createElement('span');
+        posLabel.className = 'setting-label';
+        posLabel.textContent = zh
+          ? curPlace.mode === 'custom'
+            ? '铭牌位置（自定义）'
+            : '铭牌默认位置'
+          : curPlace.mode === 'custom'
+            ? 'Dock Pos (Custom)'
+            : 'Dock Position';
+
+        const pills = document.createElement('div');
+        pills.className = 'kb-pills';
+
+        const applyPos = (next: SkillDockPlacement) => {
+          markSkillWorkflowActive();
+          const saved = saveSkillDockPlacement(next);
+          if (host?.isTauri()) {
+            void emit(SKILL_DOCK_EVENT_PLACEMENT, saved).catch(() => {});
+          }
+          renderSkillsList(true);
+        };
+
+        const btnBottom = document.createElement('button');
+        btnBottom.type = 'button';
+        btnBottom.className = 'kb-pill' + (curPlace.mode === 'bottom' ? ' active' : '');
+        btnBottom.textContent = zh ? '下方' : 'Bottom';
+        btnBottom.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          applyPos({ mode: 'bottom', rx: 0.5, ry: 0.94 });
+        });
+
+        const btnTop = document.createElement('button');
+        btnTop.type = 'button';
+        btnTop.className = 'kb-pill' + (curPlace.mode === 'top' ? ' active' : '');
+        btnTop.textContent = zh ? '上方' : 'Top';
+        btnTop.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          applyPos({ mode: 'top', rx: 0.5, ry: 0.12 });
+        });
+
+        pills.append(btnBottom, btnTop);
+        dockPosRow.append(posLabel, pills);
+      }
     }
 
     // Bottom row: Open panel button + 2-tap Uninstall button
@@ -531,6 +586,7 @@ function renderSkillsList(force = false): void {
     drawer.append(switchRow);
     if (updateStrip) drawer.append(updateStrip);
     if (dockRow) drawer.append(dockRow);
+    if (dockPosRow) drawer.append(dockPosRow);
     drawer.append(actionRow);
     return drawer;
   };
@@ -639,18 +695,18 @@ function renderSkillsList(force = false): void {
           subEl.textContent = isZh ? '3D 手冲拉花吧台' : '3D Barista Counter';
         }
       } else if (isCatPiano) {
-        const isZh = getActiveLocale().toLowerCase().startsWith('zh');
+        const loc = getActiveLocale();
         const pieceTitle = (host?.getPianoPieceTitle?.() || '').trim();
         if (nonCatBlocked) {
-          subEl.textContent = isZh ? '暂不支持开放角色' : 'Open skins unsupported';
+          subEl.textContent = getCatPianoTileSubText(loc, 'unsupported');
         } else if (!skill.enabled) {
           subEl.textContent = t('menu.skill_sub_paused');
         } else if (pianoActiveNow) {
           subEl.textContent = pieceTitle
-            ? isZh ? `演奏中 · ${pieceTitle}` : `Playing · ${pieceTitle}`
-            : isZh ? '演奏中 · 点击退出' : 'Playing · Click to exit';
+            ? getCatPianoTileSubText(loc, 'playing', pieceTitle)
+            : getCatPianoTileSubText(loc, 'playingExit');
         } else {
-          subEl.textContent = isZh ? '2D / 3D 音乐厅钢琴' : '2D / 3D Concert Piano';
+          subEl.textContent = getCatPianoTileSubText(loc, 'def');
         }
       } else if (hasActivityPerm && skill.enabled && todayActivity) {
         const kStr = todayActivity.totalKeys.toLocaleString();

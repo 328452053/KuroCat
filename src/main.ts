@@ -55,6 +55,8 @@ import {
 } from './keyboardLayout';
 import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
 import {
+  DEFAULT_KNITTING_PERSISTED,
+  KNITTING_SCARF_TARGET_SECONDS,
   KNITTING_STORAGE_KEY,
   KNITTING_TARGET_SECONDS,
   loadKnittingPersisted,
@@ -166,6 +168,8 @@ interface AppSettings {
   soundMuted?: boolean;
   expressionHotkeys?: boolean;
   pauseHotkey?: string;
+  desktopHudMode?: 'auto' | 'always' | 'hidden';
+  hudHotkey?: string;
   autostart: boolean;
   autostartAdmin?: boolean;
   catBreed: string;
@@ -327,6 +331,8 @@ let settings: AppSettings = {
   soundMuted: false,
   expressionHotkeys: true,
   pauseHotkey: 'Alt+Shift+P',
+  desktopHudMode: 'auto',
+  hudHotkey: 'Alt+Shift+H',
   autostart: false,
   autostartAdmin: false,
   catBreed: 'black',
@@ -461,6 +467,9 @@ const companionGiftChipEl = document.getElementById('companion-gift-chip') as HT
 const companionLampCloseEl = document.getElementById('companion-lamp-close') as HTMLButtonElement | null;
 const companionWorryBallEl = document.getElementById('companion-worry-ball') as HTMLDivElement | null;
 const santaHatBubbleEl = document.getElementById('santa-hat-bubble') as HTMLDivElement | null;
+const santaHatBubbleTextEl = document.getElementById(
+  'santa-hat-bubble-text',
+) as HTMLSpanElement | null;
 const btnSantaHatBubbleCloseEl = document.getElementById(
   'btn-santa-hat-bubble-close',
 ) as HTMLButtonElement | null;
@@ -480,8 +489,130 @@ let win7AfterRenderHook: ((fromAfterRender?: boolean) => void) | null = null;
 let win7ResetFrameCacheFn: (() => void) | null = null;
 const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 const stageArbiter = new StageArbiter();
+let lastSkillPetReactAt = 0;
+let lastSkillPetSfxAt = 0;
+
+function triggerSkillPetReaction(action: string, durationMs = 2400): void {
+  if (
+    privacyActive ||
+    fishingSnapshot.active ||
+    cafeModeActive ||
+    pianoModeActive ||
+    treatModeActive ||
+    tailPickerOpen
+  ) {
+    return;
+  }
+  const now = performance.now();
+  if (now - lastSkillPetReactAt < 1100) return;
+  lastSkillPetReactAt = now;
+  const dur = Math.max(800, Math.min(6000, Math.round(durationMs)));
+  switch (action) {
+    case 'happy':
+      if (active3d && engine3d) engine3d.triggerHappyDemo(dur / 1000);
+      else engine?.triggerHappyDemo(dur);
+      break;
+    case 'cheer':
+      if (active3d && engine3d) engine3d.triggerCheerDemo();
+      else engine?.triggerCheerDemo();
+      break;
+    case 'wave':
+      if (active3d && engine3d) engine3d.triggerWaveDemo();
+      else engine?.triggerWaveDemo();
+      break;
+    case 'curious':
+      if (active3d && engine3d) engine3d.triggerCuriousDemo(dur / 1000);
+      else engine?.triggerCuriousDemo(dur);
+      break;
+    case 'doze':
+      if (active3d && engine3d) engine3d.triggerDozeDemo();
+      else engine?.triggerDozeDemo();
+      break;
+    case 'yawn':
+      if (active3d && engine3d) engine3d.triggerYawnDemo();
+      else engine?.triggerYawnDemo();
+      break;
+    case 'stretch':
+      if (active3d && engine3d) engine3d.triggerStretchDemo();
+      else engine?.triggerStretchDemo();
+      break;
+    case 'groom':
+      if (active3d && engine3d) engine3d.triggerGroomDemo();
+      else engine?.triggerGroomDemo();
+      break;
+    case 'knead':
+      if (active3d && engine3d) engine3d.triggerKneadDemo();
+      else engine?.triggerKneadDemo();
+      break;
+    case 'slow_blink':
+      if (active3d && engine3d) engine3d.triggerSlowBlinkDemo();
+      else engine?.triggerSlowBlinkDemo();
+      break;
+    case 'chin_scratch':
+      if (active3d && engine3d) engine3d.triggerChinScratchDemo(dur / 1000);
+      else engine?.triggerChinScratchDemo(dur);
+      break;
+    case 'tail_pat':
+      if (active3d && engine3d) engine3d.triggerTailPatDemo();
+      else engine?.triggerTailPatDemo();
+      break;
+    case 'purr':
+      if (!isPurrMutedCharacter()) {
+        if (active3d && engine3d) engine3d.triggerSoftPurr(dur / 1000);
+        else engine?.triggerSoftPurr(dur);
+      }
+      break;
+    case 'wake':
+      if (active3d && engine3d) engine3d.triggerWakeDemo();
+      else engine?.triggerWakeDemo();
+      break;
+    default:
+      break;
+  }
+}
+
+function playSkillPetSfx(sound: string): void {
+  if (privacyActive) return;
+  const now = performance.now();
+  if (now - lastSkillPetSfxAt < 750) return;
+  lastSkillPetSfxAt = now;
+  switch (sound) {
+    case 'chime':
+      catAudio.playAgentNotice('done');
+      break;
+    case 'notice':
+      catAudio.playAgentNotice('waiting');
+      break;
+    case 'alert':
+      catAudio.playAgentNotice('error');
+      break;
+    case 'sneeze':
+      catAudio.playBoopSneeze();
+      break;
+    case 'meow':
+      catAudio.playTailFlick(false);
+      break;
+    case 'purr':
+      if (!isPurrMutedCharacter()) {
+        if (active3d && engine3d) engine3d.triggerSoftPurr(1.8);
+        else engine?.triggerSoftPurr(1800);
+      }
+      break;
+    case 'land':
+      catAudio.playSoftLand();
+      break;
+    case 'click':
+      catAudio.playLampPullClick(true);
+      break;
+    default:
+      break;
+  }
+}
+
 const skillDock = new SkillDockController({
   rootEl: skillDockEl,
+  petStageEl,
+  overheadStackEl,
   isTauri: () => isTauriRuntime,
   onOpenCafe: () => {
     void startCafeDesktop();
@@ -490,7 +621,39 @@ const skillDock = new SkillDockController({
     void startPianoDesktop();
   },
   onVisibilityChange: () => {
+    scheduleAgentBubbleLayout();
+    requestAnimationFrame(() => {
+      skillDock.syncHitRect();
+      syncWin7OverlayFn?.(false);
+    });
+  },
+  onPlacementChange: () => {
+    scheduleAgentBubbleLayout();
+    requestAnimationFrame(() => {
+      skillDock.syncHitRect();
+      syncWin7OverlayFn?.(false);
+    });
+  },
+  onCountdownVisualTick: () => {
     requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+  },
+  onCountdownBubble: (skillId, bubble) => {
+    overheadSkillBubbles.push({
+      id: `skill:${skillId}`,
+      skillId,
+      icon: bubble.icon || '✨',
+      title: bubble.title,
+      sub: bubble.sub || '',
+      accent: normalizeSkillBubbleAccent(bubble.accent),
+      actionLabel: bubble.actionLabel || '',
+      ttlMs: bubble.ttlMs ?? 12_000,
+    });
+  },
+  onQuickReaction: (action, durationMs) => {
+    triggerSkillPetReaction(action, durationMs);
+  },
+  onQuickSfx: (sound) => {
+    playSkillPetSfx(sound);
   },
 });
 const overheadSkillBubbles = new OverheadSkillBubbleController({
@@ -523,6 +686,13 @@ if (skillHudChannel) {
       });
     } else if (msg.type === 'bubble-dismiss') {
       overheadSkillBubbles.dismissBySkill(msg.skillId);
+    } else if (msg.type === 'pet-react' && msg.payload) {
+      const action = typeof msg.payload.action === 'string' ? msg.payload.action : '';
+      const dur = typeof msg.payload.durationMs === 'number' ? msg.payload.durationMs : 2400;
+      if (action) triggerSkillPetReaction(action, dur);
+    } else if (msg.type === 'pet-sfx' && msg.payload) {
+      const sound = typeof msg.payload.sound === 'string' ? msg.payload.sound : '';
+      if (sound) playSkillPetSfx(sound);
     }
   };
 }
@@ -532,6 +702,8 @@ let companionLampCloseHovering = false;
 let companionLampHideTimer: number | null = null;
 let lastNightLampDismissAt = 0;
 let lastNightLampHitRectKey = 'none';
+let lastLampClosePillW = 0;
+let lastLampClosePillH = 0;
 let lastCompanionGiftHitRectKey = 'none';
 let exclusiveModeLaunchSeq = 0;
 
@@ -580,6 +752,45 @@ function syncCompanionGiftHitRectToBackend(forceClear = false): void {
   void invoke('set_companion_gift_hit_rect', { rect: [x0, y0, x1, y1] }).catch(() => {});
 }
 
+function computeNightLampClosePillPlacement(
+  stageRect: DOMRect,
+  topPt: { x: number; y: number },
+): { relX: number; relY: number; pillW: number; pillH: number } {
+  const isMini = stageRect.width <= 185 || stageRect.height <= 185;
+  const isCompact = !isMini && (stageRect.width <= 260 || stageRect.height <= 260);
+  if (companionLampCloseEl) {
+    companionLampCloseEl.classList.toggle('is-compact', isCompact);
+    companionLampCloseEl.classList.toggle('is-mini', isMini);
+  }
+  let pillW = 0;
+  let pillH = 0;
+  if (companionLampCloseEl && !companionLampCloseEl.classList.contains('hidden')) {
+    const ow = companionLampCloseEl.offsetWidth;
+    const oh = companionLampCloseEl.offsetHeight;
+    if (ow > 1 && oh > 1) {
+      pillW = ow;
+      pillH = oh;
+      lastLampClosePillW = ow;
+      lastLampClosePillH = oh;
+    }
+  }
+  if (pillH <= 1) {
+    pillH = lastLampClosePillH > 1 ? lastLampClosePillH : isMini ? 17 : isCompact ? 19 : 22;
+  }
+  if (pillW <= 1) {
+    const labelLen = Math.max(3, Math.min(16, (companionLampCloseEl?.textContent || '').trim().length || 4));
+    const estW = Math.max(46, Math.round(labelLen * (isMini ? 7.5 : isCompact ? 8.2 : 9.2) + 18));
+    pillW = Math.min(Math.max(36, stageRect.width - 6), lastLampClosePillW > 1 ? Math.max(lastLampClosePillW, estW) : estW);
+  }
+  const halfW = Math.ceil(pillW * 0.5);
+  const minX = Math.min(stageRect.width * 0.5, halfW + 3);
+  const maxX = Math.max(minX, stageRect.width - halfW - 3);
+  const relX = Math.max(minX, Math.min(maxX, topPt.x - stageRect.left));
+  const minY = Math.min(stageRect.height - 4, pillH + 4);
+  const relY = Math.max(minY, Math.min(stageRect.height - 6, topPt.y - stageRect.top - 4));
+  return { relX, relY, pillW, pillH };
+}
+
 function syncNightLampHitRectToBackend(forceClear = false): void {
   if (!isTauriRuntime) return;
   const blocked =
@@ -610,29 +821,39 @@ function syncNightLampHitRectToBackend(forceClear = false): void {
     active3d && engine3d
       ? engine3d.getNightLampScreenBounds()
       : engine?.getNightLampScreenBounds() ?? null;
+  const topPt =
+    active3d && engine3d
+      ? engine3d.getNightLampTopClientPoint()
+      : engine?.getNightLampTopClientPoint() ?? null;
+
   if (bounds) {
     left = Math.min(left, bounds.left - 8);
     top = Math.min(top, bounds.top - 36); // include the floating × 关灯 pill above the finial
     right = Math.max(right, bounds.right + 8);
     bottom = Math.max(bottom, bounds.bottom + 6);
-  } else {
-    const topPt =
-      active3d && engine3d
-        ? engine3d.getNightLampTopClientPoint()
-        : engine?.getNightLampTopClientPoint() ?? null;
-    if (topPt) {
-      left = Math.min(left, topPt.x - 42);
-      top = Math.min(top, topPt.y - 36);
-      right = Math.max(right, topPt.x + 42);
-      bottom = Math.max(bottom, topPt.y + 115);
-    }
+  } else if (topPt) {
+    left = Math.min(left, topPt.x - 42);
+    top = Math.min(top, topPt.y - 36);
+    right = Math.max(right, topPt.x + 42);
+    bottom = Math.max(bottom, topPt.y + 115);
+  }
+
+  // Always reserve the clamped floating `× 关灯` pill footprint in Rust's hit-rect (even before hover)
+  // so small-scale clamping never leaves the right half of the pill click-through (#small-scale-lamp).
+  if (topPt) {
+    const p = computeNightLampClosePillPlacement(stageRect, topPt);
+    const halfW = Math.max(28, Math.ceil(p.pillW * 0.5));
+    left = Math.min(left, stageRect.left + p.relX - halfW - 10);
+    right = Math.max(right, stageRect.left + p.relX + halfW + 10);
+    top = Math.min(top, stageRect.top + p.relY - p.pillH - 10);
+    bottom = Math.max(bottom, stageRect.top + p.relY + 14);
   }
   if (companionLampCloseEl && !companionLampCloseEl.classList.contains('hidden')) {
     const r = companionLampCloseEl.getBoundingClientRect();
     if (r.width > 1 && r.height > 1) {
-      left = Math.min(left, r.left - 8);
-      top = Math.min(top, r.top - 8);
-      right = Math.max(right, r.right + 8);
+      left = Math.min(left, r.left - 10);
+      top = Math.min(top, r.top - 10);
+      right = Math.max(right, r.right + 10);
       bottom = Math.max(bottom, r.bottom + 14);
     }
   }
@@ -662,9 +883,9 @@ function isPointOverLampClosePill(clientX: number, clientY: number): boolean {
   return (
     r.width > 1 &&
     r.height > 1 &&
-    clientX >= r.left - 8 &&
-    clientX <= r.right + 8 &&
-    clientY >= r.top - 8 &&
+    clientX >= r.left - 10 &&
+    clientX <= r.right + 10 &&
+    clientY >= r.top - 10 &&
     clientY <= r.bottom + 14
   );
 }
@@ -692,11 +913,17 @@ function positionNightLampClosePill(): boolean {
   if (!topPt) return false;
   const stageRect = petStageEl.getBoundingClientRect();
   if (stageRect.width < 10 || stageRect.height < 10) return false;
-  const relX = Math.max(28, Math.min(stageRect.width - 28, topPt.x - stageRect.left));
-  const relY = Math.max(26, Math.min(stageRect.height - 8, topPt.y - stageRect.top - 4));
+  const { relX, relY } = computeNightLampClosePillPlacement(stageRect, topPt);
   companionLampCloseEl.style.left = `${Math.round(relX)}px`;
   companionLampCloseEl.style.top = `${Math.round(relY)}px`;
   return true;
+}
+
+function refreshNightLampOverlayAndHitRect(): void {
+  if (companionLampCloseEl && !companionLampCloseEl.classList.contains('hidden')) {
+    positionNightLampClosePill();
+  }
+  syncNightLampHitRectToBackend();
 }
 
 function hitTestNightLampInteractive(clientX: number, clientY: number): boolean {
@@ -712,9 +939,23 @@ function hitTestNightLampInteractive(clientX: number, clientY: number): boolean 
     return false;
   }
   if (isPointOverLampClosePill(clientX, clientY)) return true;
-  return active3d && engine3d
-    ? engine3d.hitTestNightLampAtClientPoint(clientX, clientY)
-    : engine?.hitTestNightLampAtClientPoint(clientX, clientY) ?? false;
+  const rayHit =
+    active3d && engine3d
+      ? engine3d.hitTestNightLampAtClientPoint(clientX, clientY)
+      : engine?.hitTestNightLampAtClientPoint(clientX, clientY) ?? false;
+  if (rayHit) return true;
+  // Generous 2D screen-bounds fallback so small-scale (20%–60%) clicks on the shade/chain edge never miss
+  const bounds =
+    active3d && engine3d
+      ? engine3d.getNightLampScreenBounds()
+      : engine?.getNightLampScreenBounds() ?? null;
+  return Boolean(
+    bounds &&
+      clientX >= bounds.left - 6 &&
+      clientX <= bounds.right + 6 &&
+      clientY >= bounds.top - 6 &&
+      clientY <= bounds.bottom + 6,
+  );
 }
 
 function syncNightLampHoverAt(clientX: number, clientY: number, interactive = true): boolean {
@@ -746,11 +987,15 @@ function syncNightLampHoverAt(clientX: number, clientY: number, interactive = tr
     companionLampHovering = true;
     if (active3d && engine3d) engine3d.setNightLampHovered(true);
     else engine?.setNightLampHovered(true);
-    if (companionLampCloseEl && positionNightLampClosePill()) {
+    if (companionLampCloseEl) {
       const wasHidden = companionLampCloseEl.classList.contains('hidden');
-      companionLampCloseEl.classList.remove('hidden');
-      syncNightLampHitRectToBackend();
-      if (wasHidden) requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+      if (wasHidden) companionLampCloseEl.classList.remove('hidden');
+      if (positionNightLampClosePill()) {
+        syncNightLampHitRectToBackend();
+        if (wasHidden) requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+      } else if (wasHidden) {
+        companionLampCloseEl.classList.add('hidden');
+      }
     }
     return true;
   }
@@ -796,6 +1041,12 @@ if (companionLampCloseEl) {
     ev.stopPropagation();
     if (ev.button === 0) {
       ev.preventDefault();
+      dismissNightLampInteractive();
+    }
+  });
+  companionLampCloseEl.addEventListener('mouseup', (ev) => {
+    ev.stopPropagation();
+    if (ev.button === 0) {
       dismissNightLampInteractive();
     }
   });
@@ -1445,25 +1696,40 @@ function syncTopInteractiveBannerState(): void {
   }).catch(() => {});
 }
 
-function shouldShowSantaHatBubble(): boolean {
-  return Boolean(
-    knittingPersisted.santaHatUnlocked &&
-      !knittingPersisted.santaHatBubbleDismissed &&
-      !privacyActive &&
-      !treatModeActive &&
-      !fishingSnapshot.active &&
-      !cafeModeActive &&
-      !pianoModeActive &&
-      !tailPickerOpen,
-  );
+function getActiveKnittingUnlockBubbleKind(): 'hat' | 'scarf' | null {
+  if (
+    privacyActive ||
+    treatModeActive ||
+    fishingSnapshot.active ||
+    cafeModeActive ||
+    pianoModeActive ||
+    tailPickerOpen
+  ) {
+    return null;
+  }
+  if (knittingPersisted.santaHatUnlocked && !knittingPersisted.santaHatBubbleDismissed) {
+    return 'hat';
+  }
+  if (knittingPersisted.christmasScarfUnlocked && !knittingPersisted.christmasScarfBubbleDismissed) {
+    return 'scarf';
+  }
+  return null;
 }
 
 function syncSantaHatBubbleUI(): void {
   syncSkillDockState();
   if (!santaHatBubbleEl) return;
-  const show = shouldShowSantaHatBubble();
+  const kind = getActiveKnittingUnlockBubbleKind();
+  const show = kind !== null;
+  if (santaHatBubbleTextEl && kind) {
+    const key = kind === 'scarf' ? 'knitting.scarf_unlock_bubble' : 'knitting.unlock_bubble';
+    santaHatBubbleTextEl.dataset.i18n = key;
+    santaHatBubbleTextEl.textContent = t(key);
+  }
   const wasHidden = santaHatBubbleEl.classList.contains('hidden');
-  if (show === !wasHidden) return;
+  const prevKind = santaHatBubbleEl.dataset.knitBubbleKind || '';
+  if (show === !wasHidden && (!show || prevKind === kind)) return;
+  santaHatBubbleEl.dataset.knitBubbleKind = kind || '';
   santaHatBubbleEl.classList.toggle('hidden', !show);
   syncTopInteractiveBannerState();
   scheduleAgentBubbleLayout();
@@ -1471,6 +1737,18 @@ function syncSantaHatBubbleUI(): void {
 }
 
 function dismissSantaHatBubble(): void {
+  const kind = getActiveKnittingUnlockBubbleKind();
+  if (kind === 'scarf') {
+    if (knittingPersisted.christmasScarfBubbleDismissed) {
+      syncSantaHatBubbleUI();
+      return;
+    }
+    knittingPersisted = { ...knittingPersisted, christmasScarfBubbleDismissed: true };
+    engine3d?.setKnittingState({ christmasScarfBubbleDismissed: true });
+    persistKnittingState(true);
+    syncSantaHatBubbleUI();
+    return;
+  }
   if (knittingPersisted.santaHatBubbleDismissed) {
     syncSantaHatBubbleUI();
     return;
@@ -1506,6 +1784,8 @@ function applyExternalKnittingState(nextRaw: unknown, forceReplace = false): voi
     : mergeKnittingPersisted(knittingPersisted, nextRaw);
   const prevWear = knittingPersisted.wearSantaHat;
   const prevUnlocked = knittingPersisted.santaHatUnlocked;
+  const prevWearScarf = knittingPersisted.wearChristmasScarf;
+  const prevScarfUnlocked = knittingPersisted.christmasScarfUnlocked;
   knittingPersisted = next;
 
   if (
@@ -1520,13 +1800,26 @@ function applyExternalKnittingState(nextRaw: unknown, forceReplace = false): voi
     syncFishingSnapshotToBackend(true);
   }
   if (engine3d) {
-    if (next.santaHatUnlocked === prevUnlocked && next.wearSantaHat !== prevWear) {
+    const hatOnlyToggled =
+      next.santaHatUnlocked === prevUnlocked &&
+      next.wearSantaHat !== prevWear &&
+      next.wearChristmasScarf === prevWearScarf &&
+      next.christmasScarfUnlocked === prevScarfUnlocked;
+    const scarfOnlyToggled =
+      next.christmasScarfUnlocked === prevScarfUnlocked &&
+      next.wearChristmasScarf !== prevWearScarf &&
+      next.wearSantaHat === prevWear &&
+      next.santaHatUnlocked === prevUnlocked;
+    if (hatOnlyToggled) {
       engine3d.setSantaHatVisible(next.wearSantaHat, true);
+    } else if (scarfOnlyToggled) {
+      engine3d.setChristmasScarfVisible(next.wearChristmasScarf, true);
     } else {
       engine3d.setKnittingState(next);
     }
   }
   engine?.setSantaHatVisible(isSantaHatActive());
+  engine?.setChristmasScarfVisible(isChristmasScarfActive());
   if (active3d && engine3d && wardrobeAcc3d) {
     const activeCat = catList.find((c) => c.id === settings.catBreed) ?? catList[0];
     const effectiveAcc = filterWardrobeLoadoutForBreed(activeCat?.id, getRenderWardrobeLoadout());
@@ -1582,21 +1875,58 @@ if (typeof window !== 'undefined') {
         applyExternalKnittingState(next, true);
         persistKnittingState(true);
       },
-      reset: () => {
+      unlockScarf: () => {
         const next: KnittingPersistedState = {
-          enabled: true,
-          totalSeconds: 0,
-          santaHatUnlocked: false,
-          wearSantaHat: false,
-          santaHatBubbleDismissed: false,
-          sessionsCount: 0,
+          ...knittingPersisted,
+          totalSeconds: Math.max(knittingPersisted.totalSeconds, KNITTING_TARGET_SECONDS),
+          santaHatUnlocked: true,
+          santaHatBubbleDismissed: true,
+          scarfSeconds: KNITTING_SCARF_TARGET_SECONDS,
+          christmasScarfUnlocked: true,
+          wearChristmasScarf: true,
+          christmasScarfBubbleDismissed: false,
         };
+        applyExternalKnittingState(next, true);
+        persistKnittingState(true);
+      },
+      setScarfProgress: (pct: number) => {
+        const p = Math.max(0, Math.min(1, pct));
+        const next: KnittingPersistedState = {
+          ...knittingPersisted,
+          totalSeconds: Math.max(knittingPersisted.totalSeconds, KNITTING_TARGET_SECONDS),
+          santaHatUnlocked: true,
+          santaHatBubbleDismissed: true,
+          scarfSeconds: Math.round(p * KNITTING_SCARF_TARGET_SECONDS),
+          christmasScarfUnlocked: p >= 1,
+          wearChristmasScarf: p >= 1,
+          christmasScarfBubbleDismissed: false,
+        };
+        applyExternalKnittingState(next, true);
+        persistKnittingState(true);
+      },
+      reset: () => {
+        const next: KnittingPersistedState = { ...DEFAULT_KNITTING_PERSISTED };
         applyExternalKnittingState(next, true);
         persistKnittingState(true);
       },
       fastKnit: (scale = 360) => {
         engine3d?.setKnittingTimeScale(scale);
         engine3d?.startKnittingDemo();
+      },
+      fastKnitScarf: (scale = 360) => {
+        const next: KnittingPersistedState = {
+          ...knittingPersisted,
+          totalSeconds: Math.max(knittingPersisted.totalSeconds, KNITTING_TARGET_SECONDS),
+          santaHatUnlocked: true,
+          santaHatBubbleDismissed: true,
+          scarfSeconds: 0,
+          christmasScarfUnlocked: false,
+          wearChristmasScarf: false,
+          christmasScarfBubbleDismissed: false,
+        };
+        applyExternalKnittingState(next, true);
+        engine3d?.setKnittingTimeScale(scale);
+        engine3d?.startKnittingDemo('scarf');
       },
     };
   }
@@ -1627,6 +1957,14 @@ function isSantaHatActive(): boolean {
     knittingPersisted.santaHatUnlocked &&
       knittingPersisted.wearSantaHat &&
       !isGoldenCrownActive(),
+  );
+}
+
+function isChristmasScarfActive(): boolean {
+  return Boolean(
+    knittingPersisted.christmasScarfUnlocked &&
+      knittingPersisted.wearChristmasScarf &&
+      !isNonCatBreedId(settings.catBreed),
   );
 }
 
@@ -2304,8 +2642,33 @@ function syncAquariumStateToBackend(broadcast = true): void {
   }
 }
 
+let aquariumOpenDelayTimer: number | null = null;
+
+function cancelPendingAquariumOpen(): void {
+  if (aquariumOpenDelayTimer !== null) {
+    window.clearTimeout(aquariumOpenDelayTimer);
+    aquariumOpenDelayTimer = null;
+  }
+}
+
+function scheduleAquariumOpenAfterPaint(): void {
+  cancelPendingAquariumOpen();
+  if (!isTauriRuntime || !fishingSnapshot.active || !aquariumState.enabled) return;
+  // Let Fishing's first 3D frames paint smoothly before WebView2 spawns the side aquarium window.
+  requestAnimationFrame(() => {
+    if (!fishingSnapshot.active || !aquariumState.enabled) return;
+    aquariumOpenDelayTimer = window.setTimeout(() => {
+      aquariumOpenDelayTimer = null;
+      if (fishingSnapshot.active && aquariumState.enabled) {
+        void syncAquariumWindowForFishingState();
+      }
+    }, 180);
+  });
+}
+
 async function syncAquariumWindowForFishingState(): Promise<void> {
   if (!isTauriRuntime) return;
+  cancelPendingAquariumOpen();
   const shouldShow = Boolean(fishingSnapshot.active && aquariumState.enabled);
   if (shouldShow) {
     try {
@@ -2640,10 +3003,12 @@ function syncFishingSnapshotToBackend(immediate = false): void {
     }
     flush();
   } else if (fishingPersistTimer === null) {
+    // Coalesce high-frequency typing-count ticks (#295): avoid writing fishing.json /
+    // WebView2 Local Storage every 300ms while typing; cast earns & exit still flush immediately.
     fishingPersistTimer = window.setTimeout(() => {
       fishingPersistTimer = null;
       flush();
-    }, 300);
+    }, 8_000);
   }
 }
 
@@ -2658,6 +3023,7 @@ function onDesktopTreatFinished(flavor?: string): void {
 function disposeFishingController(): void {
   flushPendingCatchDefault();
   cancelPendingFishingDispose();
+  cancelPendingAquariumOpen();
   exclusiveModeLaunchSeq += 1;
   const prevKind = fishingControllerKind;
   if (fishingController) {
@@ -2698,6 +3064,7 @@ function disposeFishingController(): void {
 
 function stopFishingDesktop(): void {
   flushPendingCatchDefault();
+  cancelPendingAquariumOpen();
   exclusiveModeLaunchSeq += 1;
   fishingPendingStart = false;
   fishingPendingTestCatch = null;
@@ -2803,8 +3170,22 @@ async function ensureFishingController2D(): Promise<DesktopFishingController2D |
   return await fishingLoading2dPromise;
 }
 
+function restoreDeskVisibleIfIdle(): void {
+  if (fishingSnapshot.active || pianoModeActive || cafeModeActive || !engine3d) return;
+  const intern = engine3d as unknown as {
+    desk?: { deskGroup?: { visible: boolean; position: { y: number } } };
+    wakeRendering?: () => void;
+  };
+  if (intern.desk?.deskGroup) {
+    intern.desk.deskGroup.visible = true;
+    intern.desk.deskGroup.position.y = 0;
+  }
+  intern.wakeRendering?.();
+}
+
 async function startFishingDesktop(testCatchId?: FishingCatchId): Promise<void> {
   cancelPendingFishingDispose();
+  cancelPendingAquariumOpen();
   if (privacyActive) {
     syncExclusiveSceneActiveToBackend();
     return;
@@ -2814,7 +3195,8 @@ async function startFishingDesktop(testCatchId?: FishingCatchId): Promise<void> 
   if (tailPickerOpen) closeTailPicker();
   if (treatModeActive) cleanupTreatModeDesktop(true);
   if (cafeModeActive) stopCafeDesktop();
-  if (pianoModeActive) stopPianoDesktop();
+  const handedOffFromPiano = pianoModeActive;
+  if (pianoModeActive) stopPianoDesktop({ handoffToExclusive: true });
   const launchSeq = ++exclusiveModeLaunchSeq;
   if (
     currentPeekEdge !== 'none' ||
@@ -2835,6 +3217,9 @@ async function startFishingDesktop(testCatchId?: FishingCatchId): Promise<void> 
       return;
     }
     const ctrl = await ensureFishingController3D();
+    if (ctrl && !engine3d.isContextLost()) {
+      await ctrl.warmupGpu();
+    }
     if (
       launchSeq !== exclusiveModeLaunchSeq ||
       privacyActive ||
@@ -2846,6 +3231,7 @@ async function startFishingDesktop(testCatchId?: FishingCatchId): Promise<void> 
       !engine3d ||
       !active3d
     ) {
+      if (handedOffFromPiano) restoreDeskVisibleIfIdle();
       syncExclusiveSceneActiveToBackend();
       return;
     }
@@ -2870,11 +3256,12 @@ async function startFishingDesktop(testCatchId?: FishingCatchId): Promise<void> 
     }
     fishingSnapshot = cloneFishingSnapshot(ctrl.getSnapshot());
     fishingSnapshot.active = true;
+    triggerDesktopHudIntroReveal();
     agentCompanion.syncExternalActivityState();
     syncSantaHatBubbleUI();
     syncExclusiveSceneActiveToBackend();
     syncFishingSnapshotToBackend(true);
-    void syncAquariumWindowForFishingState();
+    scheduleAquariumOpenAfterPaint();
     return;
   }
 
@@ -2924,11 +3311,12 @@ async function startFishingDesktop(testCatchId?: FishingCatchId): Promise<void> 
   }
   fishingSnapshot = cloneFishingSnapshot(ctrl2d.getSnapshot());
   fishingSnapshot.active = true;
+  triggerDesktopHudIntroReveal();
   agentCompanion.syncExternalActivityState();
   syncSantaHatBubbleUI();
   syncExclusiveSceneActiveToBackend();
   syncFishingSnapshotToBackend(true);
-  void syncAquariumWindowForFishingState();
+  scheduleAquariumOpenAfterPaint();
 }
 
 function handleFishingMenuCommand(cmd: FishingMenuCommand): void {
@@ -3230,7 +3618,8 @@ async function startCafeDesktop(): Promise<void> {
   if (tailPickerOpen) closeTailPicker();
   if (treatModeActive) cleanupTreatModeDesktop(true);
   if (fishingSnapshot.active) stopFishingDesktop();
-  if (pianoModeActive) stopPianoDesktop();
+  const handedOffFromPiano = pianoModeActive;
+  if (pianoModeActive) stopPianoDesktop({ handoffToExclusive: true });
   const launchSeq = ++exclusiveModeLaunchSeq;
   if (
     currentPeekEdge !== 'none' ||
@@ -3262,6 +3651,7 @@ async function startCafeDesktop(): Promise<void> {
     !active3d
   ) {
     cafePendingStart = false;
+    if (handedOffFromPiano) restoreDeskVisibleIfIdle();
     syncExclusiveSceneActiveToBackend();
     return;
   }
@@ -3273,6 +3663,7 @@ async function startCafeDesktop(): Promise<void> {
   }
   syncExclusiveSceneActiveToBackend();
   ctrl.start();
+  triggerDesktopHudIntroReveal();
   broadcastCafeState();
   agentCompanion.syncExternalActivityState();
   syncSantaHatBubbleUI();
@@ -3452,10 +3843,214 @@ function broadcastPianoState(): void {
   }
 }
 
+const PIANO_DOM_CODE_TO_VK: Record<string, number> = {
+  Escape: 27,
+  Space: 32,
+  ArrowLeft: 37,
+  ArrowUp: 38,
+  ArrowRight: 39,
+  ArrowDown: 40,
+  Semicolon: 186,
+  Equal: 187,
+  Comma: 188,
+  Minus: 189,
+  Period: 190,
+  Slash: 191,
+  BracketLeft: 219,
+  BracketRight: 221,
+  Quote: 222,
+};
+
+const PIANO_VK_TO_DOM_CODE: Record<number, string> = {
+  27: 'Escape',
+  32: 'Space',
+  37: 'ArrowLeft',
+  38: 'ArrowUp',
+  39: 'ArrowRight',
+  40: 'ArrowDown',
+  186: 'Semicolon',
+  187: 'Equal',
+  188: 'Comma',
+  189: 'Minus',
+  190: 'Period',
+  191: 'Slash',
+  219: 'BracketLeft',
+  221: 'BracketRight',
+  222: 'Quote',
+};
+
+function mapDomEventToPianoVk(e: KeyboardEvent): number {
+  const code = e.code;
+  if (code) {
+    const direct = PIANO_DOM_CODE_TO_VK[code];
+    if (direct !== undefined) return direct;
+    if (code.length === 4 && code.startsWith('Key')) {
+      const ch = code.charCodeAt(3);
+      if (ch >= 65 && ch <= 90) return ch;
+    }
+    if (code.length === 6 && code.startsWith('Digit')) {
+      const ch = code.charCodeAt(5);
+      if (ch >= 48 && ch <= 57) return ch;
+    }
+  }
+  const keyUpper = e.key.toUpperCase();
+  if (keyUpper.length === 1 && ((keyUpper >= 'A' && keyUpper <= 'Z') || (keyUpper >= '0' && keyUpper <= '9'))) {
+    return keyUpper.charCodeAt(0);
+  }
+  return e.keyCode || 0;
+}
+
+function resolvePianoDedupCode(vk: number, domCode?: string): string {
+  if (domCode) return domCode;
+  const direct = PIANO_VK_TO_DOM_CODE[vk];
+  if (direct) return direct;
+  if (vk >= 65 && vk <= 90) return `Key${String.fromCharCode(vk)}`;
+  if (vk >= 48 && vk <= 57) return `Digit${String.fromCharCode(vk)}`;
+  return `KeyVK${vk}`;
+}
+
+const PIANO_CROSS_SOURCE_DEDUP_MS = 45;
+const pianoKeyDownByCode = new Map<string, { source: 'hook' | 'dom'; at: number }>();
+
+function dispatchPianoKeyDown(
+  source: 'hook' | 'dom',
+  vk: number,
+  repeat: boolean,
+  domCode?: string,
+  domKey?: string,
+): void {
+  if (!pianoModeActive || repeat) return;
+  if (vk !== 27 && domCode !== 'Escape' && privacyActive) return;
+  const dedupKey = resolvePianoDedupCode(vk, domCode);
+  const now = performance.now();
+  const prev = pianoKeyDownByCode.get(dedupKey);
+  if (prev && prev.source !== source && now - prev.at < PIANO_CROSS_SOURCE_DEDUP_MS) {
+    return;
+  }
+  pianoKeyDownByCode.set(dedupKey, { source, at: now });
+  pianoController?.onGlobalKeyDown(vk, repeat, domCode, domKey);
+}
+
+let lastMainKeyboardCaptureActive = false;
+
+function syncPianoTopBarFit(): void {
+  if (!pianoTopBarEl || !pianoModeActive || pianoTopBarEl.classList.contains('hidden')) return;
+  const inner = pianoTopBarEl.querySelector<HTMLElement>('.kc-piano-topbar-inner');
+  if (!inner) return;
+  const winW = Math.max(80, window.innerWidth || 0);
+  const stageRect = petStageEl?.getBoundingClientRect();
+  const stageCenterX =
+    stageRect && stageRect.width >= 10
+      ? stageRect.left + stageRect.width * 0.5
+      : winW * 0.5;
+  const symmetricClearance = Math.min(stageCenterX, winW - stageCenterX) * 2;
+  const availW = Math.max(
+    86,
+    Math.min(416, Math.floor(Math.min(winW, Math.max(86, symmetricClearance))) - 6),
+  );
+  const isMini = availW <= 165;
+  pianoTopBarEl.classList.toggle('kc-piano-compact-icons', availW <= 340);
+  pianoTopBarEl.classList.toggle('kc-piano-compact-tight', availW <= 220);
+  pianoTopBarEl.classList.toggle('kc-piano-compact-mini', isMini);
+  inner.style.setProperty('--piano-bar-max-w', isMini ? 'none' : `${availW}px`);
+  if (!isMini && inner.scrollWidth > inner.offsetWidth + 1) {
+    // Never let non-shrinking action buttons spill outside the gold capsule border.
+    inner.style.setProperty('--piano-bar-max-w', 'none');
+  }
+  const rawW = Math.max(inner.offsetWidth, inner.scrollWidth);
+  const scale = rawW > availW ? Math.max(0.42, availW / rawW) : 1;
+  inner.style.setProperty('--piano-bar-scale', scale < 0.999 ? scale.toFixed(4) : '1');
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+  const pianoFitObserver = new ResizeObserver(() => {
+    if (pianoModeActive) syncPianoTopBarFit();
+  });
+  if (petStageEl) pianoFitObserver.observe(petStageEl);
+  if (pianoTopBarEl) pianoFitObserver.observe(pianoTopBarEl);
+}
+window.addEventListener('resize', () => {
+  if (pianoModeActive) syncPianoTopBarFit();
+});
+
+function syncPianoRhythmKeyboardCapture(forceRefocus = false): void {
+  if (!isTauriRuntime) return;
+  const active = Boolean(
+    pianoModeActive &&
+      !pausedGuardActive &&
+      !privacyActive &&
+      document.documentElement.classList.contains('piano-rhythm-active'),
+  );
+  if (!forceRefocus && active === lastMainKeyboardCaptureActive) return;
+  lastMainKeyboardCaptureActive = active;
+  void invoke('set_main_keyboard_capture', { active }).catch(() => {});
+}
+
+if (pianoRhythmCanvasEl) {
+  pianoRhythmCanvasEl.addEventListener('pointerdown', () => {
+    if (
+      isTauriRuntime &&
+      pianoModeActive &&
+      document.documentElement.classList.contains('piano-rhythm-active') &&
+      !document.hasFocus()
+    ) {
+      syncPianoRhythmKeyboardCapture(true);
+    }
+  });
+}
+
+const deferredPianoDisposals: Array<{ ctrl: DesktopPianoController; kind: '2d' | '3d' | null }> = [];
+let deferredPianoDisposeTimer: number | null = null;
+const DEFERRED_PIANO_DISPOSE_MS = 420;
+
+function flushDeferredPianoDisposals(allowRendererTrim = false): void {
+  if (deferredPianoDisposeTimer !== null) {
+    window.clearTimeout(deferredPianoDisposeTimer);
+    deferredPianoDisposeTimer = null;
+  }
+  if (deferredPianoDisposals.length === 0) return;
+  const batch = deferredPianoDisposals.splice(0, deferredPianoDisposals.length);
+  let disposedAny3d = false;
+  for (const item of batch) {
+    if (item.kind === '3d') disposedAny3d = true;
+    try {
+      item.ctrl.dispose();
+    } catch {
+      // ignore dispose errors
+    }
+  }
+  if (
+    allowRendererTrim &&
+    disposedAny3d &&
+    !fishingSnapshot.active &&
+    !cafeModeActive &&
+    !pianoModeActive
+  ) {
+    engine3d?.onExternalResourcesDisposed();
+    if (isTauriRuntime) {
+      void invoke('trim_idle_memory', { force: true }).catch(() => {});
+    }
+  }
+}
+
+function scheduleDeferredPianoDisposal(ctrl: DesktopPianoController, kind: '2d' | '3d' | null): void {
+  deferredPianoDisposals.push({ ctrl, kind });
+  if (deferredPianoDisposeTimer !== null) {
+    window.clearTimeout(deferredPianoDisposeTimer);
+  }
+  // Dispose heavy Piano WebGL VBOs/textures, PianoNaiwa3D GLB, and WebAudio AudioContext
+  // shortly after the transition frame settles so Piano -> Fishing / Desktop never stutters!
+  deferredPianoDisposeTimer = window.setTimeout(() => {
+    deferredPianoDisposeTimer = null;
+    flushDeferredPianoDisposals(true);
+  }, DEFERRED_PIANO_DISPOSE_MS);
+}
+
 function disposePianoController(): void {
   const wasActive = pianoModeActive;
   const prevKind = pianoControllerKind;
   exclusiveModeLaunchSeq += 1;
+  pianoKeyDownByCode.clear();
   if (pianoController) {
     try {
       pianoController.dispose();
@@ -3466,6 +4061,7 @@ function disposePianoController(): void {
     pianoControllerKind = null;
     pianoControllerEngine = null;
   }
+  flushDeferredPianoDisposals(false);
   if (!fishingSnapshot.active && !cafeModeActive) {
     if (prevKind === '3d' || prevKind === null) {
       engine3d?.setExternalRenderHook(null);
@@ -3476,6 +4072,7 @@ function disposePianoController(): void {
   }
   pianoModeActive = false;
   pianoPendingStart = false;
+  syncPianoRhythmKeyboardCapture();
   setPianoTopBarPushY(0);
   setPianoRhythmLiftY(0);
   syncTopInteractiveBannerState();
@@ -3489,16 +4086,59 @@ function disposePianoController(): void {
   }
 }
 
-function stopPianoDesktop(): void {
+function stopPianoDesktop(options?: { handoffToExclusive?: boolean }): void {
+  const handoff = Boolean(options?.handoffToExclusive);
+  const wasActive = pianoModeActive;
+  const prevKind = pianoControllerKind;
+  const detachedCtrl = pianoController;
   pianoPendingStart = false;
   pianoPendingPieceKey = undefined;
-  // Fully dispose Piano Mode (closes AudioContext, frees Salamander PCM buffers,
-  // disposes 3D piano WebGL VBOs/textures & sheet/rhythm canvases) so exiting returns RAM to idle baseline!
-  disposePianoController();
-  syncPianoNeckAccessories(true);
-  syncSantaHatBubbleUI();
-  scheduleAgentBubbleLayout();
-  requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+  exclusiveModeLaunchSeq += 1;
+  pianoKeyDownByCode.clear();
+
+  // Silence audio & hide Piano 3D/DOM immediately, then defer heavy GPU/GLB/AudioContext
+  // disposal by ~420ms so switching Piano -> Fishing / Cafe / Desktop has zero frame hitch
+  // while RAM still returns cleanly to baseline right after transition!
+  if (detachedCtrl) {
+    try {
+      detachedCtrl.stop(handoff);
+    } catch {
+      // ignore stop errors
+    }
+    pianoController = null;
+    pianoControllerKind = null;
+    pianoControllerEngine = null;
+    scheduleDeferredPianoDisposal(detachedCtrl, prevKind);
+  }
+  if (!handoff && !fishingSnapshot.active && !cafeModeActive) {
+    if (prevKind === '3d' || prevKind === null) {
+      engine3d?.setExternalRenderHook(null);
+    }
+    if (prevKind === '2d' || prevKind === null) {
+      engine?.setFishing2DHook(null);
+    }
+  }
+  pianoModeActive = false;
+  syncPianoRhythmKeyboardCapture();
+  setPianoTopBarPushY(0);
+  setPianoRhythmLiftY(0);
+  syncTopInteractiveBannerState();
+  if (!handoff) {
+    syncExclusiveSceneActiveToBackend();
+  }
+  if (wasActive) {
+    broadcastPianoState();
+    if (!handoff) {
+      agentCompanion.syncExternalActivityState();
+      syncSkillDockState();
+    }
+  }
+  syncPianoNeckAccessories(!handoff);
+  if (!handoff) {
+    syncSantaHatBubbleUI();
+    scheduleAgentBubbleLayout();
+    requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+  }
 }
 
 function buildPianoCallbacks(): DesktopPianoCallbacks {
@@ -3517,14 +4157,24 @@ function buildPianoCallbacks(): DesktopPianoCallbacks {
     },
     onSnapshotChange: () => {
       if (pianoModeActive) broadcastPianoState();
+      syncPianoRhythmKeyboardCapture();
       syncPianoNeckAccessories(false);
+      syncPianoTopBarFit();
       scheduleAgentBubbleLayout();
-      requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+      requestAnimationFrame(() => {
+        syncPianoTopBarFit();
+        syncWin7OverlayFn?.(false);
+      });
     },
     onLayoutChange: () => {
+      syncPianoRhythmKeyboardCapture();
       syncTopInteractiveBannerState();
+      syncPianoTopBarFit();
       scheduleAgentBubbleLayout();
-      requestAnimationFrame(() => syncWin7OverlayFn?.(false));
+      requestAnimationFrame(() => {
+        syncPianoTopBarFit();
+        syncWin7OverlayFn?.(false);
+      });
     },
   };
 }
@@ -3537,6 +4187,7 @@ async function ensurePianoController3D(): Promise<DesktopPianoController | null>
   if (pianoController) {
     disposePianoController();
   }
+  flushDeferredPianoDisposals(false);
   if (!pianoLoading3dPromise) {
     const targetEngine = engine3d;
     pianoLoading3dPromise = Promise.all([
@@ -3584,6 +4235,7 @@ async function ensurePianoController2D(): Promise<DesktopPianoController | null>
   if (pianoController) {
     disposePianoController();
   }
+  flushDeferredPianoDisposals(false);
   if (!pianoLoading2dPromise) {
     const targetEngine = engine;
     pianoLoading2dPromise = Promise.all([
@@ -3754,6 +4406,9 @@ let loading3dPromise: Promise<void> | null = null;
 let dispose3dTimer: number | null = null;
 const IDLE_3D_DISPOSE_MS = 8000;
 let webgl3dUnavailable = false;
+let webglContextLostRecoveryAttempts = 0;
+let webglContextLostRecoveryTimer: number | null = null;
+const WEBGL_RECOVERY_BACKOFF_MS = [400, 1200, 2500] as const;
 let isWin7Ulw = false;
 let lastPadPoints: readonly PadPoint[] = [];
 let padUnavailable = false;
@@ -3785,6 +4440,8 @@ let canonicalBaseStageH = 0;
 let bubbleHeadroomEpoch = 0;
 let lastBubbleReqTop = 0;
 let lastBubbleReqHoriz = 0;
+let lastClampedReqTop = 0;
+let lastClampedReqHoriz = 0;
 let bubbleHeadroomInFlight = false;
 let pendingResizeAfterHeadroom = false;
 let bubbleHeadroomQueuedReq: BubbleHeadroomRequest | null = null;
@@ -3898,6 +4555,8 @@ function resetBubbleHeadroomCss(nextEpoch?: number): void {
   canonicalBaseStageH = 0;
   lastBubbleReqTop = 0;
   lastBubbleReqHoriz = 0;
+  lastClampedReqTop = 0;
+  lastClampedReqHoriz = 0;
   bubbleHeadroomQueuedReq = null;
   if (bubbleHeadroomShrinkTimer !== null) {
     window.clearTimeout(bubbleHeadroomShrinkTimer);
@@ -3930,6 +4589,8 @@ function applyBubbleHeadroomSync(raw: BubbleHeadroomInsets | null): void {
   appliedBubbleRightLog = nextRight;
   lastBubbleReqTop = Math.round(nextTop);
   lastBubbleReqHoriz = Math.round(nextLeft + nextRight);
+  lastClampedReqTop = 0;
+  lastClampedReqHoriz = 0;
   if (epochAdvanced) {
     bubbleHeadroomQueuedReq = null;
   }
@@ -3945,6 +4606,8 @@ function applyBubbleHeadroomSync(raw: BubbleHeadroomInsets | null): void {
   if (insetsChanged) {
     engine?.resize();
     engine3d?.resize();
+    refreshNightLampOverlayAndHitRect();
+    syncCompanionGiftHitRectToBackend();
   }
   applyAgentBubbleStackPosition();
 }
@@ -4068,15 +4731,28 @@ function applyAgentBubbleStackPosition(): {
   const toastVisible = Boolean(
     !privacyActive && updateToastEl && !updateToastEl.classList.contains('hidden'),
   );
-  const visible = agentVisible || skillVisible || companionVisible || santaVisible || toastVisible;
+  const dockInOverheadVisible = Boolean(
+    !privacyActive &&
+      skillDockEl &&
+      overheadStackEl &&
+      skillDockEl.parentElement === overheadStackEl &&
+      !skillDockEl.classList.contains('hidden'),
+  );
+  const visible =
+    agentVisible ||
+    skillVisible ||
+    companionVisible ||
+    santaVisible ||
+    toastVisible ||
+    dockInOverheadVisible;
 
   // Speech-bubble tail triangle only appears when that speech bubble is the lowest visible item in the stack
   if (companionBubbleEl) {
-    companionBubbleEl.dataset.stacked = agentVisible || skillVisible ? 'above' : 'solo';
+    companionBubbleEl.dataset.stacked = agentVisible || skillVisible || dockInOverheadVisible ? 'above' : 'solo';
   }
   if (santaHatBubbleEl) {
     santaHatBubbleEl.dataset.stacked =
-      agentVisible || skillVisible || companionVisible ? 'above' : 'solo';
+      agentVisible || skillVisible || companionVisible || dockInOverheadVisible ? 'above' : 'solo';
   }
 
   if (overheadStackEl) {
@@ -4084,9 +4760,16 @@ function applyAgentBubbleStackPosition(): {
   }
 
   const lowestHasTail =
-    !agentVisible && !skillVisible && (companionVisible || santaVisible);
+    !dockInOverheadVisible && !agentVisible && !skillVisible && (companionVisible || santaVisible);
   const tailPx = lowestHasTail ? 6 : 0;
-  const measuredStackH = visible && overheadStackEl ? Math.ceil(overheadStackEl.offsetHeight) : 0;
+  const currentRenderedStackH = visible && overheadStackEl ? Math.ceil(overheadStackEl.offsetHeight) : 0;
+  const currentAgentRenderedH =
+    agentVisible && agentBubbleEl ? Math.ceil(agentBubbleEl.offsetHeight) : 0;
+  const naturalAgentH = agentVisible ? agentCompanion.measureNaturalHeight() : 0;
+  const measuredStackH =
+    visible && naturalAgentH > currentAgentRenderedH
+      ? currentRenderedStackH + (naturalAgentH - currentAgentRenderedH)
+      : currentRenderedStackH;
   const totalStackH = measuredStackH + tailPx;
   const topMargin = 6;
 
@@ -4191,6 +4874,32 @@ function applyAgentBubbleStackPosition(): {
   if (overheadStackEl) {
     overheadStackEl.style.setProperty('--overhead-stack-bottom', `${baseBottom}px`);
   }
+  if (dockInOverheadVisible) {
+    requestAnimationFrame(() => skillDock.syncHitRect());
+  }
+
+  // Hard-boundary anti-clipping fold (#291, #297):
+  // If upward headroom cannot grow any further (OS top edge, 360px cap, Win7 ULW fixed window,
+  // or browser preview) and the stack still overflows the window top edge, fold oldest AI pills
+  // into a compact `+N` badge instead of letting OS window clipping slice a pill into a dark sliver.
+  if (agentVisible) {
+    const headroomSettledAndShort =
+      !isTauriRuntime ||
+      isWin7Ulw ||
+      (!bubbleHeadroomInFlight &&
+        neededHeadroomLog > Math.round(appliedBubbleHeadroomLog) + 2 &&
+        lastClampedReqTop > 0);
+    const availableStackH = Math.max(24, Math.floor(effectiveWinH - baseBottom - topMargin - tailPx));
+    if (headroomSettledAndShort && measuredStackH > availableStackH + 2) {
+      const nonAgentH = Math.max(0, currentRenderedStackH - currentAgentRenderedH);
+      const agentBudget = Math.max(24, availableStackH - nonAgentH);
+      agentCompanion.applyHeightBudget(agentBudget);
+    } else if (!headroomSettledAndShort || measuredStackH <= availableStackH) {
+      agentCompanion.clearHeightOverflowFold();
+    }
+  } else {
+    agentCompanion.clearHeightOverflowFold();
+  }
 
   // Fallback push ONLY when upward headroom is unavailable or OS-clamped (browser preview, Win7 ULW,
   // or window parked at monitor top bezel), guaranteeing ZERO overlap between `#overhead-stack` and `#piano-top-bar`.
@@ -4222,10 +4931,17 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
   const targetHoriz = Math.max(0, Math.round(req.horiz));
   const curTop = Math.round(appliedBubbleHeadroomLog);
   const curHoriz = Math.round(appliedBubbleLeftLog + appliedBubbleRightLog);
+  if (!bubbleHeadroomInFlight && targetTop === curTop && targetHoriz === curHoriz) {
+    return;
+  }
+  const isShrinkToZero = targetTop === 0 && targetHoriz === 0;
   if (
     !bubbleHeadroomInFlight &&
-    ((targetTop === curTop && targetHoriz === curHoriz) ||
-      (targetTop === lastBubbleReqTop && targetHoriz === lastBubbleReqHoriz))
+    !isShrinkToZero &&
+    targetTop > curTop &&
+    lastClampedReqTop > 0 &&
+    targetTop <= lastClampedReqTop &&
+    (targetHoriz <= curHoriz || (lastClampedReqHoriz > 0 && targetHoriz <= lastClampedReqHoriz))
   ) {
     return;
   }
@@ -4316,6 +5032,9 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
       appliedBubbleHeadroomLog = parsed.top;
       appliedBubbleLeftLog = parsed.left;
       appliedBubbleRightLog = parsed.right;
+      lastClampedReqTop = targetTop > 0 && parsed.top < targetTop - 1.5 ? targetTop : 0;
+      const appliedHorizTotal = parsed.left + parsed.right;
+      lastClampedReqHoriz = targetHoriz > 0 && appliedHorizTotal < targetHoriz - 1.5 ? targetHoriz : 0;
 
       document.documentElement.style.setProperty('--bubble-headroom', `${parsed.top}px`);
       syncBubblePadCssFromApplied();
@@ -4325,6 +5044,9 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
       pendingResizeAfterHeadroom = false;
       engine?.resize();
       engine3d?.resize();
+      refreshNightLampOverlayAndHitRect();
+      syncCompanionGiftHitRectToBackend();
+      if (pianoModeActive) syncPianoTopBarFit();
       const after = applyAgentBubbleStackPosition();
       const appliedTopRound = Math.round(appliedBubbleHeadroomLog);
       const appliedHorizRound = Math.round(appliedBubbleLeftLog + appliedBubbleRightLog);
@@ -4332,10 +5054,12 @@ function flushBubbleHeadroomRequest(req: BubbleHeadroomRequest): void {
         after.visible &&
         ((appliedTopRound > 0
           ? after.neededHeadroomLog > appliedTopRound + 1
-          : after.neededHeadroomLog > 0) ||
-          (appliedHorizRound > 0
+          : after.neededHeadroomLog > 0) &&
+          (lastClampedReqTop === 0 || after.neededHeadroomLog > lastClampedReqTop + 1) ||
+          ((appliedHorizRound > 0
             ? after.neededHorizLog > appliedHorizRound + 1
-            : after.neededHorizLog > 0));
+            : after.neededHorizLog > 0) &&
+            (lastClampedReqHoriz === 0 || after.neededHorizLog > lastClampedReqHoriz + 1)));
       const needsFollowUpCollapse =
         !after.visible && (appliedTopRound > 0 || appliedHorizRound > 0);
       if (needsFollowUpGrow || needsFollowUpCollapse) {
@@ -4450,6 +5174,24 @@ function scheduleAgentBubbleLayout(immediate = false): void {
     bubbleLayoutRafId = null;
     syncAgentBubbleLayout();
   });
+}
+
+// Track live multi-line reflow & wrapping inside `#overhead-stack` so 2-line / multi-session
+// bubbles always expand headroom accurately without top-edge clipping (#297, #291).
+if (overheadStackEl && typeof ResizeObserver !== 'undefined') {
+  let lastObservedStackH = 0;
+  const overheadStackResizeObserver = new ResizeObserver(() => {
+    if (!overheadStackEl || overheadStackEl.classList.contains('hidden')) {
+      lastObservedStackH = 0;
+      return;
+    }
+    const h = Math.ceil(overheadStackEl.offsetHeight);
+    if (Math.abs(h - lastObservedStackH) >= 2) {
+      lastObservedStackH = h;
+      scheduleAgentBubbleLayout();
+    }
+  });
+  overheadStackResizeObserver.observe(overheadStackEl);
 }
 
 const agentCompanion = new AgentCompanionController({
@@ -4600,7 +5342,7 @@ window.addEventListener('resize', () => {
   engine?.resize();
   engine3d?.resize();
   scheduleAgentBubbleLayout();
-  syncNightLampHitRectToBackend();
+  refreshNightLampOverlayAndHitRect();
   syncCompanionGiftHitRectToBackend();
 });
 if (petStageEl && typeof ResizeObserver !== 'undefined') {
@@ -4611,7 +5353,7 @@ if (petStageEl && typeof ResizeObserver !== 'undefined') {
     }
     engine?.resize();
     engine3d?.resize();
-    syncNightLampHitRectToBackend();
+    refreshNightLampOverlayAndHitRect();
     syncCompanionGiftHitRectToBackend();
   });
   stageResizeObserver.observe(petStageEl);
@@ -4628,6 +5370,13 @@ if (overheadStackEl && typeof ResizeObserver !== 'undefined') {
   overheadResizeObserver.observe(overheadStackEl);
 }
 window.addEventListener('pagehide', () => {
+  if (lastMainKeyboardCaptureActive) {
+    lastMainKeyboardCaptureActive = false;
+    void invoke('set_main_keyboard_capture', { active: false }).catch(() => {});
+  }
+  if (fishingPersistTimer !== null) {
+    syncFishingSnapshotToBackend(true);
+  }
   skillDock.dispose();
   overheadSkillBubbles.dispose();
   try {
@@ -4673,6 +5422,7 @@ function bindCanvas3dListeners(el: HTMLCanvasElement): void {
       if (pianoControllerKind === '3d') {
         disposePianoController();
       }
+      flushDeferredPianoDisposals(false);
       const dead = engine3d;
       engine3d = null;
       wardrobeParts3d?.dispose();
@@ -4698,11 +5448,19 @@ function bindCanvas3dListeners(el: HTMLCanvasElement): void {
           });
         }
       }
-      window.setTimeout(() => {
+      if (webglContextLostRecoveryTimer !== null) {
+        window.clearTimeout(webglContextLostRecoveryTimer);
+        webglContextLostRecoveryTimer = null;
+      }
+      // Transient sleep/wake or GPU driver resets can take >300ms to restore D3D11/WebGL.
+      // Retry with backoff before ever persisting a fallback out of 3D / Naiwa (#292).
+      webglContextLostRecoveryAttempts = 1;
+      webglContextLostRecoveryTimer = window.setTimeout(() => {
+        webglContextLostRecoveryTimer = null;
         if (wants3DNow() && !engine3d && !loading3dPromise) {
           activateRenderEngine();
         }
-      }, 300);
+      }, WEBGL_RECOVERY_BACKOFF_MS[0]);
     }
   });
 }
@@ -4743,6 +5501,7 @@ function disposeEngine3D(): void {
   if (pianoControllerKind === '3d') {
     disposePianoController();
   }
+  flushDeferredPianoDisposals(false);
   const old = engine3d;
   engine3d = null;
   active3d = false;
@@ -4918,7 +5677,15 @@ function syncEngine3DState(): void {
   // clamp software WebGL (SwiftShader) DPR to 1.0 so CPU/GPU stay lean with zero wasted frames.
   engine3d.setMaxDprCap(isWin7Ulw && engine3d.isSoftwareRenderer() ? 1.0 : 1.25);
   engine3d.setFpsCap(
-    isWin7Ulw ? 30 : settings.fpsCap === 30 ? 30 : settings.fpsCap === 60 ? 60 : 0,
+    isWin7Ulw
+      ? 30
+      : settings.fpsCap === 30
+        ? 30
+        : settings.fpsCap === 60
+          ? 60
+          : settings.fpsCap === 999
+            ? 999
+            : 0,
   );
   engine3d.setPeekEdge(currentPeekEdge);
   engine3d.setPeekPreview(currentPeekPreviewEdge);
@@ -4950,7 +5717,8 @@ function syncEngine2DState(): void {
       ? settings.collarColor
       : 'none';
   const eyeGazeMode: 'screen' | 'window' = settings.eyeGazeMode === 'window' ? 'window' : 'screen';
-  const fpsCapNum = settings.fpsCap === 30 ? 30 : settings.fpsCap === 60 ? 60 : 0;
+  const fpsCapNum =
+    settings.fpsCap === 30 ? 30 : settings.fpsCap === 60 ? 60 : settings.fpsCap === 999 ? 999 : 0;
 
   engine.syncPrivacyLabel();
   engine.showKeyBubbles = settings.showKeyBubbles;
@@ -5001,6 +5769,7 @@ function syncEngine2DState(): void {
   engine.setCompanionHabits(latestCompanionHabits);
   engine.setNightLampActive(companionNightLampActive, false);
   engine.setSantaHatVisible(isSantaHatActive());
+  engine.setChristmasScarfVisible(isChristmasScarfActive());
   engine.setEyeGazeMode(eyeGazeMode);
   engine.setFpsCap(fpsCapNum);
   engine.setPeekEdge(currentPeekEdge);
@@ -5026,6 +5795,7 @@ function disposeEngine2D(): void {
   if (pianoControllerKind === '2d') {
     disposePianoController();
   }
+  flushDeferredPianoDisposals(false);
   const old = engine;
   engine = null;
   old.onDeepSleep = null;
@@ -5073,7 +5843,7 @@ function ensureEngine2D(): Promise<KuroCatEngine | null> {
       };
       created.onInteractionSync = syncPetInteractionToLive;
       created.onTreatUpdate = (st) => handleTreatEngineUpdate('2d', st);
-      created.onNightLampReady = () => syncNightLampHitRectToBackend();
+      created.onNightLampReady = () => refreshNightLampOverlayAndHitRect();
       attachEngine2DAfterRender(created);
       lastTreatFedCount2d = 0;
       engine = created;
@@ -5308,7 +6078,7 @@ function activateRenderEngine(): void {
         };
         engine3d.onInteractionSync = syncPetInteractionToLive;
         engine3d.onTreatUpdate = (st) => handleTreatEngineUpdate('3d', st);
-        engine3d.onNightLampReady = () => syncNightLampHitRectToBackend();
+        engine3d.onNightLampReady = () => refreshNightLampOverlayAndHitRect();
         attachEngine3DAfterRender(engine3d);
         engine3d.setKnittingState(knittingPersisted);
         engine3d.onKnittingChange = (snap, reason) => {
@@ -5318,11 +6088,15 @@ function activateRenderEngine(): void {
             santaHatUnlocked: snap.santaHatUnlocked,
             wearSantaHat: snap.wearSantaHat,
             santaHatBubbleDismissed: snap.santaHatBubbleDismissed,
+            scarfSeconds: snap.scarfSeconds,
+            christmasScarfUnlocked: snap.christmasScarfUnlocked,
+            wearChristmasScarf: snap.wearChristmasScarf,
+            christmasScarfBubbleDismissed: snap.christmasScarfBubbleDismissed,
             sessionsCount: snap.sessionsCount,
           };
           const immediate = reason !== 'progress';
           persistKnittingState(immediate);
-          if (reason === 'unlocked' || reason === 'hat') {
+          if (reason === 'unlocked' || reason === 'hat' || reason === 'scarf') {
             if (snap.wearSantaHat && (fishingSnapshot.wearCrown || fishingSnapshot.wearDiamondCrown)) {
               fishingSnapshot.wearCrown = false;
               fishingSnapshot.wearDiamondCrown = false;
@@ -5331,6 +6105,7 @@ function activateRenderEngine(): void {
               syncFishingSnapshotToBackend(true);
             }
             engine?.setSantaHatVisible(isSantaHatActive());
+            engine?.setChristmasScarfVisible(isChristmasScarfActive());
             if (active3d && engine3d && wardrobeAcc3d) {
               const activeCat = catList.find((c) => c.id === settings.catBreed) ?? catList[0];
               const effectiveAcc = filterWardrobeLoadoutForBreed(activeCat?.id, getRenderWardrobeLoadout());
@@ -5343,6 +6118,11 @@ function activateRenderEngine(): void {
             scheduleAgentBubbleLayout();
           }
         };
+        webglContextLostRecoveryAttempts = 0;
+        if (webglContextLostRecoveryTimer !== null) {
+          window.clearTimeout(webglContextLostRecoveryTimer);
+          webglContextLostRecoveryTimer = null;
+        }
         activateRenderEngine();
         if (fishingPendingStart) {
           const pendingCatch = fishingPendingTestCatch ?? undefined;
@@ -5363,7 +6143,6 @@ function activateRenderEngine(): void {
       })
       .catch((err) => {
         console.warn('[KuroCat-3D] unavailable, falling back to 2D mode:', err);
-        webgl3dUnavailable = true;
         cafePendingStart = false;
         active3d = false;
         syncExclusiveSceneActiveToBackend();
@@ -5371,6 +6150,39 @@ function activateRenderEngine(): void {
         canvas3d.classList.remove('webgl-probe-init');
         canvas3d.classList.add('hidden');
         canvas.classList.remove('hidden');
+        // During transient post-`webglcontextlost` recovery (#292), keep rendering 2D temporarily
+        // and retry with backoff BEFORE persisting `{ renderMode: '2d', catBreed: 'black' }`.
+        if (
+          webglContextLostRecoveryAttempts > 0 &&
+          webglContextLostRecoveryAttempts < WEBGL_RECOVERY_BACKOFF_MS.length
+        ) {
+          const delayMs = WEBGL_RECOVERY_BACKOFF_MS[webglContextLostRecoveryAttempts];
+          webglContextLostRecoveryAttempts += 1;
+          if (webglContextLostRecoveryTimer !== null) {
+            window.clearTimeout(webglContextLostRecoveryTimer);
+          }
+          webglContextLostRecoveryTimer = window.setTimeout(() => {
+            webglContextLostRecoveryTimer = null;
+            if (wants3DNow() && !engine3d && !loading3dPromise) {
+              activateRenderEngine();
+            }
+          }, delayMs);
+          if (engine) {
+            syncEngine2DState();
+            engine.start();
+          } else {
+            void ensureEngine2D().then((loaded) => {
+              if (!loaded || active3d) return;
+              canvas3d.classList.add('hidden');
+              canvas.classList.remove('hidden');
+              syncEngine2DState();
+              loaded.start();
+            });
+          }
+          return;
+        }
+        webglContextLostRecoveryAttempts = 0;
+        webgl3dUnavailable = true;
         if (settings.renderMode !== '2d' || settings.catBreed === 'naiwa') {
           const fallbackSettings: AppSettings = {
             ...settings,
@@ -5411,13 +6223,14 @@ function formatHeaderCatName(cat: CatSkinConfig): string {
 function renderBreedPills(): void {
   if (!breedPillsEl) return;
   breedPillsEl.innerHTML = '';
-  const hideNaiwa = webgl3dUnavailable || settings.renderMode === '2d';
-  const visibleCats = hideNaiwa ? catList.filter((c) => c.id !== 'naiwa') : catList;
+  // Keep 3D-only companions (e.g. Naiwa) visible even in 2D mode (#292); clicking auto-switches to 3D.
+  const visibleCats = catList;
   for (const cat of visibleCats) {
     const btn = document.createElement('button');
     btn.className = 'breed-pill';
     btn.dataset.breed = cat.id;
-    const label = formatBreedPillLabel(cat);
+    const baseLabel = formatBreedPillLabel(cat);
+    const label = cat.id === 'naiwa' && settings.renderMode === '2d' ? `${baseLabel} (3D)` : baseLabel;
     btn.textContent = label;
     btn.title = label;
     const accent = cat.accentColor || (cat.id === 'ragdoll' ? '#7ac7ff' : '#c8f538');
@@ -5428,10 +6241,10 @@ function renderBreedPills(): void {
 }
 
 function updateScaleSliderVisual(scaleVal: number): void {
-  const pctNum = Math.round(Math.max(20, Math.min(150, scaleVal * 100)));
+  const pctNum = Math.round(Math.max(20, Math.min(200, scaleVal * 100)));
   if (scaleSliderEl) {
     scaleSliderEl.value = String(pctNum);
-    const fillPct = ((pctNum - 20) / (150 - 20)) * 100;
+    const fillPct = ((pctNum - 20) / (200 - 20)) * 100;
     scaleSliderEl.style.setProperty('--pct', `${fillPct.toFixed(1)}%`);
   }
   if (scaleValueEl) {
@@ -5482,15 +6295,24 @@ function updateVolumeSliderVisual(volumeVal: number | undefined, mutedFlag: bool
   }
 }
 
+function isPianoRhythmActiveNow(): boolean {
+  return Boolean(
+    pianoModeActive && document.documentElement.classList.contains('piano-rhythm-active'),
+  );
+}
+
+function syncClickThroughLockedClass(): void {
+  const lockedNow = Boolean(settings.clickThroughLocked && !altOverride);
+  document.documentElement.classList.toggle('pet-click-through-locked', lockedNow);
+}
+
 function isHoverFadeSuppressedLocally(): boolean {
   const draggingNow =
     canvas.classList.contains('pet-dragging') || canvas3d.classList.contains('pet-dragging');
   return (
     privacyActive ||
     treatModeActive ||
-    fishingSnapshot.active ||
-    cafeModeActive ||
-    pianoModeActive ||
+    isPianoRhythmActiveNow() ||
     tailPickerOpen ||
     opacitySliderDragging ||
     draggingNow ||
@@ -5508,6 +6330,8 @@ function clearHoverFadeRestoreTimer(): void {
 function setOpacityDraggingClass(dragging: boolean): void {
   canvas.classList.toggle('opacity-dragging', dragging);
   canvas3d.classList.toggle('opacity-dragging', dragging);
+  skillDockEl?.classList.toggle('opacity-dragging', dragging);
+  overheadStackEl?.classList.toggle('opacity-dragging', dragging);
 }
 
 function applyPetOpacity(opacityVal: number | undefined): void {
@@ -5519,10 +6343,135 @@ function applyPetOpacity(opacityVal: number | undefined): void {
   const cssOpacity = isWin7Ulw ? '1' : effective.toFixed(3);
   canvas.style.opacity = cssOpacity;
   canvas3d.style.opacity = cssOpacity;
+  if (skillDockEl) {
+    const insideOverhead = Boolean(overheadStackEl && skillDockEl.parentElement === overheadStackEl);
+    const dockOpacity =
+      insideOverhead && faded ? '' : effective < 0.999 ? effective.toFixed(3) : '';
+    skillDockEl.style.opacity = isWin7Ulw ? '' : dockOpacity;
+  }
+  if (overheadStackEl) {
+    overheadStackEl.style.opacity = isWin7Ulw ? '' : faded ? HOVER_FADE_TARGET_OPACITY.toFixed(3) : '';
+  }
   if (agentBubbleEl) {
-    agentBubbleEl.style.opacity = faded ? HOVER_FADE_TARGET_OPACITY.toFixed(3) : '';
+    agentBubbleEl.style.opacity = isWin7Ulw ? '' : faded ? HOVER_FADE_TARGET_OPACITY.toFixed(3) : '';
+  }
+  if (fishingTopBarEl) {
+    fishingTopBarEl.style.opacity = isWin7Ulw ? '' : faded ? HOVER_FADE_TARGET_OPACITY.toFixed(3) : '';
+  }
+  if (pianoTopBarEl) {
+    pianoTopBarEl.style.opacity = isWin7Ulw ? '' : faded ? HOVER_FADE_TARGET_OPACITY.toFixed(3) : '';
+  }
+  if (cafeTopBarEl) {
+    cafeTopBarEl.style.opacity = isWin7Ulw ? '' : faded ? HOVER_FADE_TARGET_OPACITY.toFixed(3) : '';
   }
 }
+
+// ---- Unified Desktop Floating HUD Display Mode (#299: auto | always | hidden) ----
+const hudModeToastEl = document.getElementById('hud-mode-toast') as HTMLDivElement | null;
+let desktopHudStageHover = false;
+let desktopHudLeaveTimer: number | null = null;
+let desktopHudIntroTimer: number | null = null;
+let hudModeToastTimer: number | null = null;
+
+function resolveDesktopHudMode(): 'auto' | 'always' | 'hidden' {
+  return settings.desktopHudMode === 'always' || settings.desktopHudMode === 'hidden'
+    ? settings.desktopHudMode
+    : 'auto';
+}
+
+function syncDesktopHudModeAttribute(): void {
+  const mode = resolveDesktopHudMode();
+  document.documentElement.dataset.hudMode = mode;
+  if (mode === 'hidden') {
+    if (desktopHudLeaveTimer !== null) {
+      window.clearTimeout(desktopHudLeaveTimer);
+      desktopHudLeaveTimer = null;
+    }
+    if (desktopHudIntroTimer !== null) {
+      window.clearTimeout(desktopHudIntroTimer);
+      desktopHudIntroTimer = null;
+    }
+    desktopHudStageHover = false;
+    document.documentElement.classList.remove('kc-hud-stage-hover', 'kc-hud-intro-reveal');
+  }
+  syncWin7OverlayFn?.(false);
+}
+
+function setDesktopHudStageHover(inside: boolean): void {
+  if (resolveDesktopHudMode() === 'hidden') inside = false;
+  if (inside) {
+    if (desktopHudLeaveTimer !== null) {
+      window.clearTimeout(desktopHudLeaveTimer);
+      desktopHudLeaveTimer = null;
+    }
+    if (!desktopHudStageHover) {
+      desktopHudStageHover = true;
+      document.documentElement.classList.add('kc-hud-stage-hover');
+      syncWin7OverlayFn?.(false);
+    }
+    return;
+  }
+  if (!desktopHudStageHover || desktopHudLeaveTimer !== null) return;
+  desktopHudLeaveTimer = window.setTimeout(() => {
+    desktopHudLeaveTimer = null;
+    desktopHudStageHover = false;
+    document.documentElement.classList.remove('kc-hud-stage-hover');
+    syncWin7OverlayFn?.(false);
+  }, 750);
+}
+
+function triggerDesktopHudIntroReveal(durationMs = 2200): void {
+  if (resolveDesktopHudMode() !== 'auto') return;
+  document.documentElement.classList.add('kc-hud-intro-reveal');
+  if (desktopHudIntroTimer !== null) window.clearTimeout(desktopHudIntroTimer);
+  desktopHudIntroTimer = window.setTimeout(() => {
+    desktopHudIntroTimer = null;
+    document.documentElement.classList.remove('kc-hud-intro-reveal');
+    syncWin7OverlayFn?.(false);
+  }, durationMs);
+  syncWin7OverlayFn?.(false);
+}
+
+function showDesktopHudToggleToast(mode: string, hotkey?: string): void {
+  if (!hudModeToastEl) return;
+  const hk = (hotkey ?? settings.hudHotkey ?? '').trim();
+  const formattedHk = hk && isMacPlatform()
+    ? hk.replace(/Ctrl/g, '⌃').replace(/Alt/g, '⌥').replace(/Shift/g, '⇧')
+    : hk;
+  let text: string;
+  if (mode === 'hidden') {
+    text = formattedHk
+      ? t('toast.desktop_hud_hidden_hk', { hotkey: formattedHk })
+      : t('toast.desktop_hud_hidden');
+  } else if (mode === 'always') {
+    text = t('toast.desktop_hud_always');
+  } else {
+    text = t('toast.desktop_hud_auto');
+  }
+  hudModeToastEl.textContent = text;
+  hudModeToastEl.classList.add('show');
+  syncWin7OverlayFn?.(false);
+  if (hudModeToastTimer !== null) window.clearTimeout(hudModeToastTimer);
+  hudModeToastTimer = window.setTimeout(() => {
+    hudModeToastEl.classList.remove('show');
+    hudModeToastTimer = null;
+    syncWin7OverlayFn?.(false);
+  }, 1900);
+}
+
+if (petStageEl) {
+  petStageEl.addEventListener('pointerenter', () => {
+    if (fishingSnapshot.active || cafeModeActive) {
+      setDesktopHudStageHover((!settings.clickThroughLocked || altOverride) && !hoverFadeVisualActive);
+    }
+  });
+  petStageEl.addEventListener('pointerleave', () => {
+    if (fishingSnapshot.active || cafeModeActive) {
+      setDesktopHudStageHover(false);
+    }
+  });
+}
+syncDesktopHudModeAttribute();
 
 function setHoverFadeState(nextActive: boolean, immediateRestore = false): void {
   hoverFadeBackendActive = nextActive;
@@ -5561,6 +6510,9 @@ let adminStatus: { supported: boolean; elevated: boolean } = { supported: false,
 function syncMenuUI(): void {
   setActiveLocale(settings.language, resolvedBackendLocale);
   applyDomTranslations();
+  lastLampClosePillW = 0;
+  lastLampClosePillH = 0;
+  refreshNightLampOverlayAndHitRect();
   btnSantaHatBubbleCloseEl?.setAttribute('aria-label', t('knitting.close_title'));
   syncSantaHatBubbleUI();
   engine3d?.syncPrivacyLabel();
@@ -5572,6 +6524,12 @@ function syncMenuUI(): void {
     nightLamp: settings.companionNightLamp !== false,
   });
 
+  syncClickThroughLockedClass();
+  syncDesktopHudModeAttribute();
+  if (settings.clickThroughLocked && !altOverride) {
+    if (pianoModeActive) pianoController?.setStagePointerInside(false);
+    setDesktopHudStageHover(false);
+  }
   if (settings.hoverFadeMode !== 'ctrl' && settings.hoverFadeMode !== 'locked') {
     setHoverFadeState(false, true);
   }
@@ -5668,7 +6626,14 @@ function syncMenuUI(): void {
     menuEl.querySelectorAll<HTMLButtonElement>('[data-tailmode]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tailmode === tailMode);
     });
-    const fpsCapStr = settings.fpsCap === 30 ? '30' : settings.fpsCap === 60 ? '60' : '0';
+    const fpsCapStr =
+      settings.fpsCap === 30
+        ? '30'
+        : settings.fpsCap === 60
+          ? '60'
+          : settings.fpsCap === 999
+            ? '999'
+            : '0';
     menuEl.querySelectorAll<HTMLButtonElement>('[data-fpscap]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.fpscap === fpsCapStr);
     });
@@ -5804,7 +6769,8 @@ function syncMenuUI(): void {
     }
   }
 
-  const fpsCapNum = settings.fpsCap === 30 ? 30 : settings.fpsCap === 60 ? 60 : 0;
+  const fpsCapNum =
+    settings.fpsCap === 30 ? 30 : settings.fpsCap === 60 ? 60 : settings.fpsCap === 999 ? 999 : 0;
   if (engine) {
     engine.showKeyBubbles = settings.showKeyBubbles;
   }
@@ -5893,7 +6859,7 @@ function syncMenuUI(): void {
   engine?.setEyeGazeMode(eyeGazeMode);
   engine3d?.setEyeGazeMode(eyeGazeMode);
   engine?.setFpsCap(fpsCapNum);
-  engine3d?.setFpsCap(fpsCapNum);
+  engine3d?.setFpsCap(isWin7Ulw ? 30 : fpsCapNum);
   if (!sliderDragging) {
     engine?.setRenderScale(settings.scale);
   }
@@ -6901,6 +7867,19 @@ async function bootstrap(): Promise<void> {
         };
         applyExternalKnittingState(next);
         persistKnittingState(true);
+      } else if (q.get('scarfBubble') === '1') {
+        const next: KnittingPersistedState = {
+          ...knittingPersisted,
+          totalSeconds: Math.max(knittingPersisted.totalSeconds, KNITTING_TARGET_SECONDS),
+          santaHatUnlocked: true,
+          santaHatBubbleDismissed: true,
+          scarfSeconds: KNITTING_SCARF_TARGET_SECONDS,
+          christmasScarfUnlocked: true,
+          wearChristmasScarf: true,
+          christmasScarfBubbleDismissed: false,
+        };
+        applyExternalKnittingState(next);
+        persistKnittingState(true);
       } else {
         syncSantaHatBubbleUI();
       }
@@ -7048,13 +8027,13 @@ async function bootstrap(): Promise<void> {
     });
     slider.addEventListener('input', () => {
       sliderDragging = true;
-      const nextScale = Math.max(0.2, Math.min(1.5, Number(slider.value) / 100));
+      const nextScale = Math.max(0.2, Math.min(2.0, Number(slider.value) / 100));
       updateScaleSliderVisual(nextScale);
       engine?.setRenderScale(nextScale);
     });
     const commitSliderScale = () => {
       sliderDragging = false;
-      const nextScale = Math.max(0.2, Math.min(1.5, Number(slider.value) / 100));
+      const nextScale = Math.max(0.2, Math.min(2.0, Number(slider.value) / 100));
       void applySettingsPatch({ scale: nextScale });
     };
     slider.addEventListener('change', commitSliderScale);
@@ -7161,8 +8140,12 @@ async function bootstrap(): Promise<void> {
     const prevCatBreed = settings.catBreed;
     previewOpacityOverride = null;
     settings = ev.payload;
-    if (prevRenderMode === '2d' && settings.renderMode !== '2d') {
+    if (
+      (prevRenderMode === '2d' && settings.renderMode !== '2d') ||
+      (settings.catBreed === 'naiwa' && prevCatBreed !== 'naiwa')
+    ) {
       webgl3dUnavailable = false;
+      webglContextLostRecoveryAttempts = 0;
     }
     lastKnownLockState = settings.clickThroughLocked;
     syncMenuUI();
@@ -7350,7 +8333,7 @@ async function bootstrap(): Promise<void> {
 
   await listen<number>('kuro-scale-preview', (ev) => {
     if (typeof ev.payload === 'number' && Number.isFinite(ev.payload)) {
-      engine?.setRenderScale(Math.max(0.2, Math.min(1.5, ev.payload)));
+      engine?.setRenderScale(Math.max(0.2, Math.min(2.0, ev.payload)));
     }
   });
 
@@ -7578,10 +8561,10 @@ async function bootstrap(): Promise<void> {
         if (pianoModeActive) {
           if (p.vk === 27) {
             if (document.hasFocus()) {
-              pianoController?.onGlobalKeyDown(p.vk, p.repeat);
+              dispatchPianoKeyDown('hook', p.vk, p.repeat, 'Escape', 'Escape');
             }
           } else if (!p.repeat && !isModifierVk(p.vk) && !privacyActive) {
-            pianoController?.onGlobalKeyDown(p.vk, p.repeat);
+            dispatchPianoKeyDown('hook', p.vk, p.repeat);
           }
           break;
         }
@@ -7699,9 +8682,11 @@ async function bootstrap(): Promise<void> {
         agentCompanion.notifyRealUserInput();
         if (
           p.button === 'left' &&
-          hitTestClickableKey(lastPointerClientX, lastPointerClientY, altOverride) !== null
+          (!settings.clickThroughLocked || altOverride) &&
+          (hitTestNightLampInteractive(lastPointerClientX, lastPointerClientY) ||
+            hitTestClickableKey(lastPointerClientX, lastPointerClientY, altOverride) !== null)
         ) {
-          // Clicking KuroCat's own desktop keyboard triggers pure visual/audio key animation
+          // Clicking KuroCat's night lamp or desktop keyboard triggers direct pet interaction
           // without hijacking the cat's left paw onto the desk mouse or double-playing mouse click SFX.
           suppressGlobalLeftMouseUp = true;
           break;
@@ -7776,6 +8761,8 @@ async function bootstrap(): Promise<void> {
     resetBubbleHeadroomCss(nextEpoch);
     engine?.resize();
     engine3d?.resize();
+    refreshNightLampOverlayAndHitRect();
+    syncCompanionGiftHitRectToBackend();
     scheduleAgentBubbleLayout();
   });
 
@@ -7844,7 +8831,17 @@ async function bootstrap(): Promise<void> {
     if (pausedGuardActive) {
       cleanupTransientPetOverlays();
     }
+    syncPianoRhythmKeyboardCapture();
     syncSkillDockState();
+  });
+
+  await listen<{ mode?: string; hotkey?: string }>('kuro-desktop-hud-toggled', (ev) => {
+    const mode = ev.payload?.mode ?? resolveDesktopHudMode();
+    if (mode === 'auto' || mode === 'always' || mode === 'hidden') {
+      settings.desktopHudMode = mode;
+      syncDesktopHudModeAttribute();
+    }
+    showDesktopHudToggleToast(mode, ev.payload?.hotkey);
   });
 
   await listen<boolean>('kuro-display-sleep', (ev) => {
@@ -7946,6 +8943,42 @@ async function bootstrap(): Promise<void> {
     });
   });
 
+  await listen<{
+    skillId?: string;
+    id?: string;
+    title?: string;
+    sub?: string;
+    icon?: string;
+    accent?: string;
+    actionLabel?: string;
+    ttlMs?: number;
+    reaction?: string;
+    sfx?: string;
+  }>('kuro-skill-custom-reminder', (ev) => {
+    const p = ev.payload;
+    if (!p || !p.skillId || !p.title || privacyActive) return;
+    const targetSkillId = p.skillId;
+    overheadSkillBubbles.push({
+      id: `reminder:${targetSkillId}:${p.id || 'default'}`,
+      skillId: targetSkillId,
+      icon: p.icon || '✨',
+      title: p.title,
+      sub: p.sub || '',
+      accent: normalizeSkillBubbleAccent(p.accent),
+      actionLabel: p.actionLabel || '',
+      ttlMs: typeof p.ttlMs === 'number' ? p.ttlMs : 14_000,
+      onAction: () => {
+        void invoke('skills_open_window', { id: targetSkillId }).catch(() => {});
+      },
+    });
+    if (typeof p.reaction === 'string' && p.reaction) {
+      triggerSkillPetReaction(p.reaction, 2400);
+    }
+    if (typeof p.sfx === 'string' && p.sfx) {
+      playSkillPetSfx(p.sfx);
+    }
+  });
+
   void skillDock.init().then(() => {
     syncSkillDockState();
   });
@@ -8026,6 +9059,9 @@ async function bootstrap(): Promise<void> {
     const cx = Number(ev.payload?.clientX);
     const cy = Number(ev.payload?.clientY);
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+    // Snapshot lamp/pill hit immediately before the 32ms DOM-dedupe wait so even if the hover pill
+    // hides during the mouseup transition, the unfocused native tap still turns off the lamp reliably.
+    const hitLampAtTap = hitTestNightLampInteractive(cx, cy);
     // Wait briefly so any normal DOM mousedown/mouseup runs first; deduplicated cleanly.
     window.setTimeout(() => {
       if (treatModeActive || fishingSnapshot.active || cafeModeActive || pianoModeActive || tailPickerOpen || nativeDragActive || dragInFlight) return;
@@ -8036,7 +9072,7 @@ async function bootstrap(): Promise<void> {
       if (companionDirector?.handleNativeTap(cx, cy)) {
         return;
       }
-      if (hitTestNightLampInteractive(cx, cy)) {
+      if (hitLampAtTap || hitTestNightLampInteractive(cx, cy)) {
         dismissNightLampInteractive();
         return;
       }
@@ -8213,6 +9249,7 @@ async function bootstrap(): Promise<void> {
     const nextHoverFade = Boolean(c.hoverFade);
     const altChanged = nextAltOverride !== prevAltOverride;
     altOverride = nextAltOverride;
+    syncClickThroughLockedClass();
     setHoverFadeState(nextHoverFade, nextAltOverride);
 
     let handledInside = false;
@@ -8282,11 +9319,18 @@ async function bootstrap(): Promise<void> {
     prevAltOverride = nextAltOverride;
     prevNearLocalGaze = nearLocalGaze;
 
+    const interactive = (!settings.clickThroughLocked || altOverride) && !nextHoverFade;
     if (pianoModeActive) {
-      pianoController?.setStagePointerInside(Boolean(c.insideWindow));
+      pianoController?.setStagePointerInside(
+        Boolean(c.insideWindow) && (interactive || isPianoRhythmActiveNow()),
+      );
+    }
+    if (fishingSnapshot.active || cafeModeActive) {
+      setDesktopHudStageHover(Boolean(c.insideWindow) && interactive);
+    } else if (desktopHudStageHover) {
+      setDesktopHudStageHover(false);
     }
 
-    const interactive = (!settings.clickThroughLocked || altOverride) && !nextHoverFade;
     const petHover = c.overCat && interactive;
     if (petHover !== lastPetHover) {
       lastPetHover = petHover;
@@ -8825,6 +9869,22 @@ async function bootstrap(): Promise<void> {
     true,
   );
 
+  const isEditableDomTarget = (target: EventTarget | null): boolean => {
+    const el =
+      target instanceof HTMLElement
+        ? target
+        : document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    return Boolean(
+      el &&
+        (el instanceof HTMLInputElement ||
+          el instanceof HTMLTextAreaElement ||
+          el instanceof HTMLSelectElement ||
+          el.isContentEditable),
+    );
+  };
+
   // Side menu window auto-closes on its own focus loss; do NOT close on main blur (clicking the menu blurs main!)
   window.addEventListener('keydown', (e) => {
     if (tailPickerOpen) {
@@ -8841,10 +9901,36 @@ async function bootstrap(): Promise<void> {
       } else if (cafeModeActive) {
         stopCafeDesktop();
       } else if (pianoModeActive) {
-        pianoController?.onGlobalKeyDown(27, false, 'Escape', 'Escape');
+        dispatchPianoKeyDown('dom', 27, false, 'Escape', 'Escape');
       } else {
         closeContextMenu();
       }
+    } else if (
+      pianoModeActive &&
+      !e.repeat &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !privacyActive &&
+      !isEditableDomTarget(e.target)
+    ) {
+      // Focused WebView DOM fallback for Piano / Rhythm mode (#298): guarantees DFJK/QWER/WASD/SDFJKL
+      // & Space work via physical `e.code` (even under Chinese IME or when WH_KEYBOARD_LL is blocked).
+      const vk = mapDomEventToPianoVk(e);
+      if (vk && !isModifierVk(vk)) {
+        if (e.code === 'Space' || e.code.startsWith('Arrow')) {
+          e.preventDefault();
+        }
+        dispatchPianoKeyDown('dom', vk, false, e.code || undefined, e.key);
+      }
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (!pianoModeActive || isEditableDomTarget(e.target)) return;
+    const vk = mapDomEventToPianoVk(e);
+    if (vk && !isModifierVk(vk)) {
+      pianoController?.onGlobalKeyUp(vk, e.code || undefined);
     }
   });
 
@@ -8984,8 +10070,10 @@ async function bootstrap(): Promise<void> {
     if (!target) return;
 
     const fpsAttr = target.dataset.fpscap;
-    if (fpsAttr === '0' || fpsAttr === '30' || fpsAttr === '60') {
-      void applySettingsPatch({ fpsCap: fpsAttr === '30' ? 30 : fpsAttr === '60' ? 60 : 0 });
+    if (fpsAttr === '0' || fpsAttr === '30' || fpsAttr === '60' || fpsAttr === '999') {
+      void applySettingsPatch({
+        fpsCap: fpsAttr === '30' ? 30 : fpsAttr === '60' ? 60 : fpsAttr === '999' ? 999 : 0,
+      });
       return;
     }
 
@@ -9112,7 +10200,9 @@ async function bootstrap(): Promise<void> {
         nameTagDebounceTimer = null;
       }
       nameTagComposing = false;
-      void applySettingsPatch({ catBreed: breedAttr });
+      const patch: Partial<AppSettings> = { catBreed: breedAttr };
+      if (breedAttr === 'naiwa') patch.renderMode = '3d';
+      void applySettingsPatch(patch);
       closeContextMenu();
       return;
     }
@@ -9335,12 +10425,21 @@ async function bootstrap(): Promise<void> {
         if (treatHudPillEl && !treatHudPillEl.classList.contains('hidden')) {
           pushElementOverlayRect(treatHudPillEl, 999);
         }
-        if (fishingTopBarEl && !fishingTopBarEl.classList.contains('hidden')) {
-          const inner = fishingTopBarEl.querySelector<HTMLElement>('.kc-fish-topbar-inner');
-          pushElementOverlayRect(inner || fishingTopBarEl, 999);
+        const hudMode = resolveDesktopHudMode();
+        const hudBarActive =
+          hudMode === 'always' ||
+          (hudMode === 'auto' &&
+            (desktopHudStageHover || document.documentElement.classList.contains('kc-hud-intro-reveal')));
+        const hudAllowedInteractive = (!settings.clickThroughLocked || altOverride) && hudMode !== 'hidden';
+        if (fishingTopBarEl && !fishingTopBarEl.classList.contains('hidden') && hudAllowedInteractive) {
           const testMenu = fishingTopBarEl.querySelector<HTMLElement>('.kc-fish-test-menu');
-          if (testMenu && !testMenu.classList.contains('hidden')) {
-            pushElementOverlayRect(testMenu, 12);
+          const testMenuOpen = Boolean(testMenu && !testMenu.classList.contains('hidden'));
+          if (hudBarActive || testMenuOpen) {
+            const inner = fishingTopBarEl.querySelector<HTMLElement>('.kc-fish-topbar-inner');
+            pushElementOverlayRect(inner || fishingTopBarEl, 999);
+            if (testMenuOpen && testMenu) {
+              pushElementOverlayRect(testMenu, 12);
+            }
           }
         }
         if (fishingCrownChoiceEl && !fishingCrownChoiceEl.classList.contains('hidden')) {
@@ -9350,14 +10449,24 @@ async function bootstrap(): Promise<void> {
         if (fishingCatchFusionEl && !fishingCatchFusionEl.classList.contains('hidden')) {
           pushElementOverlayRect(fishingCatchFusionEl, 13);
         }
-        if (cafeTopBarEl && !cafeTopBarEl.classList.contains('hidden')) {
-          const inner = cafeTopBarEl.querySelector<HTMLElement>('.kc-cafe-topbar-inner');
-          pushElementOverlayRect(inner || cafeTopBarEl, 999);
+        if (cafeTopBarEl && !cafeTopBarEl.classList.contains('hidden') && hudAllowedInteractive) {
+          const cafePopover = cafeTopBarEl.querySelector<HTMLElement>('.kc-cafe-popover');
+          const cafePopoverOpen = Boolean(cafePopover && !cafePopover.classList.contains('hidden'));
+          if (hudBarActive || cafePopoverOpen) {
+            const inner = cafeTopBarEl.querySelector<HTMLElement>('.kc-cafe-topbar-inner');
+            pushElementOverlayRect(inner || cafeTopBarEl, 999);
+          }
         }
         if (pianoRhythmCanvasEl && !pianoRhythmCanvasEl.classList.contains('hidden')) {
           pushElementOverlayRect(pianoRhythmCanvasEl, 0);
         }
-        if (pianoTopBarEl && !pianoTopBarEl.classList.contains('hidden')) {
+        const pianoHudVisible =
+          pianoTopBarEl &&
+          !pianoTopBarEl.classList.contains('hidden') &&
+          (isPianoRhythmActiveNow() ||
+            (hudAllowedInteractive &&
+              (hudMode === 'always' || !pianoTopBarEl.classList.contains('kc-piano-bar-autohide'))));
+        if (pianoHudVisible && pianoTopBarEl) {
           const inner = pianoTopBarEl.querySelector<HTMLElement>('.kc-piano-topbar-inner');
           pushElementOverlayRect(inner || pianoTopBarEl, 999);
           const qbar = pianoTopBarEl.querySelector<HTMLElement>('.kc-piano-rhythm-bar');
@@ -9372,6 +10481,9 @@ async function bootstrap(): Promise<void> {
         const pianoResultEl = petStageEl?.querySelector<HTMLElement>('.kc-piano-result-overlay');
         if (pianoResultEl && !pianoResultEl.classList.contains('hidden')) {
           pushElementOverlayRect(pianoResultEl, 16);
+        }
+        if (hudModeToastEl && hudModeToastEl.classList.contains('show')) {
+          pushElementOverlayRect(hudModeToastEl, 999);
         }
 
         const key = rects.join(',');

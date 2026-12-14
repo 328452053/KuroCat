@@ -46,13 +46,16 @@ import { CatNameTag3D } from './catNameTag3d';
 import {
   DEFAULT_KNITTING_PERSISTED,
   KNITTING_MAX_SESSION_SECONDS,
+  KNITTING_SCARF_TARGET_SECONDS,
   KNITTING_TARGET_SECONDS,
   buildKnittingSnapshot,
   normalizeKnittingPersisted,
   type KnittingPersistedState,
+  type KnittingProject,
   type KnittingSnapshot,
 } from './knittingState';
 import { KnittingProps3D, WearableSantaHat3D } from './knitting3d';
+import { ScarfKnittingProps3D, WearableChristmasScarf3D } from './christmasScarf3d';
 
 export type CollarColorId = 'none' | 'red' | 'blue' | 'pink' | 'green';
 
@@ -1838,6 +1841,7 @@ export class KuroCatEngine3D {
   private tailGuardAmt = 0;
   // Vintage pull-chain night lamp choreography state
   private nightLampDesired = false;
+  private lastNightLampInteractable = false;
   private lampPullMode: 'none' | 'on' | 'off' = 'none';
   private lampPullElapsed = 0;
   private lampPullClicked = false;
@@ -1928,10 +1932,13 @@ export class KuroCatEngine3D {
   private diamondCrownLoading = false;
   private crownVisible = false;
   private crownVariant: 'gold' | 'diamond' = 'gold';
-  // Lazy-built 3D knitting props & wearable handmade Santa Hat (v5.2.0)
+  // Lazy-built 3D knitting props & wearable handmade Santa Hat / Red Christmas Scarf
   private knittingProps3d: KnittingProps3D | null = null;
+  private scarfKnittingProps3d: ScarfKnittingProps3D | null = null;
   private santaHat3d: WearableSantaHat3D | null = null;
+  private christmasScarf3d: WearableChristmasScarf3D | null = null;
   private knittingPersisted: KnittingPersistedState = { ...DEFAULT_KNITTING_PERSISTED };
+  private knittingProject: KnittingProject = 'hat';
   private knittingActive = false;
   private knittingSessionSec = 0;
   private knittingFinishedThisIdle = false;
@@ -1944,11 +1951,12 @@ export class KuroCatEngine3D {
   private knitNextGlanceAt = 11.5;
   private knitGlanceUntil = -100;
   private santaHatPopUntil = -100;
+  private christmasScarfPopUntil = -100;
   private readonly knitStitchCenter = new THREE.Vector3();
   private readonly knitYarnHome = new THREE.Vector3();
   private readonly knitYarnCtrl = new THREE.Vector3();
   public onKnittingChange:
-    | ((snap: KnittingSnapshot, reason: 'start' | 'progress' | 'stop' | 'unlocked' | 'hat') => void)
+    | ((snap: KnittingSnapshot, reason: 'start' | 'progress' | 'stop' | 'unlocked' | 'hat' | 'scarf') => void)
     | null = null;
   private readonly treatPouchTexCache = new Map<TreatFlavor, THREE.CanvasTexture>();
   private readonly treatPureeTexCache = new Map<TreatFlavor, THREE.CanvasTexture>();
@@ -3859,9 +3867,12 @@ export class KuroCatEngine3D {
       w > g.baseWidth + 2 &&
       Math.abs(h - g.baseHeight) <= Math.max(4, g.baseHeight * 0.05);
     this.stageViewActive = stageViewActive;
-    // Cap expanded full-monitor handover stage at 1.0 DPR (-56% 4x MSAA SwapChain GPU Commit)
-    // and seated HiDPI desk at `maxDprCap` (default 1.25 DPR; 1.0 on Win7 software WebGL).
-    const targetDpr = stageViewActive ? 1.0 : Math.min(this.maxDprCap, window.devicePixelRatio || 1);
+    // Cap expanded full-monitor handover stage at 1.0 DPR (-56% 4x MSAA SwapChain GPU Commit),
+    // cap seated HiDPI desk at `maxDprCap` (default 1.25 DPR; 1.0 on Win7 software WebGL), and
+    // softly lower to 1.0 DPR while Auto Game Eco Mode is active (-36% MSAA fill rate over games).
+    const gameEcoDprCap = this.gameActive && this.fpsCap === 0 ? 1.0 : this.maxDprCap;
+    const effectiveDprCap = Math.min(this.maxDprCap, gameEcoDprCap);
+    const targetDpr = stageViewActive ? 1.0 : Math.min(effectiveDprCap, window.devicePixelRatio || 1);
     const dprChanged = Math.abs(this.renderer.getPixelRatio() - targetDpr) > 1e-3;
     if (dprChanged) this.renderer.setPixelRatio(targetDpr);
     this.renderer.getSize(this.viewportSize);
@@ -4177,7 +4188,12 @@ export class KuroCatEngine3D {
   public setGameActive(active: boolean): void {
     const next = Boolean(active);
     if (this.gameActive === next) return;
+    const prevEco = this.gameActive && this.fpsCap === 0;
     this.gameActive = next;
+    const nextEco = this.gameActive && this.fpsCap === 0;
+    if (prevEco !== nextEco && !this.disposed) {
+      this.resize();
+    }
     if (!next && !this.disposed && this.idleTimer !== null && !this.isIdlePacing) {
       window.clearTimeout(this.idleTimer);
       this.idleTimer = null;
@@ -4198,7 +4214,20 @@ export class KuroCatEngine3D {
   }
 
   public setFpsCap(cap: number): void {
-    this.fpsCap = cap === 30 ? 30 : cap === 60 ? 60 : 0;
+    const next = cap === 30 ? 30 : cap === 60 ? 60 : cap === 999 ? 999 : 0;
+    if (this.fpsCap === next) return;
+    const prevEco = this.gameActive && this.fpsCap === 0;
+    this.fpsCap = next;
+    this.nextActiveFrameMs = 0;
+    const nextEco = this.gameActive && this.fpsCap === 0;
+    if (prevEco !== nextEco && !this.disposed) {
+      this.resize();
+    }
+    if (!this.disposed && this.idleTimer !== null && !this.isIdlePacing) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+      this.rafId = requestAnimationFrame(this.renderFrame);
+    }
   }
 
   public setEyeGazeMode(mode: 'screen' | 'window'): void {
@@ -4279,10 +4308,20 @@ export class KuroCatEngine3D {
       this.knittingProps3d.dispose();
       this.knittingProps3d = null;
     }
+    if (this.scarfKnittingProps3d) {
+      this.scene.remove(this.scarfKnittingProps3d.root);
+      this.scarfKnittingProps3d.dispose();
+      this.scarfKnittingProps3d = null;
+    }
     if (this.santaHat3d) {
       this.santaHat3d.root.removeFromParent();
       this.santaHat3d.dispose();
       this.santaHat3d = null;
+    }
+    if (this.christmasScarf3d) {
+      this.christmasScarf3d.root.removeFromParent();
+      this.christmasScarf3d.dispose();
+      this.christmasScarf3d = null;
     }
     for (const grp of [this.crownGroup, this.diamondCrownGroup]) {
       if (!grp) continue;
@@ -4361,11 +4400,12 @@ export class KuroCatEngine3D {
     }
     this.directRafMs = nowMs;
 
-    // Phase-locked pure VSync rAF cadence gating while active (30 FPS eco or 60 FPS cap):
-    // skips WebGL draw calls on surplus high-Hz VSync edges without Windows unfocused setTimeout 15.6ms jitter!
-    const gameEcoActive = this.gameActive && this.fpsCap !== 60;
+    // Phase-locked pure VSync rAF cadence gating while active (30 FPS eco or 60 FPS cap;
+    // uncapped mode = 999 renders on every native display VSync edge with zero frame skipping).
+    const uncapped = this.fpsCap === 999;
+    const gameEcoActive = this.gameActive && this.fpsCap === 0;
     const eco30 = gameEcoActive || this.fpsCap === 30;
-    if (!this.isIdlePacing && this.nextActiveFrameMs > 0) {
+    if (!uncapped && !this.isIdlePacing && this.nextActiveFrameMs > 0) {
       const margin = Math.min(2.2, this.refreshMs * 0.35);
       if (nowMs + margin < this.nextActiveFrameMs) {
         this.rafId = requestAnimationFrame(this.renderFrame);
@@ -4426,6 +4466,7 @@ export class KuroCatEngine3D {
       this.thinkAmt > 0.02 ||
       this.agentThinking ||
       this.elapsed < this.santaHatPopUntil ||
+      this.elapsed < this.christmasScarfPopUntil ||
       (this.privacyClose > 0.01 && this.privacyClose < 0.99) ||
       (this.privacyMode && this.elapsed - this.privacyTypingAt < 0.5) ||
       headsetSettling ||
@@ -4473,13 +4514,27 @@ export class KuroCatEngine3D {
     const handoverPending =
       this.film !== null && !this.film.visible && this.film.player.state === 'pending';
     if (busy && !handoverPending) {
-      if (gameEcoActive) {
-        // Heavy GPU / CAD / game foreground: release VSync rAF between frames so Chromium's
-        // compositor & Windows DWM/MPO/VRR stay idle instead of waking at 120-240 Hz over DirectX viewports.
+      if (uncapped) {
         this.nextActiveFrameMs = 0;
+        this.isIdlePacing = false;
+        this.rafId = requestAnimationFrame(this.renderFrame);
+        return;
+      }
+      const interval = 1000 / (eco30 ? 30 : 60);
+      const prev = this.nextActiveFrameMs;
+      const targetAt =
+        prev > 0 && nowMs - prev < interval ? prev + interval : nowMs + interval;
+      if (gameEcoActive && this.refreshMs < 13.5) {
+        // High-Hz display (90-240 Hz) with a game/heavy GPU app foreground:
+        // release rAF between 30 FPS (33.33 ms) frames to avoid waking DWM/VRR on every 4-8 ms
+        // edge, while keeping `nextActiveFrameMs` phase-locked so frames land smoothly at 30.0 FPS
+        // instead of dropping to 18-22 FPS stutter.
+        this.nextActiveFrameMs = targetAt;
         this.directRafMs = null;
-        const workMs = performance.now() - workStart;
-        const sleepMs = Math.max(8, Math.round(42 - workMs - this.refreshMs * 0.35));
+        const sleepMs = Math.max(
+          4,
+          Math.floor(targetAt - performance.now() - Math.max(4, this.refreshMs * 0.5)),
+        );
         this.rafId = null;
         this.isIdlePacing = false;
         this.idleTimer = window.setTimeout(() => {
@@ -4489,10 +4544,9 @@ export class KuroCatEngine3D {
         }, sleepMs);
         return;
       }
-      const interval = 1000 / (eco30 ? 30 : 60);
-      const prev = this.nextActiveFrameMs;
-      this.nextActiveFrameMs =
-        prev > 0 && nowMs - prev < interval ? prev + interval : nowMs + interval;
+      // On 60 Hz displays (even during Auto Game Eco) and all non-game-eco modes, use pure
+      // VSync-locked rAF skipping (zero SwapChain submission on skipped edges, zero timer jitter).
+      this.nextActiveFrameMs = targetAt;
       this.isIdlePacing = false;
       this.rafId = requestAnimationFrame(this.renderFrame);
       return;
@@ -4545,7 +4599,7 @@ export class KuroCatEngine3D {
               ? 110
               : 100
         : gameEcoActive
-          ? 75
+          ? 66
           : 55;
     const sleepMs = Math.max(4, Math.round(targetMs - workMs - this.refreshMs * 0.35));
 
@@ -4879,7 +4933,7 @@ export class KuroCatEngine3D {
       );
     }
     this.applyContourGeometry(skin);
-    this.collarGroup.visible = this.collarId !== 'none' && !this.nameTag3d.isCollarTagActive();
+    this.syncCollarVisibilityForScarf();
     const p = resolveFurPalette3D(skin, this.renderStyle);
     this.currentPalette = p;
     this.furSystem.applyPalette(p, skin.spots || []);
@@ -5314,7 +5368,7 @@ export class KuroCatEngine3D {
 
   public setCollar(id: CollarColorId): void {
     this.collarId = id;
-    if (id === 'none' || this.nameTag3d.isCollarTagActive()) {
+    if (id === 'none' || this.nameTag3d.isCollarTagActive() || this.isChristmasScarfRenderedNow()) {
       this.collarGroup.visible = false;
     } else {
       this.collarGroup.visible = true;
@@ -5486,14 +5540,7 @@ export class KuroCatEngine3D {
 
   public setNameTag(config: Partial<CatNameTagConfig>): void {
     this.nameTag3d.setConfig(config);
-    if (this.nameTag3d.isCollarTagActive()) {
-      this.collarGroup.visible = false;
-    } else {
-      this.collarGroup.visible = this.collarId !== 'none';
-      if (this.collarGroup.visible) {
-        this.collarMat.color.set(COLLAR_COLORS[this.collarId as Exclude<CollarColorId, 'none'>]);
-      }
-    }
+    this.syncCollarVisibilityForScarf();
     this.placeHeadAndCollar(0);
     this.updateNameTag3D(1 / 60);
     this.wakeRendering();
@@ -5585,6 +5632,10 @@ export class KuroCatEngine3D {
   }
 
   private updateNameTag3D(dt: number): void {
+    if (this.isChristmasScarfRenderedNow()) {
+      this.nameTag3d.collarTagRoot.visible = false;
+      return;
+    }
     const y = this.collarY - 0.18 * clamp(this.headRot.pitch + 0.06, 0, 0.45);
     const w = this.spineWeight(y);
     const dw = (this.spineWeight(y + 0.01) - this.spineWeight(y - 0.01)) / 0.02;
@@ -6672,6 +6723,9 @@ export class KuroCatEngine3D {
     this.sPitch.kick(0.75 * impulseScale);
     this.activeCustomAdapter?.onKeyDown?.(keyWorld, paw.side, false);
     this.nameTag3d.onTypingImpulse(paw.side);
+    if (this.christmasScarf3d && this.isChristmasScarfRenderedNow()) {
+      this.christmasScarf3d.kickImpulse(paw.side * 0.65, 0.52);
+    }
     if (this.showKeyBubbles) {
       this.spawnKeyPopup(k.spec.id, bubble, paw.side);
     }
@@ -7148,7 +7202,7 @@ export class KuroCatEngine3D {
     this.wakeRendering();
   }
 
-  // ---- Rest-Time Knitting & Wearable Handmade Santa Hat Public API (v5.2.0) ----
+  // ---- Rest-Time Knitting & Wearable Handmade Santa Hat / Christmas Scarf Public API ----
 
   private ensureKnittingProps3D(): KnittingProps3D {
     if (!this.knittingProps3d) {
@@ -7158,12 +7212,28 @@ export class KuroCatEngine3D {
     return this.knittingProps3d;
   }
 
+  private ensureScarfKnittingProps3D(): ScarfKnittingProps3D {
+    if (!this.scarfKnittingProps3d) {
+      this.scarfKnittingProps3d = new ScarfKnittingProps3D();
+      this.scene.add(this.scarfKnittingProps3d.root);
+    }
+    return this.scarfKnittingProps3d;
+  }
+
   private ensureSantaHat3D(): WearableSantaHat3D {
     if (!this.santaHat3d) {
       this.santaHat3d = new WearableSantaHat3D();
       this.headMount.add(this.santaHat3d.root);
     }
     return this.santaHat3d;
+  }
+
+  private ensureChristmasScarf3D(): WearableChristmasScarf3D {
+    if (!this.christmasScarf3d) {
+      this.christmasScarf3d = new WearableChristmasScarf3D(this.collarR || 0.57);
+      this.catRoot.add(this.christmasScarf3d.root);
+    }
+    return this.christmasScarf3d;
   }
 
   private canActiveBreedWearSantaHat(): boolean {
@@ -7175,7 +7245,56 @@ export class KuroCatEngine3D {
     return !isNonCatBreedId(this.currentSkin?.id);
   }
 
+  private canActiveBreedWearChristmasScarf(): boolean {
+    const adapter = this.activeCustomAdapter;
+    if (adapter && adapter.isReady?.() !== false) {
+      return false;
+    }
+    return !isNonCatBreedId(this.currentSkin?.id);
+  }
+
+  private isChristmasScarfRenderedNow(): boolean {
+    return (
+      this.canActiveBreedWearChristmasScarf() &&
+      this.knittingPersisted.christmasScarfUnlocked &&
+      this.knittingPersisted.wearChristmasScarf &&
+      !this.externalRenderHook
+    );
+  }
+
+  private syncCollarVisibilityForScarf(): void {
+    const scarfOn = this.isChristmasScarfRenderedNow();
+    if (scarfOn) {
+      this.collarGroup.visible = false;
+      if (this.redRibbonGroup) this.redRibbonGroup.visible = false;
+      this.nameTag3d.collarTagRoot.visible = false;
+      return;
+    }
+    if (this.nameTag3d.isCollarTagActive()) {
+      this.collarGroup.visible = false;
+    } else {
+      this.collarGroup.visible = this.collarId !== 'none';
+      if (this.collarGroup.visible) {
+        this.collarMat.color.set(COLLAR_COLORS[this.collarId as Exclude<CollarColorId, 'none'>]);
+      }
+    }
+    if (this.redRibbonGroup) {
+      this.redRibbonGroup.visible = this.redRibbonVisible;
+    }
+  }
+
+  private syncChristmasScarfMount(): void {
+    if (this.christmasScarf3d) {
+      if (this.christmasScarf3d.root.parent !== this.catRoot) {
+        this.catRoot.add(this.christmasScarf3d.root);
+      }
+      this.christmasScarf3d.snapVisible(this.isChristmasScarfRenderedNow());
+    }
+    this.syncCollarVisibilityForScarf();
+  }
+
   private syncSantaHatMount(): void {
+    this.syncChristmasScarfMount();
     if (!this.santaHat3d) return;
     const wantVisible =
       this.knittingPersisted.santaHatUnlocked &&
@@ -7201,7 +7320,7 @@ export class KuroCatEngine3D {
   }
 
   private emitKnittingSnapshot(
-    reason: 'start' | 'progress' | 'stop' | 'unlocked' | 'hat',
+    reason: 'start' | 'progress' | 'stop' | 'unlocked' | 'hat' | 'scarf',
     force = false,
   ): void {
     if (!this.onKnittingChange) return;
@@ -7217,33 +7336,50 @@ export class KuroCatEngine3D {
       active: this.knittingActive,
       sessionSeconds: this.knittingSessionSec,
       targetSeconds: KNITTING_TARGET_SECONDS,
+      project: this.knittingActive ? this.knittingProject : undefined,
     });
   }
 
   public setKnittingState(state: Partial<KnittingPersistedState>): void {
-    const prevWear = this.knittingPersisted.wearSantaHat;
-    const prevUnlocked = this.knittingPersisted.santaHatUnlocked;
+    const prevWearHat = this.knittingPersisted.wearSantaHat;
+    const prevHatUnlocked = this.knittingPersisted.santaHatUnlocked;
+    const prevWearScarf = this.knittingPersisted.wearChristmasScarf;
+    const prevScarfUnlocked = this.knittingPersisted.christmasScarfUnlocked;
     const merged = normalizeKnittingPersisted({
       ...this.knittingPersisted,
       ...state,
     });
     this.knittingPersisted = merged;
-    const wearChanged =
-      prevWear !== merged.wearSantaHat || prevUnlocked !== merged.santaHatUnlocked;
+    const hatWearChanged =
+      prevWearHat !== merged.wearSantaHat || prevHatUnlocked !== merged.santaHatUnlocked;
+    const scarfWearChanged =
+      prevWearScarf !== merged.wearChristmasScarf ||
+      prevScarfUnlocked !== merged.christmasScarfUnlocked;
     if (merged.wearSantaHat && merged.santaHatUnlocked) {
       if (this.crownVisible) {
         this.crownVisible = false;
         this.syncCrownMount();
       }
-      if (wearChanged || !this.santaHat3d) {
+      if (hatWearChanged || !this.santaHat3d) {
         this.ensureSantaHat3D();
         this.syncSantaHatMount();
       }
     } else if (this.santaHat3d) {
       this.santaHat3d.snapVisible(false);
     }
-    if (wearChanged) {
-      this.emitKnittingSnapshot('hat', true);
+    if (merged.wearChristmasScarf && merged.christmasScarfUnlocked) {
+      if (scarfWearChanged || !this.christmasScarf3d) {
+        this.ensureChristmasScarf3D();
+      }
+      this.syncChristmasScarfMount();
+    } else {
+      if (this.christmasScarf3d) {
+        this.christmasScarf3d.snapVisible(false);
+      }
+      this.syncCollarVisibilityForScarf();
+    }
+    if (hatWearChanged || scarfWearChanged) {
+      this.emitKnittingSnapshot(scarfWearChanged && !hatWearChanged ? 'scarf' : 'hat', true);
       this.wakeRendering();
     }
   }
@@ -7262,16 +7398,33 @@ export class KuroCatEngine3D {
     this.knittingTimeScale = Number.isFinite(scale) && scale > 0 ? clamp(scale, 1, 7200) : 1;
   }
 
-  public setKnittingProgress(progress: number): void {
+  public setKnittingProgress(progress: number, project?: KnittingProject): void {
     const p = clamp(progress, 0, 1);
-    this.knittingPersisted.totalSeconds = p * KNITTING_TARGET_SECONDS;
-    if (p < 1) {
-      this.knittingPersisted.santaHatUnlocked = false;
-      this.knittingPersisted.wearSantaHat = false;
-      this.knittingPersisted.santaHatBubbleDismissed = false;
-      this.emitKnittingSnapshot('progress', true);
+    const targetProject: KnittingProject =
+      project ?? (this.knittingPersisted.santaHatUnlocked ? 'scarf' : 'hat');
+    this.knittingProject = targetProject;
+    if (targetProject === 'scarf') {
+      this.knittingPersisted.santaHatUnlocked = true;
+      this.knittingPersisted.scarfSeconds = p * KNITTING_SCARF_TARGET_SECONDS;
+      if (p < 1) {
+        this.knittingPersisted.christmasScarfUnlocked = false;
+        this.knittingPersisted.wearChristmasScarf = false;
+        this.knittingPersisted.christmasScarfBubbleDismissed = false;
+        this.syncChristmasScarfMount();
+        this.emitKnittingSnapshot('progress', true);
+      } else {
+        this.triggerChristmasScarfUnlockCelebration();
+      }
     } else {
-      this.triggerSantaHatUnlockCelebration();
+      this.knittingPersisted.totalSeconds = p * KNITTING_TARGET_SECONDS;
+      if (p < 1) {
+        this.knittingPersisted.santaHatUnlocked = false;
+        this.knittingPersisted.wearSantaHat = false;
+        this.knittingPersisted.santaHatBubbleDismissed = false;
+        this.emitKnittingSnapshot('progress', true);
+      } else {
+        this.triggerSantaHatUnlockCelebration();
+      }
     }
     this.wakeRendering();
   }
@@ -7309,16 +7462,46 @@ export class KuroCatEngine3D {
     this.wakeRendering();
   }
 
+  public setChristmasScarfVisible(visible: boolean, animate = true): void {
+    const next = Boolean(visible);
+    if (next) {
+      this.knittingPersisted.christmasScarfUnlocked = true;
+      this.knittingPersisted.wearChristmasScarf = true;
+      const scarf = this.ensureChristmasScarf3D();
+      this.syncCollarVisibilityForScarf();
+      if (this.canActiveBreedWearChristmasScarf()) {
+        if (animate) {
+          scarf.triggerPopIn(false);
+          this.christmasScarfPopUntil = this.elapsed + 1.2;
+        } else {
+          scarf.snapVisible(true);
+        }
+      }
+    } else {
+      this.knittingPersisted.wearChristmasScarf = false;
+      this.syncCollarVisibilityForScarf();
+      if (this.christmasScarf3d) {
+        if (animate) {
+          this.christmasScarfPopUntil = this.elapsed + 0.65;
+        } else {
+          this.christmasScarf3d.snapVisible(false);
+        }
+      }
+    }
+    this.emitKnittingSnapshot('scarf', true);
+    this.wakeRendering();
+  }
+
   private canActiveBreedKnit(): boolean {
     if (this.currentSkin?.id === 'naiwa') return true;
     return !isNonCatBreedId(this.currentSkin?.id);
   }
 
-  public startKnittingDemo(): void {
+  public startKnittingDemo(project?: KnittingProject): void {
     if (!this.canActiveBreedKnit()) return;
     this.asleep = false;
     this.knittingFinishedThisIdle = false;
-    this.beginKnittingSession();
+    this.beginKnittingSession(project);
   }
 
   public stopKnitting(): void {
@@ -7326,9 +7509,25 @@ export class KuroCatEngine3D {
     this.stopKnittingInternal(false);
   }
 
-  private beginKnittingSession(): void {
+  private beginKnittingSession(forcedProject?: KnittingProject): void {
     if (!this.canActiveBreedKnit()) return;
-    this.ensureKnittingProps3D();
+    const nextProject: KnittingProject =
+      forcedProject ??
+      (!this.knittingPersisted.santaHatUnlocked
+        ? 'hat'
+        : !this.knittingPersisted.christmasScarfUnlocked
+          ? 'scarf'
+          : Math.random() < 0.5
+            ? 'scarf'
+            : 'hat');
+    this.knittingProject = nextProject;
+    if (nextProject === 'scarf') {
+      this.ensureScarfKnittingProps3D();
+      if (this.knittingProps3d) this.knittingProps3d.root.visible = false;
+    } else {
+      this.ensureKnittingProps3D();
+      if (this.scarfKnittingProps3d) this.scarfKnittingProps3d.root.visible = false;
+    }
     this.knittingActive = true;
     this.knittingSessionSec = 0;
     this.knittingPersisted.sessionsCount += 1;
@@ -7395,6 +7594,53 @@ export class KuroCatEngine3D {
         new THREE.Vector3(side * 0.24, 0.52, 0.04),
         side === 0 ? 0.25 : 0.24,
         1.45,
+      );
+    }
+    this.emitKnittingSnapshot('unlocked', true);
+    this.wakeRendering();
+  }
+
+  private triggerChristmasScarfUnlockCelebration(): void {
+    this.knittingPersisted.christmasScarfUnlocked = true;
+    this.knittingPersisted.wearChristmasScarf = true;
+    this.knittingPersisted.christmasScarfBubbleDismissed = false;
+    this.knittingActive = false;
+    this.knittingFinishedThisIdle = true;
+    this.knitGlanceUntil = -100;
+    // Stay awake & proud wearing the newly knitted Red Christmas Scarf!
+    this.lastInput = this.elapsed;
+
+    const scarf = this.ensureChristmasScarf3D();
+    this.syncCollarVisibilityForScarf();
+    if (this.canActiveBreedWearChristmasScarf()) {
+      scarf.triggerPopIn(true);
+      this.christmasScarfPopUntil = this.elapsed + 1.8;
+    }
+
+    this.sSquash.kick(-0.42);
+    this.sEars.kick(2.4);
+    const customHeadMount =
+      this.activeCustomAdapter && this.activeCustomAdapter.isReady?.() !== false
+        ? this.activeCustomAdapter.getAccessoryFit?.()?.headTopMount ?? null
+        : null;
+    if (customHeadMount) {
+      customHeadMount.updateMatrixWorld(true);
+    } else {
+      this.headMount.updateMatrixWorld(false);
+    }
+    const fxMat = customHeadMount ? customHeadMount.matrixWorld : this.headMount.matrixWorld;
+    for (const side of [-1, 0, 1] as const) {
+      const fxPos = new THREE.Vector3(
+        side * (customHeadMount ? 0.30 : 0.34),
+        (customHeadMount ? 0.44 : 0.48) + (side === 0 ? 0.14 : 0),
+        0.18,
+      ).applyMatrix4(fxMat);
+      this.spawnFx(
+        side === 0 ? 'heart' : 'sparkle',
+        fxPos,
+        new THREE.Vector3(side * 0.24, 0.54, 0.05),
+        side === 0 ? 0.25 : 0.24,
+        1.5,
       );
     }
     this.emitKnittingSnapshot('unlocked', true);
@@ -8204,7 +8450,7 @@ export class KuroCatEngine3D {
     if (this.film) {
       const film = this.film;
       const previousFilmTime = film.player.currentTime;
-      const state = film.player.poll((this.gameActive && this.fpsCap !== 60) || this.fpsCap === 30 ? 30 : 50);
+      const state = film.player.poll((this.gameActive && this.fpsCap === 0) || this.fpsCap === 30 ? 30 : 50);
       const filmTime = film.player.currentTime;
       if (this.handoverInterrupted()) {
         this.cancelHandover();
@@ -8405,12 +8651,13 @@ export class KuroCatEngine3D {
     }
 
     if (!this.asleep && !this.knittingActive && !this.privacyMode && !blockingSleep) {
-      const unfinished = !this.knittingPersisted.santaHatUnlocked;
+      const unfinished =
+        !this.knittingPersisted.santaHatUnlocked || !this.knittingPersisted.christmasScarfUnlocked;
       const canKnit =
         this.knittingPersisted.enabled &&
         (unfinished || !this.knittingFinishedThisIdle) &&
         !blockingKnit;
-      // Unfinished Santa Hat: start knitting after 10s of idle and NEVER fall asleep until done!
+      // Unfinished Santa Hat or Christmas Scarf: start knitting after 10s of idle and NEVER fall asleep until done!
       if (unfinished && canKnit && idleSec > knitAfterSec) {
         this.beginKnittingSession();
       } else if (idleSec > sleepAfterSec) {
@@ -8435,25 +8682,53 @@ export class KuroCatEngine3D {
       }
       if (!this.displaySleeping && this.knitAmt > 0.45) {
         this.knittingSessionSec += dt;
-        const wasUnlocked = this.knittingPersisted.santaHatUnlocked;
-        this.knittingPersisted.totalSeconds = Math.min(
-          KNITTING_TARGET_SECONDS * 99,
-          this.knittingPersisted.totalSeconds + dt * this.knittingTimeScale,
-        );
-        if (!wasUnlocked && this.knittingPersisted.totalSeconds >= KNITTING_TARGET_SECONDS) {
-          this.triggerSantaHatUnlockCelebration();
-        } else if (
-          this.knittingPersisted.santaHatUnlocked &&
-          this.knittingTimeScale === 1 &&
-          this.knittingSessionSec >= this.knittingMaxSessionSec
-        ) {
-          // Post-unlock fun knitting caps at 18 min -> seamlessly hands off to 0-FPS deep sleep!
-          this.knittingFinishedThisIdle = true;
-          this.stopKnittingInternal(false);
-          this.asleep = true;
-          this.nextZ = t + 0.9;
+        const deltaKnit = dt * this.knittingTimeScale;
+        if (this.knittingProject === 'scarf') {
+          const wasScarfUnlocked = this.knittingPersisted.christmasScarfUnlocked;
+          this.knittingPersisted.scarfSeconds = Math.min(
+            KNITTING_SCARF_TARGET_SECONDS * 99,
+            this.knittingPersisted.scarfSeconds + deltaKnit,
+          );
+          if (
+            !wasScarfUnlocked &&
+            this.knittingPersisted.scarfSeconds >= KNITTING_SCARF_TARGET_SECONDS
+          ) {
+            this.triggerChristmasScarfUnlockCelebration();
+          } else if (
+            this.knittingPersisted.christmasScarfUnlocked &&
+            this.knittingTimeScale === 1 &&
+            this.knittingSessionSec >= this.knittingMaxSessionSec
+          ) {
+            // Post-unlock fun knitting caps at 18 min -> seamlessly hands off to 0-FPS deep sleep!
+            this.knittingFinishedThisIdle = true;
+            this.stopKnittingInternal(false);
+            this.asleep = true;
+            this.nextZ = t + 0.9;
+          } else {
+            this.emitKnittingSnapshot('progress', false);
+          }
         } else {
-          this.emitKnittingSnapshot('progress', false);
+          const wasUnlocked = this.knittingPersisted.santaHatUnlocked;
+          this.knittingPersisted.totalSeconds = Math.min(
+            KNITTING_TARGET_SECONDS * 99,
+            this.knittingPersisted.totalSeconds + deltaKnit,
+          );
+          if (!wasUnlocked && this.knittingPersisted.totalSeconds >= KNITTING_TARGET_SECONDS) {
+            this.triggerSantaHatUnlockCelebration();
+          } else if (
+            this.knittingPersisted.santaHatUnlocked &&
+            this.knittingPersisted.christmasScarfUnlocked &&
+            this.knittingTimeScale === 1 &&
+            this.knittingSessionSec >= this.knittingMaxSessionSec
+          ) {
+            // Post-unlock fun knitting caps at 18 min -> seamlessly hands off to 0-FPS deep sleep!
+            this.knittingFinishedThisIdle = true;
+            this.stopKnittingInternal(false);
+            this.asleep = true;
+            this.nextZ = t + 0.9;
+          } else {
+            this.emitKnittingSnapshot('progress', false);
+          }
         }
       }
     }
@@ -8852,6 +9127,11 @@ export class KuroCatEngine3D {
     }
 
     this.nightLamp.step(dt, lampSuppressed);
+    const lampInteractableNow = this.nightLamp.isInteractable();
+    if (lampInteractableNow !== this.lastNightLampInteractable) {
+      this.lastNightLampInteractable = lampInteractableNow;
+      this.onNightLampReady?.();
+    }
     if (lampPawWeight > 0.01) {
       this.nightLamp.getPullHandleWorldPos(this.tmpLampHandle);
     }
@@ -9234,6 +9514,37 @@ export class KuroCatEngine3D {
         scruffSwing: scruffSwingClamped,
         renderStyle: this.renderStyle,
         customMount: customHeadTopReady,
+      });
+    }
+    if (this.christmasScarf3d) {
+      const showScarf = this.isChristmasScarfRenderedNow();
+      const yScarfCollar = this.collarY - 0.18 * clamp(this.headRot.pitch + 0.06, 0, 0.45);
+      const wScarf = this.spineWeight(yScarfCollar);
+      const dwScarf =
+        (this.spineWeight(yScarfCollar + 0.01) - this.spineWeight(yScarfCollar - 0.01)) / 0.02;
+      this.christmasScarf3d.update({
+        dt,
+        visible: showScarf,
+        style: 'nordic',
+        charm: 'holly',
+        coverage: 'neck',
+        collarY: this.collarY,
+        collarR: this.collarR,
+        radiusAtY: this.radiusAtY(yScarfCollar),
+        spineWeight: wScarf,
+        spineSlope: dwScarf,
+        sinkWeight: this.sinkWeight(yScarfCollar),
+        bendX: this.bend.x,
+        bendZ: this.bend.z,
+        squash: this.bend.squash,
+        headRoll: this.headRot.roll,
+        headPitch: this.headRot.pitch,
+        headYaw: this.headRot.yaw,
+        scruffSwing: scruffSwingClamped,
+        scruffAmt: this.scruffAmt,
+        typingExcite: this.excite,
+        contour: this.currentContour,
+        renderStyle: this.renderStyle,
       });
     }
     if (!this.externalRenderHook || this.privacyMode || this.treatActive) {
@@ -10249,8 +10560,7 @@ export class KuroCatEngine3D {
     const isNaiwaKnitActive =
       this.currentSkin?.id === 'naiwa' &&
       Boolean(this.activeCustomAdapter && this.activeCustomAdapter.isReady?.() !== false);
-    if (this.knittingProps3d) {
-      const progress = clamp(this.knittingPersisted.totalSeconds / KNITTING_TARGET_SECONDS, 0, 1);
+    if (this.knittingProps3d || this.scarfKnittingProps3d) {
       let yarnCtrl: THREE.Vector3 | undefined;
       if (isNaiwaKnitActive) {
         this.knitStitchCenter.set(
@@ -10275,18 +10585,47 @@ export class KuroCatEngine3D {
         );
         this.knitYarnHome.set(this.homePos.x - 1.00, 0.185, this.homePos.z + 0.32);
       }
-      this.knittingProps3d.update({
-        dt,
-        knitAmt: this.knitAmt,
-        knitPhase: this.knitPhase,
-        progress,
-        pawL: this.paws.L.pos,
-        pawR: this.paws.R.pos,
-        stitchCenter: this.knitStitchCenter,
-        yarnHome: this.knitYarnHome,
-        yarnCtrl,
-        renderStyle: this.renderStyle,
-      });
+
+      if (this.knittingProject === 'scarf') {
+        if (this.knittingProps3d) this.knittingProps3d.root.visible = false;
+        if (this.scarfKnittingProps3d) {
+          const scarfProg = clamp(
+            this.knittingPersisted.scarfSeconds / KNITTING_SCARF_TARGET_SECONDS,
+            0,
+            1,
+          );
+          this.scarfKnittingProps3d.update({
+            dt,
+            knitAmt: this.knitAmt,
+            knitPhase: this.knitPhase,
+            progress: scarfProg,
+            style: 'nordic',
+            pawL: this.paws.L.pos,
+            pawR: this.paws.R.pos,
+            stitchCenter: this.knitStitchCenter,
+            yarnHome: this.knitYarnHome,
+            yarnCtrl,
+            renderStyle: this.renderStyle,
+          });
+        }
+      } else {
+        if (this.scarfKnittingProps3d) this.scarfKnittingProps3d.root.visible = false;
+        if (this.knittingProps3d) {
+          const progress = clamp(this.knittingPersisted.totalSeconds / KNITTING_TARGET_SECONDS, 0, 1);
+          this.knittingProps3d.update({
+            dt,
+            knitAmt: this.knitAmt,
+            knitPhase: this.knitPhase,
+            progress,
+            pawL: this.paws.L.pos,
+            pawR: this.paws.R.pos,
+            stitchCenter: this.knitStitchCenter,
+            yarnHome: this.knitYarnHome,
+            yarnCtrl,
+            renderStyle: this.renderStyle,
+          });
+        }
+      }
     }
     if (
       this.activeCustomAdapter &&

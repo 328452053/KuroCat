@@ -2144,8 +2144,75 @@ class FishingWorld3D {
   }
 
   public setFallbackCrownVisible(visible: boolean, variant: 'gold' | 'diamond' = 'gold'): void {
-    this.catchBundle.wearableCrown.visible = visible && variant === 'gold';
-    this.catchBundle.wearableDiamondCrown.visible = visible && variant === 'diamond';
+    this.catchBundle.setFallbackCrownVisible(visible, variant);
+  }
+
+  private gpuWarmedUp = false;
+  private lastWarmedExtra: THREE.Object3D | null = null;
+
+  /**
+   * Asynchronously pre-compile FishingWorld3D's custom GLSL water shader and PBR boat/rod
+   * materials (plus an optional active custom character such as 3D Naiwa under Fishing's
+   * light rig) using `KHR_parallel_shader_compile`, eliminating the Frame-1 GPU stall.
+   */
+  public async warmupGpu(
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    extraTarget?: THREE.Object3D | null,
+  ): Promise<void> {
+    const needMain = !this.gpuWarmedUp;
+    const needExtra = Boolean(extraTarget && extraTarget !== this.lastWarmedExtra);
+    if (!needMain && !needExtra) return;
+    this.gpuWarmedUp = true;
+    if (extraTarget) this.lastWarmedExtra = extraTarget;
+
+    const prevRootVis = this.root.visible;
+    const prevHatVis = this.hatGroup.visible;
+    let mainCompile: Promise<THREE.Object3D> | null = null;
+    let extraCompile: Promise<THREE.Object3D> | null = null;
+    try {
+      this.root.visible = true;
+      this.hatGroup.visible = true;
+      this.root.updateMatrixWorld(true);
+      if (needMain && this.sailTexture) {
+        try {
+          renderer.initTexture(this.sailTexture);
+        } catch {
+          // ignore upload error on context loss
+        }
+      }
+      if (typeof renderer.compileAsync === 'function') {
+        if (needMain) {
+          mainCompile = renderer.compileAsync(this.root, camera, this.scene);
+        }
+        if (needExtra && extraTarget) {
+          const prevExtraVis = extraTarget.visible;
+          extraTarget.visible = true;
+          try {
+            extraCompile = renderer.compileAsync(extraTarget, camera, this.scene);
+          } finally {
+            extraTarget.visible = prevExtraVis;
+          }
+        }
+      }
+    } catch {
+      mainCompile = null;
+      extraCompile = null;
+    } finally {
+      this.root.visible = prevRootVis;
+      this.hatGroup.visible = prevHatVis;
+    }
+
+    const tasks: Array<Promise<THREE.Object3D>> = [];
+    if (mainCompile) tasks.push(mainCompile);
+    if (extraCompile) tasks.push(extraCompile);
+    if (tasks.length > 0) {
+      try {
+        await Promise.all(tasks);
+      } catch {
+        // ignore shader compile error on context loss
+      }
+    }
   }
 
   public applyCatchAppearance(id: FishingCatchId): void {
@@ -3141,6 +3208,7 @@ export class DesktopFishingController {
 
   private active = false;
   private disposed = false;
+  private gpuWarmupPromise: Promise<void> | null = null;
 
   // Saved engine state restored verbatim on stop() / dispose()
   private readonly savedCamAnchor = new THREE.Vector3(0.06, 0.82, 0.36);
@@ -3449,6 +3517,20 @@ export class DesktopFishingController {
 
   public isActive(): boolean {
     return this.active;
+  }
+
+  public async warmupGpu(): Promise<void> {
+    if (this.disposed || this.engine3d.isContextLost?.()) return;
+    const adapterRoot = this.intern.activeCustomAdapter?.root ?? null;
+    if (!this.gpuWarmupPromise) {
+      this.gpuWarmupPromise = this.world3d
+        .warmupGpu(this.intern.renderer, this.intern.camera, adapterRoot)
+        .catch(() => {})
+        .finally(() => {
+          this.gpuWarmupPromise = null;
+        });
+    }
+    await this.gpuWarmupPromise;
   }
 
   public getVisualHorizontalBounds(): FishingVisualBounds | null {

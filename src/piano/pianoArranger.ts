@@ -5,6 +5,8 @@ import {
   type ScoreNote,
   type ScoreStep,
 } from './pianoAudio';
+import { resolvePianoLocale } from './pianoPieceI18n';
+import { pt } from './pianoUiI18n';
 
 // =============================================================================
 // KuroCat Standalone Concert Grand Auto-Arranger ("kurocat-piano-v2")
@@ -446,15 +448,24 @@ function generateLeftHandSlot(
  * expressive 2-hand Concert Grand `ClassicalPiece` with automatic audit metrics!
  */
 export function compileChordMelodyScoreV2(input: KcScoreV2Json): CompiledV2Result {
+  const isZhLoc = resolvePianoLocale().startsWith('zh');
   if (!input || !Array.isArray(input.bars) || input.bars.length === 0) {
-    throw new Error('kurocat-piano-v2 曲谱至少需要 1 个有效小节（bars 数组为空）。');
+    throw new Error(
+      isZhLoc
+        ? 'kurocat-piano-v2 曲谱至少需要 1 个有效小节（bars 数组为空）。'
+        : 'kurocat-piano-v2 score requires at least 1 valid bar ("bars" is empty).',
+    );
   }
   if (input.bars.length > 320) {
-    throw new Error('小节数量超出上限（最多 320 小节）。');
+    throw new Error(
+      isZhLoc
+        ? '小节数量超出上限（最多 320 小节）。'
+        : 'Too many bars (maximum 320 bars).',
+    );
   }
 
-  const title = (typeof input.title === 'string' && input.title.trim()) || 'AI 编配钢琴曲';
-  const composer = (typeof input.composer === 'string' && input.composer.trim()) || 'AI 教猫学会 · 自动伴奏';
+  const title = (typeof input.title === 'string' && input.title.trim()) || pt('defaultAiPieceTitle');
+  const composer = (typeof input.composer === 'string' && input.composer.trim()) || pt('defaultArrangerComposer');
   const bpm = Math.max(40, Math.min(220, Number(input.bpm) || 96));
   const timeSig: '3/4' | '4/4' | '3/8' =
     input.timeSig === '3/4' || input.timeSig === '3/8' ? input.timeSig : '4/4';
@@ -629,7 +640,11 @@ export function compileChordMelodyScoreV2(input: KcScoreV2Json): CompiledV2Resul
   }
 
   if (rawNotes.length === 0) {
-    throw new Error('未解析出任何有效音符，请检查 bars 中的 chord 或 mel 字段。');
+    throw new Error(
+      isZhLoc
+        ? '未解析出任何有效音符，请检查 bars 中的 chord 或 mel 字段。'
+        : 'No valid notes parsed; check "chord" and "mel" fields in "bars".',
+    );
   }
 
   // Apply harmony-aware virtual sustain pedal + clean same-pitch restrike cutoffs

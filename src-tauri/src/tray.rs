@@ -6,7 +6,28 @@ use crate::{
     apply_scale_and_save, apply_tail_key_mode_and_save, is_pet_visible, reset_window_position,
     set_pet_always_on_top, set_pet_visible, shutdown_pet_windows, AppState,
 };
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+/// Remembers the last non-hidden desktop HUD mode (`0` = `"auto"`, `1` = `"always"`) so pressing
+/// the global HUD hotkey toggles seamlessly between `"hidden"` and the user's preferred visible mode.
+static LAST_VISIBLE_HUD_MODE: AtomicU8 = AtomicU8::new(0);
+
+pub fn remember_visible_hud_mode(mode: &str) {
+    match mode {
+        "always" => LAST_VISIBLE_HUD_MODE.store(1, Ordering::Relaxed),
+        "auto" => LAST_VISIBLE_HUD_MODE.store(0, Ordering::Relaxed),
+        _ => {}
+    }
+}
+
+fn last_visible_hud_mode() -> &'static str {
+    if LAST_VISIBLE_HUD_MODE.load(Ordering::Relaxed) == 1 {
+        "always"
+    } else {
+        "auto"
+    }
+}
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -20,6 +41,9 @@ struct TrayCheckHandles {
     hover_fade_off: CheckMenuItem<Wry>,
     hover_fade_ctrl: CheckMenuItem<Wry>,
     hover_fade_locked: CheckMenuItem<Wry>,
+    desktop_hud_auto: CheckMenuItem<Wry>,
+    desktop_hud_always: CheckMenuItem<Wry>,
+    desktop_hud_hidden: CheckMenuItem<Wry>,
     key_bubbles: CheckMenuItem<Wry>,
     privacy_guard: CheckMenuItem<Wry>,
     sound_toggle: CheckMenuItem<Wry>,
@@ -54,6 +78,7 @@ struct TrayCheckHandles {
     scale_100: CheckMenuItem<Wry>,
     scale_125: CheckMenuItem<Wry>,
     scale_150: CheckMenuItem<Wry>,
+    scale_200: CheckMenuItem<Wry>,
     kb_65: CheckMenuItem<Wry>,
     kb_98: CheckMenuItem<Wry>,
     kb_108: CheckMenuItem<Wry>,
@@ -71,6 +96,7 @@ struct TrayCheckHandles {
     tail_edge: CheckMenuItem<Wry>,
     tail_off: CheckMenuItem<Wry>,
     fps_auto: CheckMenuItem<Wry>,
+    fps_uncapped: CheckMenuItem<Wry>,
     fps_60: CheckMenuItem<Wry>,
     fps_30: CheckMenuItem<Wry>,
     lang_auto: CheckMenuItem<Wry>,
@@ -131,7 +157,7 @@ fn build_breed_submenu(
     app: &AppHandle,
     lang: &str,
     active_breed: &str,
-    hide_naiwa: bool,
+    in_2d_mode: bool,
 ) -> tauri::Result<(Submenu<Wry>, Vec<(String, CheckMenuItem<Wry>)>)> {
     let cats = all_cats();
     let pinned_first_ids: std::collections::HashSet<String> = crate::wardrobe::load_wardrobe_state()
@@ -144,9 +170,6 @@ fn build_breed_submenu(
     let mut builtins: Vec<CatSkinConfig> = Vec::new();
     let mut customs: Vec<CatSkinConfig> = Vec::new();
     for cat in cats {
-        if hide_naiwa && cat.id == "naiwa" {
-            continue;
-        }
         if pinned_first_ids.contains(&cat.id) {
             pinned.push(cat);
         } else if cat.builtin {
@@ -161,10 +184,14 @@ fn build_breed_submenu(
     let mut handles: Vec<(String, CheckMenuItem<Wry>)> = Vec::new();
     let mut builtin_items: Vec<CheckMenuItem<Wry>> = Vec::with_capacity(builtins.len());
     for cat in &builtins {
+        let mut label = format_tray_breed_label(lang, cat);
+        if in_2d_mode && cat.id == "naiwa" {
+            label.push_str(" (3D)");
+        }
         let item = CheckMenuItem::with_id(
             app,
             format!("breed_id:{}", cat.id),
-            format_tray_breed_label(lang, cat),
+            label,
             true,
             cat.id == active_breed,
             None::<&str>,
@@ -261,6 +288,9 @@ pub fn sync_checkmarks(s: &AppSettings) {
         let _ = h.hover_fade_off.set_checked(s.hover_fade_mode == "off");
         let _ = h.hover_fade_ctrl.set_checked(s.hover_fade_mode == "ctrl");
         let _ = h.hover_fade_locked.set_checked(s.hover_fade_mode == "locked");
+        let _ = h.desktop_hud_auto.set_checked(s.desktop_hud_mode == "auto");
+        let _ = h.desktop_hud_always.set_checked(s.desktop_hud_mode == "always");
+        let _ = h.desktop_hud_hidden.set_checked(s.desktop_hud_mode == "hidden");
         let _ = h.key_bubbles.set_checked(s.show_key_bubbles);
         let _ = h.privacy_guard.set_checked(s.privacy_password_guard);
         let _ = h.sound_toggle.set_checked(s.sound_enabled);
@@ -308,6 +338,7 @@ pub fn sync_checkmarks(s: &AppSettings) {
         let _ = h.scale_100.set_checked((s.scale - 1.00).abs() < 0.015);
         let _ = h.scale_125.set_checked((s.scale - 1.25).abs() < 0.015);
         let _ = h.scale_150.set_checked((s.scale - 1.50).abs() < 0.015);
+        let _ = h.scale_200.set_checked((s.scale - 2.00).abs() < 0.015);
         let _ = h.kb_65.set_checked(s.keyboard_layout == "65");
         let _ = h.kb_98.set_checked(s.keyboard_layout == "98");
         let _ = h.kb_108.set_checked(s.keyboard_layout == "108");
@@ -326,6 +357,7 @@ pub fn sync_checkmarks(s: &AppSettings) {
         let _ = h.tail_edge.set_checked(s.tail_key_mode == "edge");
         let _ = h.tail_off.set_checked(s.tail_key_mode == "off");
         let _ = h.fps_auto.set_checked(s.fps_cap == 0);
+        let _ = h.fps_uncapped.set_checked(s.fps_cap == crate::config::FPS_CAP_UNCAPPED);
         let _ = h.fps_60.set_checked(s.fps_cap == 60);
         let _ = h.fps_30.set_checked(s.fps_cap == 30);
         let _ = h.lang_auto.set_checked(s.language == "auto");
@@ -424,6 +456,45 @@ fn build_tray_menu(
         t(lang, "tray.hover_fade_menu"),
         true,
         &[&hover_fade_off, &hover_fade_ctrl, &hover_fade_locked],
+    )?;
+    let desktop_hud_hidden_label = if initial.hud_hotkey.is_empty() {
+        t(lang, "tray.desktop_hud_hidden").to_string()
+    } else {
+        format!(
+            "{} [{}]",
+            t(lang, "tray.desktop_hud_hidden"),
+            initial.hud_hotkey
+        )
+    };
+    let desktop_hud_auto = CheckMenuItem::with_id(
+        app,
+        "desktop_hud_auto",
+        t(lang, "tray.desktop_hud_auto"),
+        true,
+        initial.desktop_hud_mode == "auto",
+        None::<&str>,
+    )?;
+    let desktop_hud_always = CheckMenuItem::with_id(
+        app,
+        "desktop_hud_always",
+        t(lang, "tray.desktop_hud_always"),
+        true,
+        initial.desktop_hud_mode == "always",
+        None::<&str>,
+    )?;
+    let desktop_hud_hidden = CheckMenuItem::with_id(
+        app,
+        "desktop_hud_hidden",
+        desktop_hud_hidden_label,
+        true,
+        initial.desktop_hud_mode == "hidden",
+        None::<&str>,
+    )?;
+    let desktop_hud_menu = Submenu::with_items(
+        app,
+        t(lang, "tray.desktop_hud_menu"),
+        true,
+        &[&desktop_hud_auto, &desktop_hud_always, &desktop_hud_hidden],
     )?;
     let key_bubbles = CheckMenuItem::with_id(
         app,
@@ -690,9 +761,9 @@ fn build_tray_menu(
         ],
     )?;
 
-    let hide_naiwa = initial.render_mode == "2d";
+    let in_2d_mode = initial.render_mode == "2d";
     let (breed_menu, breed_items) =
-        build_breed_submenu(app, lang, &initial.cat_breed, hide_naiwa)?;
+        build_breed_submenu(app, lang, &initial.cat_breed, in_2d_mode)?;
 
     let scale_25 = CheckMenuItem::with_id(app, "scale_25", t(lang, "tray.scale_25"), true, (initial.scale - 0.25).abs() < 0.015, None::<&str>)?;
     let scale_50 = CheckMenuItem::with_id(app, "scale_50", t(lang, "tray.scale_50"), true, (initial.scale - 0.50).abs() < 0.015, None::<&str>)?;
@@ -700,11 +771,12 @@ fn build_tray_menu(
     let scale_100 = CheckMenuItem::with_id(app, "scale_100", t(lang, "tray.scale_100"), true, (initial.scale - 1.00).abs() < 0.015, None::<&str>)?;
     let scale_125 = CheckMenuItem::with_id(app, "scale_125", t(lang, "tray.scale_125"), true, (initial.scale - 1.25).abs() < 0.015, None::<&str>)?;
     let scale_150 = CheckMenuItem::with_id(app, "scale_150", t(lang, "tray.scale_150"), true, (initial.scale - 1.50).abs() < 0.015, None::<&str>)?;
+    let scale_200 = CheckMenuItem::with_id(app, "scale_200", t(lang, "tray.scale_200"), true, (initial.scale - 2.00).abs() < 0.015, None::<&str>)?;
     let scale_menu = Submenu::with_items(
         app,
         t(lang, "tray.scale_menu"),
         true,
-        &[&scale_25, &scale_50, &scale_75, &scale_100, &scale_125, &scale_150],
+        &[&scale_25, &scale_50, &scale_75, &scale_100, &scale_125, &scale_150, &scale_200],
     )?;
 
     let kb_65 = CheckMenuItem::with_id(app, "kb_65", t(lang, "tray.kb_65"), true, initial.keyboard_layout == "65", None::<&str>)?;
@@ -762,9 +834,10 @@ fn build_tray_menu(
     )?;
 
     let fps_auto = CheckMenuItem::with_id(app, "fps_auto", t(lang, "tray.fps_auto"), true, initial.fps_cap == 0, None::<&str>)?;
+    let fps_uncapped = CheckMenuItem::with_id(app, "fps_uncapped", t(lang, "tray.fps_uncapped"), true, initial.fps_cap == crate::config::FPS_CAP_UNCAPPED, None::<&str>)?;
     let fps_60 = CheckMenuItem::with_id(app, "fps_60", t(lang, "tray.fps_60"), true, initial.fps_cap == 60, None::<&str>)?;
     let fps_30 = CheckMenuItem::with_id(app, "fps_30", t(lang, "tray.fps_30"), true, initial.fps_cap == 30, None::<&str>)?;
-    let fps_menu = Submenu::with_items(app, t(lang, "tray.fps_menu"), true, &[&fps_auto, &fps_60, &fps_30])?;
+    let fps_menu = Submenu::with_items(app, t(lang, "tray.fps_menu"), true, &[&fps_auto, &fps_uncapped, &fps_60, &fps_30])?;
 
     let lang_auto = CheckMenuItem::with_id(app, "lang_auto", t(lang, "tray.lang_auto"), true, initial.language == "auto", None::<&str>)?;
     let lang_sep = PredefinedMenuItem::separator(app)?;
@@ -951,6 +1024,7 @@ fn build_tray_menu(
             &toggle_show,
             &click_through,
             &hover_fade_menu,
+            &desktop_hud_menu,
             &pause_guard,
             &restart_as_admin,
             &sep1,
@@ -973,6 +1047,7 @@ fn build_tray_menu(
             &toggle_show,
             &click_through,
             &hover_fade_menu,
+            &desktop_hud_menu,
             &pause_guard,
             &sep1,
             &breed_menu,
@@ -992,6 +1067,9 @@ fn build_tray_menu(
         hover_fade_off,
         hover_fade_ctrl,
         hover_fade_locked,
+        desktop_hud_auto,
+        desktop_hud_always,
+        desktop_hud_hidden,
         key_bubbles,
         privacy_guard,
         sound_toggle,
@@ -1026,6 +1104,7 @@ fn build_tray_menu(
         scale_100,
         scale_125,
         scale_150,
+        scale_200,
         kb_65,
         kb_98,
         kb_108,
@@ -1043,6 +1122,7 @@ fn build_tray_menu(
         tail_edge,
         tail_off,
         fps_auto,
+        fps_uncapped,
         fps_60,
         fps_30,
         lang_auto,
@@ -1229,6 +1309,46 @@ fn apply_hover_fade_mode_and_save(app: &AppHandle, mode: &str) {
     };
     sync_checkmarks(&updated);
     let _ = app.emit("kuro-settings", updated);
+}
+
+pub fn apply_desktop_hud_mode_and_save(app: &AppHandle, mode: &str, emit_toast: bool) -> String {
+    let normalized = crate::config::normalize_desktop_hud_mode(mode);
+    remember_visible_hud_mode(&normalized);
+    let state = app.state::<AppState>();
+    let updated = {
+        let mut s = state.settings.lock().unwrap();
+        s.desktop_hud_mode = normalized.clone();
+        crate::config::save_settings(&s);
+        s.clone()
+    };
+    sync_checkmarks(&updated);
+    let hotkey = updated.hud_hotkey.clone();
+    let _ = app.emit("kuro-settings", updated);
+    if emit_toast {
+        let _ = app.emit(
+            "kuro-desktop-hud-toggled",
+            serde_json::json!({
+                "mode": normalized,
+                "hotkey": hotkey,
+            }),
+        );
+    }
+    normalized
+}
+
+pub fn toggle_desktop_hud_hidden(app: &AppHandle) -> String {
+    let state = app.state::<AppState>();
+    let current = {
+        let s = state.settings.lock().unwrap();
+        s.desktop_hud_mode.clone()
+    };
+    let next = if current == "hidden" {
+        last_visible_hud_mode()
+    } else {
+        remember_visible_hud_mode(&current);
+        "hidden"
+    };
+    apply_desktop_hud_mode_and_save(app, next, true)
 }
 
 fn apply_obs_eye_anchor_and_save(app: &AppHandle, anchor: &str) {
@@ -1428,6 +1548,15 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
                 "hover_fade_off" => apply_hover_fade_mode_and_save(app, "off"),
                 "hover_fade_ctrl" => apply_hover_fade_mode_and_save(app, "ctrl"),
                 "hover_fade_locked" => apply_hover_fade_mode_and_save(app, "locked"),
+                "desktop_hud_auto" => {
+                    let _ = apply_desktop_hud_mode_and_save(app, "auto", false);
+                }
+                "desktop_hud_always" => {
+                    let _ = apply_desktop_hud_mode_and_save(app, "always", false);
+                }
+                "desktop_hud_hidden" => {
+                    let _ = apply_desktop_hud_mode_and_save(app, "hidden", true);
+                }
                 id if id.starts_with("obs_anchor_") => {
                     apply_obs_eye_anchor_and_save(app, &id["obs_anchor_".len()..]);
                 }
@@ -1702,6 +1831,7 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
                 "scale_100" => apply_scale_and_save(app, 1.0),
                 "scale_125" => apply_scale_and_save(app, 1.25),
                 "scale_150" => apply_scale_and_save(app, 1.5),
+                "scale_200" => apply_scale_and_save(app, 2.0),
                 "kb_65" => apply_keyboard_layout_and_save(app, "65"),
                 "kb_98" => apply_keyboard_layout_and_save(app, "98"),
                 "kb_108" => apply_keyboard_layout_and_save(app, "108"),
@@ -1731,6 +1861,7 @@ pub fn setup_tray(app: &AppHandle, initial: &AppSettings) -> tauri::Result<()> {
                     let _ = app.emit("kuro-open-tail-picker", ());
                 }
                 "fps_auto" => apply_fps_cap_and_save(app, 0),
+                "fps_uncapped" => apply_fps_cap_and_save(app, crate::config::FPS_CAP_UNCAPPED),
                 "fps_60" => apply_fps_cap_and_save(app, 60),
                 "fps_30" => apply_fps_cap_and_save(app, 30),
                 "lang_auto" => apply_language_and_save(app, "auto"),

@@ -559,8 +559,10 @@ class DeskArm {
     const handIndex = (closest as THREE.SkinnedMesh).skeleton.bones.indexOf(chain.hand);
     const at = closest.geometry.attributes;
     matrix.multiplyMatrices(intoHost, closest.matrixWorld);
-    const contactX = side * (side < 0 ? 0.252 : 0.258);
-    const contactY = side < 0 ? 1.145 : 1.128;
+    // Rest the heels of the palms on either side of the belly's centreline.
+    // A small height difference lets the inside toes approach one another.
+    const contactX = side * 0.134;
+    const contactY = side < 0 ? 1.105 : 1.088;
     const sample = [
       [contactX, contactY],
       [contactX + 0.047, contactY],
@@ -589,7 +591,7 @@ class DeskArm {
           }
         }
       }
-      if (p.z < 0.22 || p.y < 1.03 || p.y > 1.24 || Math.abs(p.x) > 0.36) continue;
+      if (p.z < 0.22 || p.y < 0.98 || p.y > 1.24 || Math.abs(p.x) > 0.36) continue;
       for (let k = 0; k < sample.length; k++) {
         const [x, y] = sample[k];
         const cost = (p.x - x) ** 2 + (p.y - y) ** 2 + 0.012 * (p.z - 0.48) ** 2;
@@ -628,11 +630,13 @@ class DeskArm {
       return this.bellyMesh.localToWorld(v);
     };
     point(0, out);
+    // Ease along the belly surface toward the other hand between vertex samples.
+    out.lerp(point(this.side < 0 ? 1 : 2, this.offset), 0.25);
     point(1, this.surfaceAlong).sub(point(2, this.offset)).normalize();
     point(3, this.surfaceUp).sub(point(4, this.offset)).normalize();
     this.surfaceNormal.crossVectors(this.surfaceAlong, this.surfaceUp).normalize();
     if (this.surfaceNormal.z < 0) this.surfaceNormal.negate();
-    this.surfaceAlong.multiplyScalar(-this.side).addScaledVector(this.surfaceUp, 0.10);
+    this.surfaceAlong.multiplyScalar(-this.side).addScaledVector(this.surfaceUp, -0.17);
     this.surfaceAlong.addScaledVector(this.surfaceNormal, -this.surfaceAlong.dot(this.surfaceNormal)).normalize();
     this.offset.crossVectors(this.surfaceNormal, this.surfaceAlong).normalize();
     this.cradleOrientation
@@ -779,6 +783,8 @@ class DeskArm {
       this.posedWrist.z += lift * 0.029 + this.transferForward;
     }
 
+    // Once the palms land, follow the moving belly without spring lag.
+    this.posedWrist.lerp(this.wrist, THREE.MathUtils.smoothstep(cradle, 0.65, 1));
     host.worldToLocal(this.wrist.copy(this.posedWrist));
     const inward = this.side * (this.restWrist.x - this.wrist.x);
     const reachAmount =
@@ -832,8 +838,8 @@ class DeskArm {
           0.028 * this.flankClearance + 0.006 * seatedPalm,
         )
         .multiply(this.scale);
-      this.offset.x += this.side * 0.010 * cradle * this.scale.x;
-      this.offset.z += 0.130 * cradle * this.scale.z;
+      this.offset.x -= this.side * 0.010 * cradle * this.scale.x;
+      this.offset.z += 0.197 * cradle * this.scale.z;
       clavicle.getWorldPosition(this.elbow).add(this.offset);
       clavicle.position.copy(clavicle.parent!.worldToLocal(this.elbow));
       clavicle.updateWorldMatrix(true, true);
@@ -857,7 +863,7 @@ class DeskArm {
     const reachSwivel = 65 + 16 * across + 8 * nearCenter;
     const deskSwivel = THREE.MathUtils.lerp(restSwivel, reachSwivel, inboardKey);
     const swivel = THREE.MathUtils.degToRad(
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(deskSwivel, 48 + 20 * across, laugh), 44, cradle),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(deskSwivel, 48 + 20 * across, laugh), 76, cradle),
     );
     this.pole
       .multiplyScalar(Math.cos(swivel))
@@ -1109,6 +1115,11 @@ if (dot(eyeOffset, eyeOffset) < .0081 && naiwaEyeReady > .5) {
   vec4 ink = texture2D(naiwaIrisBed,vec2(movingUv.x,.5+.5*movingUv.y));
   float moving = smoothstep(0.,.002,length(planeShift))*(1.-smoothstep(.94,.997,naiwaBlink));
   vec3 eyeColor = mix(original.rgb,mix(fixedBed,ink.rgb,ink.a),moving);
+  // Use the pupil atlas so the gloss follows gaze and is occluded by the lid.
+  vec2 pupil = mix(eye,shifted,moving) - mix(vec2(.581,.485),vec2(.452,.500),side);
+  float irisRim = 1.-smoothstep(.002,.018,abs(length(pupil)-.155));
+  float glint = 1.-smoothstep(.012,.039,length(pupil+vec2(.042,.057)));
+  eyeColor = mix(eyeColor*vec3(.86,.97,.89),vec3(1.,.975,.86),.29*irisRim+.96*glint);
   diffuseColor.rgb = mix(diffuseColor.rgb,max(eyeColor,vec3(0.)),original.a);
 
   float curve = .10 * (eye.x - .5) * (eye.x - .5) * 4.;
@@ -1148,6 +1159,40 @@ if (dot(eyeOffset, eyeOffset) < .0081 && naiwaEyeReady > .5) {
   smileNormalMask = (1.-smoothstep(.345,.485,length(eye-irisCenter)))*naiwaSmileEye;
   diffuseColor.rgb = mix(diffuseColor.rgb, skin, covered * lidMask);
 }
+`;
+
+// Use the same bind-space oval across the front and side UV islands. Keeping
+// this on the torso lets the three brown toes cross the bib without recolouring.
+const SKIN_FRAGMENT = `
+vec3 skinTone = diffuseColor.rgb;
+// Linear albedo for the warm golden skin. Retain the baked shading of the
+// original yellow texels and use the same base on the procedural torso.
+vec3 goldenSkin = vec3(.818,.352,.00065);
+float yellow = smoothstep(.15,.42,skinTone.r-skinTone.b)*smoothstep(.08,.24,skinTone.g);
+skinTone = mix(skinTone, goldenSkin*(skinTone.r/.629), yellow);
+float torso = (1.-smoothstep(.04,.43,vNaiwaLimb)) *
+              smoothstep(.54,.65,vNaiwaBind.y)*(1.-smoothstep(1.47,1.56,vNaiwaBind.y)) *
+              smoothstep(-.07,.01,vNaiwaBind.z);
+if (torso > 0.) {
+  float angle = atan(vNaiwaBind.x,max(.001,vNaiwaBind.z));
+  vec2 oval = vec2(angle/1.28,(vNaiwaBind.y-1.081+.016*angle*angle)/.325);
+  float edge = dot(oval,oval);
+  float bib = 1.-smoothstep(.971,1.029,edge);
+  yellow = mix(yellow, 1.-bib, torso);
+  vec3 body = mix(goldenSkin,vec3(.835,.739,.630),bib);
+  // A soft palm shadow that releases as soon as the hand leaves the belly.
+  // Three.js vViewPosition points from the surface back toward the eye.
+  vec3 dl = (vViewPosition + naiwaPalmL.xyz)*naiwaPalmL.w;
+  vec3 dr = (vViewPosition + naiwaPalmR.xyz)*naiwaPalmR.w;
+  float occlusion = 1.-smoothstep(.06,1.,min(dot(dl,dl),dot(dr,dr)));
+  body *= 1.-occlusion*vec3(.22,.27,.30);
+  skinTone = mix(skinTone,body,torso);
+}
+// Match the toe tips to the hands, fading into yellow above each ankle.
+float foot = 1.-smoothstep(.065,.133,vNaiwaBind.y);
+yellow *= 1.-foot;
+skinTone = mix(skinTone,vec3(.067,.040,.022)+skinTone*.035,foot*.97);
+diffuseColor.rgb = skinTone;
 `;
 
 const MOUTH_FRAME = `
@@ -1257,6 +1302,17 @@ function createNaiwaFaceFromDev(
   const blink = { value: 0 };
   const laugh = { value: 0 };
   const smileEye = { value: 0 };
+  const palmL = new THREE.Vector4(0, 0, 1e4, 1);
+  const palmR = palmL.clone();
+  const wrist = new THREE.Vector3();
+  const finger = new THREE.Vector3();
+  function trackPalm(camera: THREE.Camera, hand: THREE.Object3D, tip: THREE.Object3D, out: THREE.Vector4) {
+    wrist.setFromMatrixPosition(hand.matrixWorld);
+    finger.setFromMatrixPosition(tip.matrixWorld);
+    wrist.lerp(finger, 0.62).applyMatrix4(camera.matrixWorldInverse);
+    const radius = 0.175 * hand.matrixWorld.getMaxScaleOnAxis();
+    out.set(wrist.x, wrist.y, wrist.z, 1 / Math.max(radius, 1e-5));
+  }
 
   const materials = new Set<THREE.MeshStandardMaterial>();
   scene.traverse((node) => {
@@ -1265,9 +1321,15 @@ function createNaiwaFaceFromDev(
     if (mesh.isSkinnedMesh) {
       const headIndex = mesh.skeleton.bones.findIndex((b) => b.name === 'head');
       if (headIndex >= 0) {
+        const left = mesh.skeleton.getBoneByName('leftHand');
+        const right = mesh.skeleton.getBoneByName('rightHand');
+        const leftTip = mesh.skeleton.getBoneByName('leftDigitMiddleDistal');
+        const rightTip = mesh.skeleton.getBoneByName('rightDigitMiddleDistal');
         const oldRender = mesh.onBeforeRender;
         mesh.onBeforeRender = function (...args) {
           oldRender.apply(this, args);
+          if (left && leftTip) trackPalm(args[2], left, leftTip, palmL);
+          if (right && rightTip) trackPalm(args[2], right, rightTip, palmR);
           projection.update(args[2], mesh, headIndex, gaze.value, gazeDepth.value, cursorFocus);
         };
       }
@@ -1297,6 +1359,8 @@ function createNaiwaFaceFromDev(
       shader.uniforms.naiwaBlink = blink;
       shader.uniforms.naiwaLaugh = laugh;
       shader.uniforms.naiwaSmileEye = smileEye;
+      shader.uniforms.naiwaPalmL = { value: palmL };
+      shader.uniforms.naiwaPalmR = { value: palmR };
       const varying =
         '\nvarying vec3 vNaiwaBind;\nvarying float vNaiwaLipY;\nuniform float naiwaBlink;\nuniform float naiwaLaugh;\nuniform float naiwaSmileEye;';
       shader.vertexShader = shader.vertexShader
@@ -1308,6 +1372,7 @@ function createNaiwaFaceFromDev(
           '#include <common>',
           '#include <common>' +
             varying +
+            '\nuniform vec4 naiwaPalmL, naiwaPalmR;' +
             `\nuniform sampler2D naiwaEye, naiwaIrisBed, naiwaEyeDepth;\nuniform float naiwaEyeReady;\nuniform mat4 naiwaEyeView, naiwaEyeInverse;\nuniform vec2 naiwaLeftShift, naiwaRightShift;`,
         )
         .replace(
@@ -1316,10 +1381,10 @@ function createNaiwaFaceFromDev(
             EYE_FRAGMENT +
             MOUTH_FRAGMENT,
         )
+        .replace('#include <color_fragment>', '#include <color_fragment>\n' + SKIN_FRAGMENT)
         .replace(
           '#include <emissivemap_fragment>',
-          // Keep sunny self-lit shadow floor on skin/belly while letting moving pupils stay crisp black & oral cavity stay deep dark crimson!
-          '#include <emissivemap_fragment>\ntotalEmissiveRadiance = diffuseColor.rgb * 0.24 * (1. - 0.86 * oralMask);',
+          '#include <emissivemap_fragment>\ntotalEmissiveRadiance = diffuseColor.rgb * 0.17 * (1. - 0.86 * oralMask);',
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -1327,10 +1392,14 @@ function createNaiwaFaceFromDev(
         )
         .replace(
           '#include <aomap_fragment>',
-          '#include <aomap_fragment>\nreflectedLight.directSpecular *= 1.-.88*oralMask; reflectedLight.indirectSpecular *= 1.-.88*oralMask;',
+          `#include <aomap_fragment>
+          // Keep the yellow saturated under the bright key light.
+          vec3 glossTint = mix(vec3(1.),vec3(1.,.76,.05),yellow) * (1.-.88*oralMask);
+          reflectedLight.directSpecular *= glossTint;
+          reflectedLight.indirectSpecular *= glossTint;`,
         );
     };
-    material.customProgramCacheKey = () => 'kurocat-naiwa-5189-face-v3';
+    material.customProgramCacheKey = () => 'kurocat-naiwa-5189-face-gold-v1';
     material.needsUpdate = true;
   }
 
@@ -1358,7 +1427,8 @@ function createNaiwaFaceFromDev(
 const STANCE_DQ_FUNCTIONS = `
 uniform float stanceVolume;
 uniform float deskVolume;
-attribute vec3 armProfile;
+attribute vec4 armProfile;
+varying float vNaiwaLimb;
 #ifdef USE_SKINNING
 vec4 stanceQuaternion(mat3 m) {
   float trace = m[0].x + m[1].y + m[2].z;
@@ -1430,27 +1500,29 @@ if (volume > 0. && skinWeight.x < .99999) {
 function installArmProfile(mesh: THREE.SkinnedMesh): void {
   const joints = mesh.geometry.getAttribute('skinIndex');
   const weights = mesh.geometry.getAttribute('skinWeight');
-  // Pack volume preservation, radius and material blending into one attribute.
-  const profile = new Uint8Array(weights.count * 3);
+  // Volume, radius, upper-arm colour and a separate full arm / hand mask.
+  const profile = new Uint8Array(weights.count * 4);
   const regions = mesh.skeleton.bones.map(({ name }) =>
-    name.endsWith('UpperArm') ? 1 : name.endsWith('LowerArm') ? 2 : name.endsWith('Hand') ? 3 : 0,
+    name.endsWith('UpperArm') ? 1 : name.endsWith('LowerArm') ? 2 : name.endsWith('Hand') ? 3 : name.includes('Digit') ? 4 : 0,
   );
   const smooth = THREE.MathUtils.smoothstep;
   for (let i = 0; i < weights.count; i++) {
-    let upper = 0, lower = 0, hand = 0;
+    let upper = 0, lower = 0, hand = 0, digit = 0;
     for (let j = 0; j < 4; j++) {
       const region = regions[joints.getComponent(i, j)];
       const weight = weights.getComponent(i, j);
       if (region === 1) upper += weight;
       if (region === 2) lower += weight;
       if (region === 3) hand += weight;
+      if (region === 4) digit += weight;
     }
     const arm = smooth(upper + lower + hand, 0.8, 0.99);
-    profile[3 * i] = Math.round(255 * 0.45 * arm * smooth(lower, 0.015, 0.25));
-    profile[3 * i + 1] = Math.round(255 * smooth(upper + lower, 0.08, 0.96) * (0.62 + 0.38 * lower));
-    profile[3 * i + 2] = Math.round(255 * smooth(upper + lower, 0.06, 0.80));
+    profile[4 * i] = Math.round(255 * 0.45 * arm * smooth(lower, 0.015, 0.25));
+    profile[4 * i + 1] = Math.round(255 * smooth(upper + lower, 0.08, 0.96) * (0.62 + 0.38 * lower));
+    profile[4 * i + 2] = Math.round(255 * smooth(upper + lower, 0.06, 0.80));
+    profile[4 * i + 3] = Math.round(255 * Math.min(1, upper + lower + hand + digit));
   }
-  mesh.geometry.setAttribute('armProfile', new THREE.BufferAttribute(profile, 3, true));
+  mesh.geometry.setAttribute('armProfile', new THREE.BufferAttribute(profile, 4, true));
 
   // Stance arms and legs rewrite the same four weights. Independently
   // quantizing each blend back to UNORM8 makes the sum drift by 1/255
@@ -1487,8 +1559,9 @@ function setupStanceVolumeFromDev(scene: THREE.Object3D, deskVolume: { value: nu
       s.uniforms.deskVolume = deskVolume;
       s.vertexShader = s.vertexShader
         .replace('#include <common>', '#include <common>\n' + STANCE_DQ_FUNCTIONS)
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normal * (0.009 * deskVolume * armProfile.y);')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvNaiwaLimb = armProfile.w;\ntransformed += normal * (0.009 * deskVolume * armProfile.y);')
         .replace('#include <skinbase_vertex>', '#include <skinbase_vertex>\n' + STANCE_DQ_BLEND);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vNaiwaLimb;');
       if (fistPaint.has(m)) {
         s.vertexShader = s.vertexShader
           .replace('#include <common>', '#include <common>\nattribute vec4 _naiwa_fist_color; varying vec4 vNaiwaFistColor;')
@@ -1666,7 +1739,7 @@ function installStanceWristPaintFromDev(
           '#include <map_fragment>',
           THREE.ShaderChunk.map_fragment.replace(
             'vec4 sampledDiffuseColor = texture2D( map, vMapUv );',
-            'vec4 sampledDiffuseColor = texture2D( map, vMapUv );\nif (stanceWristAmount > 0.) sampledDiffuseColor = mix(sampledDiffuseColor, texture2D(stanceWristMap, vMapUv), stanceWristAmount);',
+            'vec4 sampledDiffuseColor = texture2D( map, vMapUv );\nif (stanceWristAmount > 0.) sampledDiffuseColor = mix(sampledDiffuseColor, texture2D(stanceWristMap, vMapUv), stanceWristAmount * smoothstep(.72,.98,vNaiwaLimb));',
           ),
         );
     };
@@ -1755,8 +1828,12 @@ function installLaughArmColorFromDev(scene: THREE.Object3D): { value: number } {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-          vec3 armSkin = vec3(.640, .281, .0055);
-          diffuseColor.rgb = mix(diffuseColor.rgb, max(diffuseColor.rgb, armSkin), .88 * vUpperArm * laughArmLift);`,
+          // The wrist atlas and vertex tint meet on the outside of the bent
+          // elbow. Blend both sides to one albedo before lighting, fading out
+          // towards the palm so the brown fingertips retain their texture.
+          vec3 armSkin = vec3(.650, .288, .006);
+          float coverage = smoothstep(.08, .96, vUpperArm) * laughArmLift;
+          diffuseColor.rgb = mix(diffuseColor.rgb, armSkin, coverage);`,
         );
     };
     material.customProgramCacheKey = () => cacheKey + '-laugh-upper-arm-color';
@@ -1801,9 +1878,9 @@ class StanceArm {
     private chest: THREE.Object3D,
     private open: boolean,
   ) {
-    this.goal = open ? vec3(-0.825, 0.235, 0.208) : vec3(0.245, -0.077, 0.508);
-    this.pole = open ? vec3(-0.69, -0.035, 0.055) : vec3(0.496, -0.281, 0.663);
-    const reach = open ? vec3(-0.63, 0.69, 0.31).normalize() : vec3(-0.962, 0.11, 0.272).normalize();
+    this.goal = open ? vec3(-0.938, 0.165, 0.215) : vec3(0.274, -0.121, 0.502);
+    this.pole = open ? vec3(-0.71, -0.04, 0.125) : vec3(0.70, -0.245, 0.415);
+    const reach = open ? vec3(-0.80, 0.53, 0.27).normalize() : vec3(-0.962, 0.11, 0.272).normalize();
     const pad = open ? vec3(-0.05, -0.14, 0.98) : vec3(0.02, -1, 0.1);
     this.palm = open
       ? palmFrame(reach, pad.applyAxisAngle(reach, 0.55))
@@ -1856,7 +1933,7 @@ class StanceArm {
       shoulder.position.copy(rest.restPos);
       shoulder.quaternion.copy(rest.restQuat);
       shoulder.position.add(
-        this.target.set(this.open ? -0.012 : 0.015, this.open ? 0.025 : 0, this.open ? 0.018 : 0.092),
+        this.target.set(this.open ? -0.052 : 0.025, this.open ? 0.047 : 0, this.open ? 0.052 : 0.14),
       );
     }
     this.active = true;
@@ -2548,13 +2625,13 @@ export class NaiwaDeskGlbDevOverlay {
     this.group.name = 'Naiwa5189GlbDevOverlay';
     this.group.visible = false;
 
-    // Scoped warm sunny clay studio lights calibrated to match 5189's bright yellow & snowy-white belly
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x707b96, 1.48);
-    const key = new THREE.DirectionalLight(0xfffcf4, 1.68);
-    key.position.set(-2.2, 4.4, 4.2);
-    const fill = new THREE.DirectionalLight(0xe4f0ff, 0.76);
-    fill.position.set(3.2, 2.0, 2.6);
-    const rim = new THREE.DirectionalLight(0xe6f870, 0.34);
+    // Soft side light reveals the shoulder and the crook of the arm.
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x707b96, 1.30);
+    const key = new THREE.DirectionalLight(0xfffcf4, 2.15);
+    key.position.set(2.2, 4.3, 3.3);
+    const fill = new THREE.DirectionalLight(0xe4f0ff, 0.66);
+    fill.position.set(-3.0, 2.0, 2.8);
+    const rim = new THREE.DirectionalLight(0xfff3cd, 1.05);
     rim.position.set(0.0, 2.8, -3.5);
     this.lightGroup.add(hemi, key, fill, rim);
     this.lightGroup.visible = false;
@@ -2944,7 +3021,7 @@ export class NaiwaDeskGlbDevOverlay {
               std.envMapIntensity = 0;
               // Base emissive value overridden per-pixel in <emissivemap_fragment> to mask oral cavity cleanly
               std.emissive.setRGB(1, 1, 1);
-              std.emissiveIntensity = 0.24;
+              std.emissiveIntensity = 0.17;
             }
             mat.clippingPlanes = [];
             mat.needsUpdate = true;
@@ -4058,8 +4135,9 @@ export class NaiwaDeskGlbDevOverlay {
     this.deskVolume.value = 1 - Math.max(centerMix, palm, knitAmt, peek);
     const knitGlance = clamp(state.knitGlanceAmt, 0, 1);
     const knitFocus = knitAmt * (1 - knitGlance);
-    const rawLookX = this.palmStanceActive ? 0 : clamp(state.lookX, -1, 1);
-    const rawLookY = this.palmStanceActive ? 0 : clamp(state.lookY, -1, 1);
+    const cursorFocus = this.palmStanceActive ? 0 : 1 - this.laughAmt;
+    const rawLookX = cursorFocus * clamp(state.lookX, -1, 1);
+    const rawLookY = cursorFocus * clamp(state.lookY, -1, 1);
     const cosRoot = Math.cos(-state.rootRot.z);
     const sinRoot = Math.sin(-state.rootRot.z);
     let lookX = clamp(rawLookX * cosRoot - rawLookY * sinRoot, -1, 1);
@@ -4132,9 +4210,13 @@ export class NaiwaDeskGlbDevOverlay {
     const sway = Math.sin(this.swayPhase) * 0.006 * (1 - stance);
     const knitPitch = knitAmt * (0.08 + Math.sin(state.knitPhase * 2.0) * 0.020 - knitGlance * 0.11);
     const knitRoll = knitAmt * Math.sin(state.knitPhase) * 0.026;
-    const laughWave = -Math.cos(this.laughPhase);
-    const laughPitch = this.laughAmt * (0.055 + 0.44 * laughWave + 0.20 * (this.laughJaw - this.laughPulse));
-    const laughRoll = this.laughAmt * Math.sin(this.laughPhase) * 0.048;
+    // Gather the hands first. Arch the upper body on the two vocal phrases,
+    // leaving the hips planted, and settle before raising the open palm.
+    const firstLaugh = smooth(sample, 0.07, 0.45) * (1 - smooth(sample, 0.66, 0.96));
+    const secondLaugh = smooth(sample, 0.86, 1.16) * (1 - smooth(sample, 1.32, 1.76));
+    const arch = firstLaugh + 0.9 * secondLaugh;
+    const laughPitch = -this.laughAmt * (0.36 * arch + 0.10 * this.laughPulse + 0.065 * this.laughJaw);
+    const laughRoll = this.laughAmt * Math.sin(this.laughPhase) * 0.030;
     const sleepBow = state.sleepAmt * 0.22 * (1 - centerMix) * (1 - peek);
     const forwardLean = sleepBow + knitPitch * 0.72 + (this.reachLean + breath * 0.005 - bob * 0.016) * (1 - stance);
     const targetTurn = this.bothHandsOnKeys && !hideDeskForAction && peek < 0.15 && knitAmt < 0.05 ? 0.025 * (1 - this.laughAmt) : 0;
@@ -4161,7 +4243,7 @@ export class NaiwaDeskGlbDevOverlay {
       this.modelHost,
       rig.bones.neck,
       -this.smLookY * 0.12 - this.reachLean * 0.32 + laughPitch * 0.24 - peek * 0.03 + knitFocus * 0.08,
-      this.smLookX * 0.16 - palm * 0.075,
+      this.smLookX * 0.16 - palm * 0.015,
       this.smLeanX * 0.08 + peekGiggleWiggle * 0.3 + knitRoll * 0.35,
     );
     this.rotator.apply(
@@ -4169,7 +4251,7 @@ export class NaiwaDeskGlbDevOverlay {
       this.modelHost,
       rig.bones.head,
       -this.smLookY * 0.19 - bob * 0.02 + laughPitch * 0.30 + state.privacyAmt * 0.16 - peek * 0.04 + knitFocus * 0.12,
-      this.smLookX * 0.23 - palm * 0.065,
+      this.smLookX * 0.23 + palm * 0.015,
       this.smLookX * -0.04 + pokeWobble * 0.05 * (1 - stance) + laughRoll * 0.40 + peekGiggleWiggle * 0.55 + knitRoll * 0.55,
     );
 
@@ -4180,7 +4262,7 @@ export class NaiwaDeskGlbDevOverlay {
       0,
       1,
     );
-    const mouthOpen = clamp(Math.max(this.laughAmt * 0.12 + this.laughJaw * 0.88, peekGiggleJaw * 0.92), 0, 1);
+    const mouthOpen = clamp(Math.max(this.laughAmt * (0.12 + 0.18 * arch) + this.laughJaw * 0.88, peekGiggleJaw * 0.92), 0, 1);
     const focus = clamp(1 - Math.max(this.laughAmt, peekGiggleSmile, state.sleepAmt, state.privacyAmt, palm), 0, 1);
     this.face?.update(
       this.smEyeX * focus,

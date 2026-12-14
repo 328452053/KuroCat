@@ -7,6 +7,7 @@
 // =============================================================================
 
 import type { PianoRhythmSnapshot, RhythmDifficulty, RhythmKeymap, RhythmLaneCount } from './pianoRhythm';
+import { formatPianoHistoryTime } from './pianoUiI18n';
 
 export const PIANO_HISTORY_CHANGED_EVENT = 'kuro-piano-history-changed';
 
@@ -261,16 +262,7 @@ export function historyRecordToSnapshot(r: PianoHistoryRecord): PianoRhythmSnaps
   };
 }
 
-export function formatHistoryTime(ms: number, zh: boolean): string {
-  const d = new Date(ms);
-  if (!Number.isFinite(d.getTime())) return '';
-  const now = new Date();
-  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const dayMs = 86_400_000;
-  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (ms >= startToday) return zh ? `今天 ${hm}` : `Today ${hm}`;
-  if (ms >= startToday - dayMs) return zh ? `昨天 ${hm}` : `Yesterday ${hm}`;
-  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
-  return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+export function formatHistoryTime(ms: number, localeOrZh: string | boolean): string {
+  const loc = typeof localeOrZh === 'string' ? localeOrZh : localeOrZh ? 'zh-CN' : 'en-US';
+  return formatPianoHistoryTime(ms, loc);
 }

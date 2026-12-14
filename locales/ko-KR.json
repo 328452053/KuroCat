@@ -152,9 +152,11 @@
     "opacity_reset_title": "클릭하여 100%로 초기화",
     "perf_lang_label": "FPS 제한 및 언어",
     "fps_auto": "자동",
+    "fps_uncapped": "무제한",
     "fps_60": "60 FPS",
     "fps_eco": "30 FPS",
     "fps_auto_title": "평소 60 FPS, 게임이나 CAD/디자인 앱 전면 시 자동 30 FPS 절전",
+    "fps_uncapped_title": "모니터 기본 주사율(120/144/240Hz)로 렌더링(게임/CAD 자동 제한 끔)",
     "fps_60_title": "항상 60 FPS 유지 (게임/CAD 자동 프레임 제한 안 함)",
     "fps_eco_title": "항상 30 FPS 절전 모드",
     "lang_auto": "시스템 자동",
@@ -223,6 +225,7 @@
     "tagmat_crimson": "크림슨 에나멜",
     "crown_label": "황금 왕관",
     "santa_hat_label": "손뜨개 산타 모자",
+    "christmas_scarf_label": "손뜨개 빨간 목도리",
     "gold_rod_label": "✨ 황금 낚싯대",
     "gold_rod_tip": "게이지 바가 넓어져 모든 물고기를 더 쉽게 낚을 수 있습니다",
     "dafeiyu_fishing_note": "🐳 고래소녀는 2D 낚시 지원 (츄르는 고양이 전용)",
@@ -358,7 +361,17 @@
     "skill_check_failed": "스킬 업데이트 확인에 실패했습니다",
     "skill_update_ok": "「{name}」을(를) v{ver}(으)로 업데이트했습니다",
     "skill_update_all_ok": "스킬 {count}개를 업데이트했습니다",
-    "skill_update_failed": "스킬 업데이트 실패: {err}"
+    "skill_update_failed": "스킬 업데이트 실패: {err}",
+    "desktop_hud_short": "바탕 버튼",
+    "desktop_hud_title": "어항·낚시·고양이 카페·피아노의 플로팅 버튼 표시 방식 설정 (기본: 호버)",
+    "desktop_hud_auto": "호버",
+    "desktop_hud_auto_title": "평소엔 깔끔하게 숨기고 마우스를 올리면 표시",
+    "desktop_hud_always": "항상",
+    "desktop_hud_always_title": "모든 플로팅 제어 버튼 항상 표시",
+    "desktop_hud_hidden": "숨김",
+    "desktop_hud_hidden_title": "깔끔 감상 모드: 모든 플로팅 버튼 숨김 (우클릭 또는 단축키로 복구)",
+    "hud_hotkey_label": "버튼 표시 단축키",
+    "hud_hotkey_title": "클릭 후 단축키 입력 (바탕 버튼 숨기기/표시 전환 · Esc 취소)"
   },
   "privacy": {
     "keys_hidden": "🔒 비밀번호 입력 중 · 키 숨김",
@@ -401,7 +414,11 @@
     "btn_changelog": "업데이트 내용 ↗",
     "changelog_title": "전체 릴리스 노트 보기",
     "btn_details": "상세",
-    "btn_details_collapse": "접기"
+    "btn_details_collapse": "접기",
+    "desktop_hud_hidden_hk": "버튼 숨김 · {hotkey} 키로 복구",
+    "desktop_hud_hidden": "버튼 숨김 · 우클릭으로 복구",
+    "desktop_hud_auto": "데스크톱 버튼: 호버 시 표시",
+    "desktop_hud_always": "데스크톱 버튼: 항상 표시"
   },
   "tray": {
     "tooltip": "KuroCat",
@@ -449,6 +466,7 @@
     "scale_100": "100% (기본)",
     "scale_125": "125% (크게)",
     "scale_150": "150% (특대)",
+    "scale_200": "200% (초대형)",
     "kb_menu": "키보드 배열 및 시점",
     "kb_65": "65% 콤팩트 키보드",
     "kb_98": "98키 콤팩트 배열 (넘패드)",
@@ -466,6 +484,7 @@
     "lang_auto": "시스템 언어 따르기",
     "fps_menu": "프레임 제한",
     "fps_auto": "자동 60 FPS (게임/CAD 자동 절전 · 기본)",
+    "fps_uncapped": "무제한 (모니터 주사율 · 자동 제한 끔)",
     "fps_60": "항상 60 FPS (자동 제한 끔)",
     "fps_30": "절전 30 FPS (저사양 추천)",
     "reset_pos": "우측 하단으로 위치 초기화",
@@ -480,7 +499,11 @@
     "interact_menu": "동반 설정",
     "system_menu": "환경 설정",
     "quit": "KuroCat 종료",
-    "feed_treat": "🐟 츄르 간식 주기"
+    "feed_treat": "🐟 츄르 간식 주기",
+    "desktop_hud_menu": "데스크톱 버튼",
+    "desktop_hud_auto": "호버 시 표시 (권장)",
+    "desktop_hud_always": "항상 표시",
+    "desktop_hud_hidden": "모두 숨기기"
   },
   "fishing": {
     "catch_drumstick_name": "바삭한 닭다리",
@@ -639,6 +662,7 @@
   },
   "knitting": {
     "unlock_bubble": "주인님 쉬는 동안 제가 직접 산타 모자를 떴어요!",
+    "scarf_unlock_bubble": "주인님 쉬는 동안 제가 직접 빨간 크리스마스 목도리를 떴어요!",
     "close_title": "닫기"
   },
   "agent": {
