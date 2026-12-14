@@ -7756,9 +7756,15 @@ async function bootstrap(): Promise<void> {
     }
   };
   (window as KuroWindowDispatchBridge).__kuroDispatchInput = handleKuroInput;
-  await listen<InputEvent>('kuro-input', (ev) => {
-    handleKuroInput(ev.payload);
-  });
+  // Scope to "main" so Tauri v2's default EventTarget::Any never lets
+  // `app.emit_to("live", "kuro-input", ...)` double-deliver into the desktop pet window.
+  await listen<InputEvent>(
+    'kuro-input',
+    (ev) => {
+      handleKuroInput(ev.payload);
+    },
+    { target: 'main' },
+  );
 
   await listen<{ stageId: number }>('kuro-handover-stage-cancelled', (ev) => {
     document.documentElement.style.removeProperty('--pet-stage-w');
@@ -8146,9 +8152,13 @@ async function bootstrap(): Promise<void> {
       engine?.setTabletActive(useTablet);
       engine3d?.setTabletActive(useTablet);
     }),
-    listen<GamepadPayload>('kuro-gamepad', (ev) => {
-      handleKuroGamepad(ev.payload);
-    }),
+    listen<GamepadPayload>(
+      'kuro-gamepad',
+      (ev) => {
+        handleKuroGamepad(ev.payload);
+      },
+      { target: 'main' },
+    ),
   ]);
 
   try {

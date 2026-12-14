@@ -454,12 +454,16 @@ async function init(): Promise<void> {
   const initialId = params.get('skill') || '';
   await loadSkill(initialId);
 
-  await listen<string>('kuro-skill-select', (ev) => {
-    if (typeof ev.payload === 'string' && ev.payload) {
-      const sameSkill = ev.payload === activeSkillId;
-      void loadSkill(ev.payload, sameSkill);
-    }
-  });
+  await listen<string>(
+    'kuro-skill-select',
+    (ev) => {
+      if (typeof ev.payload === 'string' && ev.payload) {
+        const sameSkill = ev.payload === activeSkillId;
+        void loadSkill(ev.payload, sameSkill);
+      }
+    },
+    { target: 'skill-host' },
+  );
 
   await listen<Array<{ id?: string; version?: string }>>('kuro-skills-updated', (ev) => {
     if (!activeSkillId || !Array.isArray(ev.payload)) return;
@@ -469,11 +473,15 @@ async function init(): Promise<void> {
     }
   });
 
-  await listen<unknown>('kuro-activity-tick', (ev) => {
-    if (activePermissions.has('activity.daily_stats')) {
-      postToSkill({ type: 'event', event: 'activity-tick', payload: ev.payload });
-    }
-  });
+  await listen<unknown>(
+    'kuro-activity-tick',
+    (ev) => {
+      if (activePermissions.has('activity.daily_stats')) {
+        postToSkill({ type: 'event', event: 'activity-tick', payload: ev.payload });
+      }
+    },
+    { target: 'skill-host' },
+  );
 
   let petChangeTimer: number | null = null;
   const notifyPetChanged = () => {

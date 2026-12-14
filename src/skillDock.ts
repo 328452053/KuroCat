@@ -182,8 +182,9 @@ export class SkillDockController {
       const registerListener = async <T>(
         eventName: string,
         handler: (ev: { payload: T }) => void,
+        options?: { target?: string },
       ): Promise<void> => {
-        const un = await listen<T>(eventName, handler);
+        const un = options ? await listen<T>(eventName, handler, options) : await listen<T>(eventName, handler);
         if (this.disposed) {
           try {
             un();
@@ -201,11 +202,15 @@ export class SkillDockController {
           this.render(true);
         });
         if (this.disposed) return;
-        await registerListener<SkillDockDailySnapshot>('kuro-activity-tick', (ev) => {
-          if (ev.payload) {
-            this.applyDailySnapshot(ev.payload);
-          }
-        });
+        await registerListener<SkillDockDailySnapshot>(
+          'kuro-activity-tick',
+          (ev) => {
+            if (ev.payload) {
+              this.applyDailySnapshot(ev.payload);
+            }
+          },
+          { target: 'main' },
+        );
         if (this.disposed) return;
         await registerListener<SkillDockPinEventPayload>(SKILL_DOCK_EVENT_PIN, () => {
           this.render(true);

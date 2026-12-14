@@ -1502,9 +1502,15 @@ async function connectTauriLive(): Promise<void> {
     applyState();
 
     await Promise.all([
-      listen<InputEvent>('kuro-input', (ev) => {
-        if (ev.payload) handleInput(ev.payload);
-      }),
+      // Scope targeted input/gamepad listeners to this Live Capture window label ("live") so
+      // Tauri v2's default EventTarget::Any never receives `app.emit_to("main", ...)` twice.
+      listen<InputEvent>(
+        'kuro-input',
+        (ev) => {
+          if (ev.payload) handleInput(ev.payload);
+        },
+        { target: currentWin.label },
+      ),
       listen<ObsAppSettings & Record<string, unknown>>('kuro-settings', (ev) => {
         if (!ev.payload || typeof ev.payload !== 'object') return;
         fullSettings = { ...ev.payload };
@@ -1549,20 +1555,24 @@ async function connectTauriLive(): Promise<void> {
         tabletActive = typeof parsed === 'boolean' ? parsed : Boolean(parsed?.active);
         applyState();
       }),
-      listen<GamepadInputState>('kuro-gamepad', (ev) => {
-        const p = ev.payload;
-        if (!p) return;
-        const prev = gamepadActive;
-        gamepadActive = Boolean(p.active);
-        if (gamepadActive !== prev) applyState();
-        const breedId = overrideBreed || currentSettings.catBreed || 'black';
-        const activeCat = catList.find((c) => c.id === breedId) ?? catList[0];
-        if (computeObsGamepadOn(activeCat)) {
-          obsAgentCompanion.notifyRealUserInput();
-          if (active3d && engine3d) engine3d.onGamepadState(p);
-          else engine.onGamepadState(p);
-        }
-      }),
+      listen<GamepadInputState>(
+        'kuro-gamepad',
+        (ev) => {
+          const p = ev.payload;
+          if (!p) return;
+          const prev = gamepadActive;
+          gamepadActive = Boolean(p.active);
+          if (gamepadActive !== prev) applyState();
+          const breedId = overrideBreed || currentSettings.catBreed || 'black';
+          const activeCat = catList.find((c) => c.id === breedId) ?? catList[0];
+          if (computeObsGamepadOn(activeCat)) {
+            obsAgentCompanion.notifyRealUserInput();
+            if (active3d && engine3d) engine3d.onGamepadState(p);
+            else engine.onGamepadState(p);
+          }
+        },
+        { target: currentWin.label },
+      ),
       listen<AgentCompanionEvent>('kuro-agent-event', (ev) => {
         if (ev.payload) obsAgentCompanion.handleEvent(ev.payload);
       }),
