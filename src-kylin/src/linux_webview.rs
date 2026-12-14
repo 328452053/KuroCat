@@ -1,5 +1,42 @@
 //! Pure-Rust XShape input silhouette geometry matching `src-tauri/src/linux_webview.rs`.
 
+pub(crate) fn clamp_linux_logical_size(w: f64, h: f64) -> (f64, f64) {
+    let cw = if w.is_finite() {
+        w.clamp(60.0, 8192.0)
+    } else {
+        420.0
+    };
+    let ch = if h.is_finite() {
+        h.clamp(60.0, 8192.0)
+    } else {
+        440.0
+    };
+    (cw, ch)
+}
+
+pub(crate) fn apply_floating_logical_size(
+    window: &tauri::WebviewWindow,
+    w: f64,
+    h: f64,
+) -> tauri::Result<()> {
+    let (cw, ch) = clamp_linux_logical_size(w, h);
+    window.set_logical_size(tauri::LogicalSize::new(cw, ch))
+}
+
+pub(crate) fn apply_floating_physical_size(
+    window: &tauri::WebviewWindow,
+    phys_w: u32,
+    phys_h: u32,
+) -> tauri::Result<()> {
+    let sf = window.scale_factor().unwrap_or(1.0);
+    let safe_sf = if sf.is_finite() && sf > 0.1 { sf } else { 1.0 };
+    apply_floating_logical_size(
+        window,
+        f64::from(phys_w) / safe_sf,
+        f64::from(phys_h) / safe_sf,
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LinuxInputRegionSpec {
     pub win_log_w: i32,
