@@ -6,10 +6,12 @@ import {
   type SkillHudBroadcastMessage,
 } from './overheadStack';
 import {
+  evaluateDockLiveRate,
   formatDockCountdown,
   removeCustomSkillDockSlot,
   sanitizeCountdownTo,
   sanitizeDockFinishBubble,
+  sanitizeDockLiveRate,
   sanitizeDockNextSlot,
   sanitizeDockProgress,
   sanitizeDockQuickAction,
@@ -227,6 +229,7 @@ function buildInjectedBridgeScript(nonce: string): string {
       supportsCountdown: true,
       supportsProgress: true,
       supportsQuickAction: true,
+      supportsLiveRate: true,
       set: function (opts) { return callHost('dock.set', opts || {}); },
       clear: function () { return callHost('dock.clear'); }
     }),
@@ -496,13 +499,18 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
       if (!activeSkillId) throw new Error('No active skill');
       const now = Date.now();
       const countdownTo = sanitizeCountdownTo(params.countdownTo, now);
+      const liveRate = sanitizeDockLiveRate(params.liveRate, now);
+      const liveEval = liveRate ? evaluateDockLiveRate(liveRate, now) : null;
       const rawValueText = typeof params.value === 'string'
         ? params.value.trim().slice(0, 24)
         : typeof params.valueText === 'string'
           ? params.valueText.trim().slice(0, 24)
           : '';
-      const valueText = rawValueText || (countdownTo ? formatDockCountdown(Math.max(0, countdownTo - now)) : '');
-      if (!valueText) throw new Error('dock.set requires a non-empty value or countdownTo');
+      const valueText =
+        rawValueText ||
+        (liveEval ? liveEval.text : '') ||
+        (countdownTo ? formatDockCountdown(Math.max(0, countdownTo - now)) : '');
+      if (!valueText) throw new Error('dock.set requires a non-empty value, countdownTo, or liveRate');
       const accentRaw = params.accent;
       const accent: 'violet' | 'lime' | 'amber' =
         accentRaw === 'lime' || accentRaw === 'amber' ? accentRaw : 'violet';
@@ -517,7 +525,7 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
           ? params.badgeText.trim().slice(0, 12)
           : undefined;
       const tooltip = typeof params.tooltip === 'string' ? params.tooltip.trim().slice(0, 96) : undefined;
-      const progress = sanitizeDockProgress(params.progress);
+      const progress = sanitizeDockProgress(params.progress) ?? liveEval?.progress;
       const quickAction = sanitizeDockQuickAction(params.quickAction);
       const onFinishBubble = sanitizeDockFinishBubble(params.onFinishBubble);
       let onFinish: 'clear' | 'keep' | undefined;
@@ -539,6 +547,7 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
         progress,
         quickAction,
         countdownTo,
+        liveRate,
         onFinish,
         onFinishBubble,
         onFinishNext,

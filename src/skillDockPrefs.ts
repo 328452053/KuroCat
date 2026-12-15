@@ -94,6 +94,31 @@ export interface PersistedDockQuickAction {
   counter?: PersistedDockQuickCounter;
 }
 
+export interface PersistedDockLiveRate {
+  /** Anchor numeric value at `startedAt` (epoch ms). */
+  baseValue: number;
+  /** Change per second (positive, negative, or 0 for paused hold stages such as lunch). */
+  ratePerSec: number;
+  /** Anchor timestamp in epoch ms. */
+  startedAt: number;
+  /** Optional stage end timestamp in epoch ms; value clamps here and transitions via onFinishNext/onFinish/onFinishBubble. */
+  endAt?: number;
+  /** Optional prefix such as '¥' or '$'. */
+  prefix?: string;
+  /** Optional suffix such as '%' or '元'. */
+  suffix?: string;
+  /** Fixed decimal places (0..4, default 2). */
+  decimals: number;
+  /** Optional numeric floor clamp. */
+  minValue?: number;
+  /** Optional numeric ceiling clamp. */
+  maxValue?: number;
+  /** Optional anchor progress (0..1) at `startedAt` so the dock progress bar advances smoothly while closed. */
+  progressBase?: number;
+  /** Optional progress delta per second (clamped to 0..1). */
+  progressRatePerSec?: number;
+}
+
 export interface PersistedDockNextSlot {
   accent: 'violet' | 'lime' | 'amber';
   valueText: string;
@@ -103,8 +128,10 @@ export interface PersistedDockNextSlot {
   progress?: number;
   quickAction?: PersistedDockQuickAction;
   countdownTo?: number;
+  liveRate?: PersistedDockLiveRate;
   onFinish?: 'clear' | 'keep';
   onFinishBubble?: PersistedDockFinishBubble;
+  onFinishNext?: PersistedDockNextSlot;
 }
 
 export interface PersistedCustomDockSlot {
@@ -120,7 +147,9 @@ export interface PersistedCustomDockSlot {
   quickAction?: PersistedDockQuickAction;
   /** Optional target epoch ms for host-managed live countdown (runs even after skill window closes). */
   countdownTo?: number;
-  /** Behavior when countdown hits 0: 'clear' (default) or 'keep'. Ignored if onFinishNext is provided. */
+  /** Optional host-managed linear rate counter (runs even after skill window closes, e.g. live salary ticker). */
+  liveRate?: PersistedDockLiveRate;
+  /** Behavior when countdown/liveRate stage hits end: 'clear' (default) or 'keep'. Ignored if onFinishNext is provided. */
   onFinish?: 'clear' | 'keep';
   onFinishBubble?: PersistedDockFinishBubble;
   onFinishNext?: PersistedDockNextSlot;
@@ -128,7 +157,85 @@ export interface PersistedCustomDockSlot {
 }
 
 const MAX_COUNTDOWN_HORIZON_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_DOCK_CHAIN_DEPTH = 6;
 const VALID_DOCK_BUBBLE_ACCENTS = new Set<SkillDockBubbleAccent>(['violet', 'sky', 'amber', 'lime', 'rose']);
+
+export function sanitizeDockLiveRate(raw: unknown, now = Date.now()): PersistedDockLiveRate | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const baseValue = typeof rec.baseValue === 'number' && Number.isFinite(rec.baseValue) ? rec.baseValue : NaN;
+  const ratePerSec = typeof rec.ratePerSec === 'number' && Number.isFinite(rec.ratePerSec) ? rec.ratePerSec : NaN;
+  if (!Number.isFinite(baseValue) || Math.abs(baseValue) > 1e12) return undefined;
+  if (!Number.isFinite(ratePerSec) || Math.abs(ratePerSec) > 1e8) return undefined;
+
+  const startedAtRaw =
+    typeof rec.startedAt === 'number' && Number.isFinite(rec.startedAt) ? Math.round(rec.startedAt) : now;
+  if (startedAtRaw <= 0 || Math.abs(startedAtRaw - now) > MAX_COUNTDOWN_HORIZON_MS) return undefined;
+
+  let endAt: number | undefined;
+  if (typeof rec.endAt === 'number' && Number.isFinite(rec.endAt)) {
+    const roundedEnd = Math.round(rec.endAt);
+    if (roundedEnd > 0 && roundedEnd <= now + MAX_COUNTDOWN_HORIZON_MS && roundedEnd >= startedAtRaw) {
+      endAt = roundedEnd;
+    }
+  }
+
+  const decimalsRaw = typeof rec.decimals === 'number' && Number.isFinite(rec.decimals) ? Math.round(rec.decimals) : 2;
+  const decimals = Math.max(0, Math.min(4, decimalsRaw));
+  const prefix = typeof rec.prefix === 'string' ? rec.prefix.trim().slice(0, 6) : '';
+  const suffix = typeof rec.suffix === 'string' ? rec.suffix.trim().slice(0, 6) : '';
+  const minValue =
+    typeof rec.minValue === 'number' && Number.isFinite(rec.minValue) && Math.abs(rec.minValue) <= 1e12
+      ? rec.minValue
+      : undefined;
+  const maxValue =
+    typeof rec.maxValue === 'number' && Number.isFinite(rec.maxValue) && Math.abs(rec.maxValue) <= 1e12
+      ? rec.maxValue
+      : undefined;
+  const progressBase = sanitizeDockProgress(rec.progressBase);
+  const progressRatePerSec =
+    typeof rec.progressRatePerSec === 'number' &&
+    Number.isFinite(rec.progressRatePerSec) &&
+    Math.abs(rec.progressRatePerSec) <= 1
+      ? rec.progressRatePerSec
+      : undefined;
+
+  return {
+    baseValue,
+    ratePerSec,
+    startedAt: startedAtRaw,
+    endAt,
+    prefix: prefix || undefined,
+    suffix: suffix || undefined,
+    decimals,
+    minValue,
+    maxValue,
+    progressBase,
+    progressRatePerSec,
+  };
+}
+
+export function evaluateDockLiveRate(
+  liveRate: PersistedDockLiveRate,
+  now = Date.now(),
+): { text: string; numericValue: number; progress?: number } {
+  const effectiveNow = typeof liveRate.endAt === 'number' ? Math.min(now, liveRate.endAt) : now;
+  const elapsedSec = Math.max(0, (effectiveNow - liveRate.startedAt) / 1000);
+  let val = liveRate.baseValue + liveRate.ratePerSec * elapsedSec;
+  if (typeof liveRate.minValue === 'number') val = Math.max(liveRate.minValue, val);
+  if (typeof liveRate.maxValue === 'number') val = Math.min(liveRate.maxValue, val);
+  if (!Number.isFinite(val)) val = 0;
+
+  const text = `${liveRate.prefix ?? ''}${val.toFixed(liveRate.decimals)}${liveRate.suffix ?? ''}`.slice(0, 24);
+
+  let progress: number | undefined;
+  if (typeof liveRate.progressBase === 'number') {
+    const rawProg = liveRate.progressBase + (liveRate.progressRatePerSec ?? 0) * elapsedSec;
+    progress = Math.max(0, Math.min(1, Number.isFinite(rawProg) ? rawProg : liveRate.progressBase));
+  }
+
+  return { text, numericValue: val, progress };
+}
 
 export function formatDockCountdown(remainingMs: number): string {
   const totalSec = Math.max(0, Math.ceil(Number.isFinite(remainingMs) ? remainingMs / 1000 : 0));
@@ -237,17 +344,27 @@ export function sanitizeDockQuickAction(raw: unknown): PersistedDockQuickAction 
   };
 }
 
-export function sanitizeDockNextSlot(raw: unknown, now = Date.now()): PersistedDockNextSlot | undefined {
+export function sanitizeDockNextSlot(
+  raw: unknown,
+  now = Date.now(),
+  depth = 0,
+): PersistedDockNextSlot | undefined {
+  if (depth >= MAX_DOCK_CHAIN_DEPTH) return undefined;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const rec = raw as Record<string, unknown>;
   const countdownTo = sanitizeCountdownTo(rec.countdownTo, now);
+  const liveRate = sanitizeDockLiveRate(rec.liveRate, now);
+  const liveEval = liveRate ? evaluateDockLiveRate(liveRate, now) : null;
   const rawVal =
     typeof rec.value === 'string'
       ? rec.value.trim().slice(0, 24)
       : typeof rec.valueText === 'string'
         ? rec.valueText.trim().slice(0, 24)
         : '';
-  const valueText = rawVal || (countdownTo ? formatDockCountdown(Math.max(0, countdownTo - now)) : '');
+  const valueText =
+    rawVal ||
+    (liveEval ? liveEval.text : '') ||
+    (countdownTo ? formatDockCountdown(Math.max(0, countdownTo - now)) : '');
   if (!valueText) return undefined;
   const accentRaw = rec.accent;
   const accent: 'violet' | 'lime' | 'amber' =
@@ -255,10 +372,17 @@ export function sanitizeDockNextSlot(raw: unknown, now = Date.now()): PersistedD
   const unitRaw = typeof rec.unit === 'string' ? rec.unit : typeof rec.unitText === 'string' ? rec.unitText : '';
   const badgeRaw = typeof rec.badge === 'string' ? rec.badge : typeof rec.badgeText === 'string' ? rec.badgeText : '';
   const tooltip = typeof rec.tooltip === 'string' ? rec.tooltip.trim().slice(0, 96) : undefined;
-  const progress = sanitizeDockProgress(rec.progress);
+  const progress = sanitizeDockProgress(rec.progress) ?? liveEval?.progress;
   const quickAction = sanitizeDockQuickAction(rec.quickAction);
-  const onFinish: 'clear' | 'keep' | undefined =
-    rec.onFinish === 'keep' ? 'keep' : rec.onFinish === 'clear' ? 'clear' : undefined;
+  let onFinish: 'clear' | 'keep' | undefined;
+  let onFinishNext = sanitizeDockNextSlot(rec.onFinishNext, now, depth + 1);
+  if (rec.onFinish === 'keep') {
+    onFinish = 'keep';
+  } else if (rec.onFinish === 'clear') {
+    onFinish = 'clear';
+  } else if (!onFinishNext && rec.onFinish && typeof rec.onFinish === 'object') {
+    onFinishNext = sanitizeDockNextSlot(rec.onFinish, now, depth + 1);
+  }
   const onFinishBubble = sanitizeDockFinishBubble(rec.onFinishBubble);
   return {
     accent,
@@ -269,8 +393,10 @@ export function sanitizeDockNextSlot(raw: unknown, now = Date.now()): PersistedD
     progress,
     quickAction,
     countdownTo,
+    liveRate,
     onFinish,
     onFinishBubble,
+    onFinishNext,
   };
 }
 
@@ -283,17 +409,22 @@ export function loadCustomSkillDockSlots(): Record<string, PersistedCustomDockSl
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const now = Date.now();
     const out: Record<string, PersistedCustomDockSlot> = {};
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
       if (!k || !v || typeof v !== 'object' || Array.isArray(v)) continue;
       const rec = v as Record<string, unknown>;
-      const countdownTo = sanitizeCountdownTo(rec.countdownTo);
+      const countdownTo = sanitizeCountdownTo(rec.countdownTo, now);
+      const liveRate = sanitizeDockLiveRate(rec.liveRate, now);
+      const liveEval = liveRate ? evaluateDockLiveRate(liveRate, now) : null;
       const valueText =
         typeof rec.valueText === 'string' && rec.valueText.trim()
           ? rec.valueText.trim().slice(0, 24)
-          : countdownTo
-            ? formatDockCountdown(Math.max(0, countdownTo - Date.now()))
-            : '';
+          : liveEval
+            ? liveEval.text
+            : countdownTo
+              ? formatDockCountdown(Math.max(0, countdownTo - now))
+              : '';
       if (!valueText) continue;
       const accentRaw = rec.accent;
       const accent: 'violet' | 'lime' | 'amber' =
@@ -307,13 +438,14 @@ export function loadCustomSkillDockSlots(): Record<string, PersistedCustomDockSl
         unitText: typeof rec.unitText === 'string' ? rec.unitText.trim().slice(0, 10) : undefined,
         badgeText: typeof rec.badgeText === 'string' ? rec.badgeText.trim().slice(0, 12) : undefined,
         tooltip: typeof rec.tooltip === 'string' ? rec.tooltip.trim().slice(0, 96) : undefined,
-        progress: sanitizeDockProgress(rec.progress),
+        progress: sanitizeDockProgress(rec.progress) ?? liveEval?.progress,
         quickAction: sanitizeDockQuickAction(rec.quickAction),
         countdownTo,
+        liveRate,
         onFinish,
         onFinishBubble: sanitizeDockFinishBubble(rec.onFinishBubble),
-        onFinishNext: sanitizeDockNextSlot(rec.onFinishNext),
-        updatedAt: typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) ? rec.updatedAt : Date.now(),
+        onFinishNext: sanitizeDockNextSlot(rec.onFinishNext, now),
+        updatedAt: typeof rec.updatedAt === 'number' && Number.isFinite(rec.updatedAt) ? rec.updatedAt : now,
       };
     }
     return out;
