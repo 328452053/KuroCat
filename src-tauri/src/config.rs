@@ -16,6 +16,10 @@ fn default_mcp_enabled() -> bool {
     true
 }
 
+fn default_ask_bubble_enabled() -> bool {
+    true
+}
+
 fn default_privacy_password_guard() -> bool {
     true
 }
@@ -703,6 +707,11 @@ pub struct AppSettings {
     pub mcp_enabled: bool,
     #[serde(default = "default_mcp_port")]
     pub mcp_port: u16,
+    /// Desktop confirmation bubble (`POST /ask` + `--hook --ask`) for local AI tools.
+    /// Enabled by default (opt-out in menu), strictly loopback + no-Origin, and restricted
+    /// from remote MCP mutation (#272).
+    #[serde(default = "default_ask_bubble_enabled")]
+    pub ask_bubble_enabled: bool,
     #[serde(default = "default_keyboard_layout")]
     pub keyboard_layout: String,
     #[serde(default)]
@@ -797,6 +806,7 @@ impl Default for AppSettings {
             lao_wu_handover: default_lao_wu_handover(),
             mcp_enabled: default_mcp_enabled(),
             mcp_port: default_mcp_port(),
+            ask_bubble_enabled: default_ask_bubble_enabled(),
             keyboard_layout: default_keyboard_layout(),
             trackpad_enabled: false,
             white_keyboard: false,

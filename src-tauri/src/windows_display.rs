@@ -3,7 +3,7 @@ use std::{
     mem::size_of,
     sync::{
         atomic::{AtomicBool, Ordering},
-        OnceLock,
+        Mutex, OnceLock,
     },
     thread,
     time::Duration,
@@ -44,7 +44,7 @@ pub struct Placement {
     pub size: PhysicalSize<u32>,
 }
 
-struct DisplayMenu(Submenu<tauri::Wry>);
+struct DisplayMenu(Mutex<Submenu<tauri::Wry>>);
 
 fn decode_windows_string(value: &[u16]) -> String {
     let end = value
@@ -253,34 +253,33 @@ pub fn remember_dragged_position(app: &AppHandle, position: PhysicalPosition<i32
 }
 
 fn refresh_menu(app: &AppHandle, displays: &[Display]) -> tauri::Result<()> {
-    let Some(menu) = app.try_state::<DisplayMenu>() else {
+    let Some(menu_state) = app.try_state::<DisplayMenu>() else {
         return Ok(());
     };
-    let preferred = app
-        .state::<AppState>()
-        .settings
-        .lock()
-        .unwrap()
-        .windows_display_id
-        .clone();
+    let menu = menu_state.0.lock().unwrap().clone();
+    let (preferred, lang) = {
+        let state = app.state::<AppState>();
+        let s = state.settings.lock().unwrap();
+        (s.windows_display_id.clone(), s.language.clone())
+    };
     let selected = preferred
         .as_deref()
         .and_then(|id| target_display(displays, Some(id)));
-    for index in (0..menu.0.items()?.len()).rev() {
-        menu.0.remove_at(index)?;
+    for index in (0..menu.items()?.len()).rev() {
+        menu.remove_at(index)?;
     }
     for (index, display) in displays.iter().enumerate() {
         let role = if display.primary {
-            "主显示器".to_owned()
+            crate::i18n::t(&lang, "menu.display_primary")
         } else {
-            format!("显示器 {}", index + 1)
+            crate::i18n::tf(&lang, "menu.display_nth", &[("n", (index + 1).to_string())])
         };
         let label = if display.name.is_empty() {
             role
         } else {
-            format!("{}（{}）", display.name, role)
+            format!("{} ({})", display.name, role)
         };
-        menu.0.append(&CheckMenuItem::with_id(
+        menu.append(&CheckMenuItem::with_id(
             app,
             format!("{DISPLAY_ITEM_PREFIX}{}", display.id),
             label,
@@ -289,10 +288,10 @@ fn refresh_menu(app: &AppHandle, displays: &[Display]) -> tauri::Result<()> {
             None::<&str>,
         )?)?;
     }
-    menu.0.append(&CheckMenuItem::with_id(
+    menu.append(&CheckMenuItem::with_id(
         app,
         FREE_PLACEMENT_ITEM,
-        "自由摆放",
+        crate::i18n::t(&lang, "menu.display_free"),
         true,
         preferred.is_none(),
         None::<&str>,
@@ -314,8 +313,18 @@ pub fn ensure_topology_watcher(app: &AppHandle) {
 }
 
 pub fn create_menu(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
-    let menu = Submenu::with_id(app, "win_display_menu", "选择显示器", true)?;
-    app.manage(DisplayMenu(menu.clone()));
+    let lang = app.state::<AppState>().settings.lock().unwrap().language.clone();
+    let menu = Submenu::with_id(
+        app,
+        "win_display_menu",
+        crate::i18n::t(&lang, "tray.display_menu"),
+        true,
+    )?;
+    if let Some(existing) = app.try_state::<DisplayMenu>() {
+        *existing.0.lock().unwrap() = menu.clone();
+    } else {
+        app.manage(DisplayMenu(Mutex::new(menu.clone())));
+    }
     if let Some(window) = app.get_webview_window("main") {
         let displays = connected_displays(&window);
         refresh_menu(app, &displays)?;

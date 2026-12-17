@@ -7,14 +7,14 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use crate::AppState;
 
 /// Hard upper bound for temporary upward bubble headroom (logical CSS px).
-/// Fits up to 4 stacked two-line multi-session status pills plus an optional top-docked Skill Dock
-/// even at small pet scales (#291, #297).
-const MAX_HEADROOM_LOG: f64 = 360.0;
+/// Fits up to 4 stacked two-line multi-session status pills, optional top-docked Skill Dock,
+/// peeking guest knock cards, or spacious Piano Settlement cards even at small pet scales (#291, #297).
+const MAX_HEADROOM_LOG: f64 = 480.0;
 
-/// Hard upper bound for temporary horizontal bubble apron expansion (left + right combined,
-/// logical CSS px). Allows shrinking the cat down to 20% (`100px`) while keeping AI status
-/// bubbles at a comfortable ~280px readable width.
-const MAX_HORIZ_LOG: f64 = 220.0;
+/// Hard upper bound for temporary horizontal apron expansion (left + right combined,
+/// logical CSS px). Supports narrow-scale AI bubbles, transparent side-by-side friend visit cats,
+/// and spacious Piano Duet Settlement screens.
+const MAX_HORIZ_LOG: f64 = 480.0;
 
 static MAIN_THREAD_ID: OnceLock<ThreadId> = OnceLock::new();
 

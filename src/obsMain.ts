@@ -29,7 +29,7 @@ import {
   type NameTagMaterial,
 } from './catNameTag';
 import { isKeyboardLayoutId, normalizeKeyboardLayout, type KeyboardLayoutId } from './keyboardLayout';
-import { onLocaleLoaded, setActiveLocale } from './i18n';
+import { applyDomTranslations, onLocaleLoaded, setActiveLocale } from './i18n';
 import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
 import type { GamepadInputState } from './keyboard3d';
 import type { AccessoryStage3D } from './wardrobeAccessories';
@@ -1141,7 +1141,7 @@ function syncObs3D(
   activeCat: CatSkinConfig | undefined,
   mode: ObsRenderMode,
   collar: CollarColorId,
-  nameTagCfg: CatNameTagConfig,
+  buildNameTagCfg: (hasPlazaNeck: boolean) => CatNameTagConfig,
   layout: KeyboardLayoutId,
   orient: KeyboardOrientation,
   tailMode: TailKeyMode,
@@ -1195,7 +1195,7 @@ function syncObs3D(
       engine3d.setHeadphones(headphonesOn);
     }
     engine3d.setCollar(isNonCat || hasPlazaNeck ? 'none' : collar);
-    engine3d.setNameTag(isNonCat || hasPlazaNeck ? { enabled: false, name: '' } : nameTagCfg);
+    engine3d.setNameTag(isNonCat ? { enabled: false, name: '' } : buildNameTagCfg(hasPlazaNeck));
     engine3d.setTabletActive(computeObsTabletOn(activeCat));
     engine3d.setGamepadActive(computeObsGamepadOn(activeCat));
     if (!currentSettings.trackpadEnabled) lastPadPoints = [];
@@ -1292,18 +1292,21 @@ function applyState(): void {
       ? currentSettings.language
       : resolvedObsLocale);
   setActiveLocale(overrideLang || currentSettings.language, resolvedObsLocale);
+  applyDomTranslations();
   engine3d?.syncPrivacyLabel();
   engine.syncPrivacyLabel();
-  const nameTagCfg = buildNameTagConfigForCat({
-    catId: activeCat?.id ?? breedId,
-    customCatName: activeCat?.name,
-    builtin: activeCat?.builtin !== false,
-    collarColor: resolvedTagCollar,
-    catNameTags: currentSettings.catNameTags,
-    overrideName: overrideNameTag,
-    overrideMaterial: overrideTagMat,
-    locale: tagLocale,
-  });
+  const buildObsNameTag = (hasPlazaNeck: boolean): CatNameTagConfig =>
+    buildNameTagConfigForCat({
+      catId: activeCat?.id ?? breedId,
+      customCatName: activeCat?.name,
+      builtin: activeCat?.builtin !== false,
+      collarColor: resolvedTagCollar,
+      catNameTags: currentSettings.catNameTags,
+      overrideName: overrideNameTag,
+      overrideMaterial: overrideTagMat,
+      locale: tagLocale,
+      hasPlazaNeck,
+    });
 
   syncChromaAppearance();
   engine.showKeyBubbles = showBubbles;
@@ -1369,7 +1372,7 @@ function applyState(): void {
     engine.setCrownVisible(crown.visible, crown.tier);
   }
   syncObsNightLamp(false);
-  engine.setNameTag(isOpenObs || hasPlazaNeck2d ? { enabled: false, name: '' } : nameTagCfg);
+  engine.setNameTag(isOpenObs ? { enabled: false, name: '' } : buildObsNameTag(hasPlazaNeck2d));
   engine.setTabletActive(computeObsTabletOn(activeCat));
   engine.setGamepadActive(computeObsGamepadOn(activeCat));
   if (!currentSettings.trackpadEnabled) lastPadPoints = [];
@@ -1387,7 +1390,7 @@ function applyState(): void {
     engine.onWindowCursor(anchoredRel.relX, anchoredRel.relY, false);
     engine3d?.onWindowCursor(anchoredRel.relX, anchoredRel.relY, false);
   }
-  syncObs3D(activeCat, mode, resolvedTagCollar, nameTagCfg, layout, orient, tailMode, tailIds, showBubbles);
+  syncObs3D(activeCat, mode, resolvedTagCollar, buildObsNameTag, layout, orient, tailMode, tailIds, showBubbles);
   requestAnimationFrame(syncObsAgentBubbleLayout);
 }
 
@@ -1802,6 +1805,7 @@ function connectStream(): void {
 }
 
 onLocaleLoaded(() => {
+  applyDomTranslations();
   engine3d?.syncPrivacyLabel();
   engine.syncPrivacyLabel();
 });
