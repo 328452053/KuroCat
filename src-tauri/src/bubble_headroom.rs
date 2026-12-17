@@ -59,6 +59,74 @@ impl BubbleInsetsLog {
     }
 }
 
+/// Tolerance (physical px) for comparing a derived pet-stage height with the canonical one.
+#[cfg(any(target_os = "linux", test))]
+const LINUX_BASE_HEIGHT_TOL: i32 = 2;
+
+/// Guards the pet "base height" derived from the live window against unexplained growth.
+///
+/// `apply_headroom_on_main` derives the stage as `window height - stored top inset`. That is
+/// only correct while the stored inset and the real window stay in sync. On X11 / XWayland the
+/// window manager applies resizes asynchronously, so a read-back taken right after `set_size`
+/// can return stale geometry, the stored inset ends up smaller than the real one, and every
+/// following bubble then treats the leftover strip as part of the stage: `new_h` ratchets up
+/// bubble by bubble until the window is pinned at the monitor height (reported as the pet
+/// "randomly becoming huge" with a clipped keyboard).
+///
+/// The stage height is never larger than the canonical `window_dimensions()` height (the only
+/// legit base resize goes through `resize_window_anchored_bottom_right`, which collapses the
+/// aprons first), so any excess above it is leftover apron, not stage. The pet is laid out at
+/// the bottom of the window, so the excess sits on top and is returned as `absorbed_top`.
+///
+/// Returns `(base_height, absorbed_top)`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn clamp_base_height_to_canonical(
+    base_height: i32,
+    canonical_height: i32,
+) -> (i32, i32) {
+    if canonical_height < 1 || base_height <= canonical_height + LINUX_BASE_HEIGHT_TOL {
+        return (base_height.max(1), 0);
+    }
+    (canonical_height, base_height - canonical_height)
+}
+
+/// Whether a post-resize geometry read-back may be trusted on Linux.
+///
+/// A window manager can only make a window *bigger* than requested (minimum-track / min-size
+/// constraints), never smaller. A read-back that is smaller than the request therefore has not
+/// been applied yet and must not be used to "correct" the stored insets.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_readback_is_applied(
+    actual_w: u32,
+    actual_h: u32,
+    requested_w: u32,
+    requested_h: u32,
+) -> bool {
+    actual_w >= requested_w && actual_h >= requested_h
+}
+
+/// Canonical pet stage height in physical px for the current `keyboardLayout` + `scale`.
+#[cfg(target_os = "linux")]
+fn canonical_stage_height_phys(app: &AppHandle) -> Option<i32> {
+    if crate::handover_stage::is_active(app) {
+        return None;
+    }
+    let state = app.state::<AppState>();
+    let (layout, scale) = {
+        let s = state.settings.lock().ok()?;
+        (s.keyboard_layout.clone(), s.scale)
+    };
+    let dpi = app
+        .get_webview_window("main")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0)
+        .max(0.1);
+    let (_, base_h_log) = crate::window_dimensions(&layout, scale);
+    Some((base_h_log * dpi).round() as i32)
+}
+
 #[derive(Default, Clone, Copy)]
 struct HeadroomState {
     log: BubbleInsetsLog,
@@ -327,6 +395,18 @@ fn apply_headroom_on_main(
     let base_y = pos_y + safe_cur.top;
     let base_w = (win_w as i32 - safe_cur.left - safe_cur.right).max(1);
     let base_h = (win_h as i32 - safe_cur.top).max(1);
+    #[cfg(target_os = "linux")]
+    let mut base_y = base_y;
+    #[cfg(target_os = "linux")]
+    let base_h = {
+        let (clamped, absorbed) = clamp_base_height_to_canonical(
+            base_h,
+            canonical_stage_height_phys(app).unwrap_or(i32::MAX),
+        );
+        // Leftover apron above the stage: the real stage top is lower than the window maths assumed.
+        base_y += absorbed;
+        clamped
+    };
     let base_width_log = f64::from(base_w) / dpi;
     let base_height_log = f64::from(base_h) / dpi;
 
@@ -421,6 +501,11 @@ fn apply_headroom_on_main(
             .zip(win.outer_size().ok())
             .map(|(p, s)| (p.x, p.y, s.width, s.height));
         if let Some((ax, ay, aw, ah)) = actual_rect {
+            #[cfg(target_os = "linux")]
+            if !linux_readback_is_applied(aw, ah, new_w, new_h) {
+                // Resize still in flight (asynchronous WM): trust the request, never shrink insets from stale data.
+                target_phys
+            } else
             if aw == new_w && ah == new_h {
                 target_phys
             } else {
@@ -760,6 +845,35 @@ pub(crate) fn dpi_changed(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn linux_base_height_never_ratchets_above_canonical_stage() {
+        use super::clamp_base_height_to_canonical;
+        // Healthy: derived stage equals the canonical 98-layout stage at scale 0.5 (440 * 0.5).
+        assert_eq!(clamp_base_height_to_canonical(220, 220), (220, 0));
+        // A couple of px of rounding noise are not treated as apron.
+        assert_eq!(clamp_base_height_to_canonical(222, 220), (222, 0));
+        // Reported failure: window stuck at 280x1052 while the stage should be 220 -> the 832px
+        // strip is leftover apron and the stage must collapse back to 220.
+        assert_eq!(clamp_base_height_to_canonical(1052, 220), (220, 832));
+        // One ratchet step (a 160px bubble leaked into the stage) is undone as well.
+        assert_eq!(clamp_base_height_to_canonical(380, 220), (220, 160));
+        // Unknown canonical height disables the guard instead of collapsing the stage.
+        assert_eq!(clamp_base_height_to_canonical(380, 0), (380, 0));
+        assert_eq!(clamp_base_height_to_canonical(1, 0), (1, 0));
+    }
+
+    #[test]
+    fn linux_readback_smaller_than_request_is_stale() {
+        use super::linux_readback_is_applied;
+        // Exactly what was requested: applied.
+        assert!(linux_readback_is_applied(280, 380, 280, 380));
+        // WM enforced a larger minimum size: applied (and reconciled by the caller).
+        assert!(linux_readback_is_applied(300, 380, 280, 380));
+        // Stale pre-resize geometry (still the old 220px-tall window): NOT applied.
+        assert!(!linux_readback_is_applied(280, 220, 280, 380));
+        assert!(!linux_readback_is_applied(210, 380, 280, 380));
+    }
+
     use super::{
         compute_horizontal_extension, compute_top_extension, sanitize_insets_for_window,
         sanitize_log_insets_for_window, BubbleInsetsLog, BubbleInsetsPhys,
