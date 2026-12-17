@@ -19,24 +19,26 @@
   </p>
 
   <p>
-    <a href="https://kurocat.org/de/"><img src="https://img.shields.io/badge/Website-kurocat.org-d4f044?style=flat-square&logo=googlechrome&logoColor=111" alt="Official Website" /></a>
-    <a href="https://kurocat.org/skills/?lang=en"><img src="https://img.shields.io/badge/Skills%20Plaza-kurocat.org%2Fskills-d4f044?style=flat-square&amp;labelColor=18181b" alt="KuroCat Skills-Plaza" /></a>
-    <a href="https://kurocat.org/skins/?lang=de"><img src="https://img.shields.io/badge/Skin%20Plaza-kurocat.org%2Fskins-d4f044?style=flat-square&amp;labelColor=18181b" alt="KuroCat Skin-Plaza" /></a>
-    <a href="https://github.com/qianyiai/KuroCat/stargazers"><img src="https://img.shields.io/github/stars/qianyiai/KuroCat?style=flat-square&color=eab308" alt="GitHub Stars" /></a>
-    <a href="https://github.com/qianyiai/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/qianyiai/KuroCat?style=flat-square&color=38bdf8" alt="Latest Release" /></a>
-    <a href="https://github.com/qianyiai/KuroCat/blob/main/LICENSE"><img src="https://img.shields.io/github/license/qianyiai/KuroCat?style=flat-square&color=22c55e" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Platform-Win%20%C2%B7%20Mac%20%C2%B7%20Linux%20%C2%B7%20Android-818cf8?style=flat-square" alt="Cross Platform" />
+    <a href="https://kurocat.org/de/"><img src="https://img.shields.io/badge/Website-kurocat.org-d4f044?style=flat-square&logo=googlechrome&logoColor=111" alt="Official Website" height="19" /></a>
+    <a href="https://kurocat.org/skills/?lang=en"><img src="https://img.shields.io/badge/Skills-%2Fskills-d4f044?style=flat-square&amp;labelColor=18181b" alt="KuroCat Skills-Plaza" height="19" /></a>
+    <a href="https://kurocat.org/skins/?lang=de"><img src="https://img.shields.io/badge/Skins-%2Fskins-d4f044?style=flat-square&amp;labelColor=18181b" alt="KuroCat Skin-Plaza" height="19" /></a>
+    <a href="https://github.com/qianyiai/KuroCat/stargazers"><img src="https://img.shields.io/github/stars/qianyiai/KuroCat?style=flat-square&color=eab308" alt="GitHub Stars" height="19" /></a>
+    <a href="https://github.com/qianyiai/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/qianyiai/KuroCat?style=flat-square&color=38bdf8" alt="Latest Release" height="19" /></a>
+    <a href="https://github.com/qianyiai/KuroCat/blob/main/LICENSE"><img src="https://img.shields.io/github/license/qianyiai/KuroCat?style=flat-square&color=22c55e" alt="MIT License" height="19" /></a>
+    <img src="https://img.shields.io/badge/OS-Win%C2%B7Mac%C2%B7Linux%C2%B7Android-818cf8?style=flat-square" alt="Cross Platform" height="19" />
   </p>
 
   <p>
-    <a href="https://kurocat.org/de/"><strong>🌐 3D-Demo</strong></a> &nbsp;·&nbsp;
-    <a href="https://kurocat.org/skills/?lang=en"><strong>🧩 Skills-Plaza</strong></a> &nbsp;·&nbsp;
-    <a href="https://kurocat.org/skins/?lang=de"><strong>🎨 Skin-Plaza</strong></a> &nbsp;·&nbsp;
-    <a href="#download"><strong>📥 Download</strong></a> &nbsp;·&nbsp;
-    <a href="https://kurocat.org/de/vs/bongo-cat/"><strong>⚡ vs Bongo Cat</strong></a> &nbsp;·&nbsp;
-    <a href="https://kurocat.org/de/obs/"><strong>🎥 OBS</strong></a> &nbsp;·&nbsp;
-    <a href="#mcp"><strong>✦ KI-Begleiter</strong></a> &nbsp;·&nbsp;
-    <a href="https://github.com/qianyiai/homebrew-tap"><strong>🍺 Homebrew</strong></a>
+    <small>
+      <a href="https://kurocat.org/de/"><strong>🌐&nbsp;3D-Demo</strong></a> ·
+      <a href="https://kurocat.org/skills/?lang=en"><strong>🧩&nbsp;Skills-Plaza</strong></a> ·
+      <a href="https://kurocat.org/skins/?lang=de"><strong>🎨&nbsp;Skin-Plaza</strong></a> ·
+      <a href="#download"><strong>📥&nbsp;Download</strong></a> ·
+      <a href="https://kurocat.org/de/vs/bongo-cat/"><strong>⚡&nbsp;vs Bongo Cat</strong></a> ·
+      <a href="https://kurocat.org/de/obs/"><strong>🎥&nbsp;OBS</strong></a> ·
+      <a href="#mcp"><strong>✦&nbsp;KI-Begleiter</strong></a> ·
+      <a href="https://github.com/qianyiai/homebrew-tap"><strong>🍺&nbsp;Homebrew</strong></a>
+    </small>
   </p>
 </div>
 

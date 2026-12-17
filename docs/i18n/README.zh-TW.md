@@ -19,25 +19,27 @@
   </p>
 
   <p>
-    <a href="https://kurocat.org/zh-tw/"><img src="https://img.shields.io/badge/Website-kurocat.org-d4f044?style=flat-square&logo=googlechrome&logoColor=111" alt="Official Website" /></a>
-    <a href="https://kurocat.org/skills/?lang=zh"><img src="https://img.shields.io/badge/%E6%8A%80%E8%83%BD%E5%BB%A3%E5%A0%B4-kurocat.org%2Fskills-d4f044?style=flat-square&amp;labelColor=18181b" alt="KuroCat 技能廣場" /></a>
-    <a href="https://kurocat.org/skins/?lang=zh-tw"><img src="https://img.shields.io/badge/%E7%9A%AE%E8%86%9A%E5%BB%A3%E5%A0%B4-kurocat.org%2Fskins-d4f044?style=flat-square&amp;labelColor=18181b" alt="KuroCat 皮膚廣場" /></a>
-    <a href="https://github.com/qianyiai/KuroCat/stargazers"><img src="https://img.shields.io/github/stars/qianyiai/KuroCat?style=flat-square&color=eab308" alt="GitHub Stars" /></a>
-    <a href="https://github.com/qianyiai/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/qianyiai/KuroCat?style=flat-square&color=38bdf8" alt="Latest Release" /></a>
-    <a href="https://github.com/qianyiai/KuroCat/blob/main/LICENSE"><img src="https://img.shields.io/github/license/qianyiai/KuroCat?style=flat-square&color=22c55e" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/Platform-Win%20%C2%B7%20Mac%20%C2%B7%20Linux%20%C2%B7%20Android-818cf8?style=flat-square" alt="Cross Platform" />
+    <a href="https://kurocat.org/zh-tw/"><img src="https://img.shields.io/badge/Website-kurocat.org-d4f044?style=flat-square&logo=googlechrome&logoColor=111" alt="Official Website" height="19" /></a>
+    <a href="https://kurocat.org/skills/?lang=zh"><img src="https://img.shields.io/badge/%E6%8A%80%E8%83%BD%E5%BB%A3%E5%A0%B4-%2Fskills-d4f044?style=flat-square&amp;labelColor=18181b" alt="KuroCat 技能廣場" height="19" /></a>
+    <a href="https://kurocat.org/skins/?lang=zh-tw"><img src="https://img.shields.io/badge/%E7%9A%AE%E8%86%9A%E5%BB%A3%E5%A0%B4-%2Fskins-d4f044?style=flat-square&amp;labelColor=18181b" alt="KuroCat 皮膚廣場" height="19" /></a>
+    <a href="https://github.com/qianyiai/KuroCat/stargazers"><img src="https://img.shields.io/github/stars/qianyiai/KuroCat?style=flat-square&color=eab308" alt="GitHub Stars" height="19" /></a>
+    <a href="https://github.com/qianyiai/KuroCat/releases/latest"><img src="https://img.shields.io/github/v/release/qianyiai/KuroCat?style=flat-square&color=38bdf8" alt="Latest Release" height="19" /></a>
+    <a href="https://github.com/qianyiai/KuroCat/blob/main/LICENSE"><img src="https://img.shields.io/github/license/qianyiai/KuroCat?style=flat-square&color=22c55e" alt="MIT License" height="19" /></a>
+    <img src="https://img.shields.io/badge/OS-Win%C2%B7Mac%C2%B7Linux%C2%B7Android-818cf8?style=flat-square" alt="Cross Platform" height="19" />
   </p>
 
   <p>
-    <a href="https://pan.quark.cn/s/673684ea4103"><strong>☁️&nbsp;夸克網盤</strong></a> ·
-    <a href="https://kurocat.org/zh-tw/"><strong>🌐&nbsp;官網試玩</strong></a> ·
-    <a href="https://kurocat.org/skills/?lang=zh"><strong>🧩&nbsp;技能廣場</strong></a> ·
-    <a href="https://kurocat.org/skins/?lang=zh-tw"><strong>🎨&nbsp;皮膚廣場</strong></a> ·
-    <a href="#download"><strong>📥&nbsp;快速下載</strong></a> ·
-    <a href="https://kurocat.org/zh-tw/vs/bongo-cat/"><strong>⚡&nbsp;vs&nbsp;Bongo&nbsp;Cat</strong></a> ·
-    <a href="https://kurocat.org/zh-tw/obs/"><strong>🎥&nbsp;OBS&nbsp;源</strong></a> ·
-    <a href="#mcp"><strong>✦&nbsp;AI&nbsp;伴侶</strong></a> ·
-    <a href="https://github.com/qianyiai/homebrew-tap"><strong>🍺&nbsp;Homebrew</strong></a>
+    <small>
+      <a href="https://pan.quark.cn/s/673684ea4103"><strong>☁️&nbsp;夸克網盤</strong></a> ·
+      <a href="https://kurocat.org/zh-tw/"><strong>🌐&nbsp;官網試玩</strong></a> ·
+      <a href="https://kurocat.org/skills/?lang=zh"><strong>🧩&nbsp;技能廣場</strong></a> ·
+      <a href="https://kurocat.org/skins/?lang=zh-tw"><strong>🎨&nbsp;皮膚廣場</strong></a> ·
+      <a href="#download"><strong>📥&nbsp;快速下載</strong></a> ·
+      <a href="https://kurocat.org/zh-tw/vs/bongo-cat/"><strong>⚡&nbsp;vs&nbsp;Bongo&nbsp;Cat</strong></a> ·
+      <a href="https://kurocat.org/zh-tw/obs/"><strong>🎥&nbsp;OBS&nbsp;源</strong></a> ·
+      <a href="#mcp"><strong>✦&nbsp;AI&nbsp;伴侶</strong></a> ·
+      <a href="https://github.com/qianyiai/homebrew-tap"><strong>🍺&nbsp;Homebrew</strong></a>
+    </small>
   </p>
 </div>
 
