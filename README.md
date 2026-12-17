@@ -41,7 +41,7 @@
   </p>
 </div>
 
-**KuroCat** 是一款免费开源的 **3D / 2D 桌面打字小黑猫 & AI 编程伴侣**（唯一官网：[**kurocat.org**](https://kurocat.org/)，开源免费 Bongo Cat 替代），坐在桌面透明键盘上实时同步你的每一次敲击与鼠标操作，内置 7 款免费角色、开源技能与皮肤广场、OBS 免抠像透明直播源、系统级密码框自动闭眼防偷窥及原生 MCP 任务联动，支持 Windows（含 Win7）、macOS、Linux（含麒麟/龙芯）与 Android 全平台。
+**KuroCat** 是一款免费开源的 **3D / 2D 桌面打字小黑猫 & AI 编程伴侣**（唯一官网：[**kurocat.org**](https://kurocat.org/)，开源免费 Bongo Cat 替代），坐在桌面透明键盘上实时同步你的每一次敲击与鼠标操作，内置 7 款免费角色、开源技能与皮肤广场、OBS 免抠像透明直播源、系统级密码框自动闭眼防偷窥及原生 MCP 任务联动，支持 Windows（含 Win7）、macOS、Linux（含deepin/麒麟/龙芯）与 Android 全平台。
 
 **KuroCat** is a free, open-source 3D/2D desktop typing black cat pet & AI companion (**[kurocat.org](https://kurocat.org/)**). Built with lightweight Rust + Tauri v2, it mirrors your keyboard and mouse in real time with transparent OBS overlay, privacy password eye-cover, community skins & skills plaza, and a built-in MCP server for Claude Code, Cursor, and Codex.
 
