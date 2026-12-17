@@ -29,7 +29,7 @@
   </p>
 
   <p>
-    <small>
+    <sub>
       <a href="https://pan.quark.cn/s/673684ea4103"><strong>☁️&nbsp;夸克网盘</strong></a> ·
       <a href="https://kurocat.org/"><strong>🌐&nbsp;官网试玩</strong></a> ·
       <a href="https://kurocat.org/skills/"><strong>🧩&nbsp;技能广场</strong></a> ·
@@ -39,7 +39,7 @@
       <a href="https://kurocat.org/obs/"><strong>🎥&nbsp;OBS&nbsp;源</strong></a> ·
       <a href="#mcp"><strong>✦&nbsp;AI&nbsp;伴侣</strong></a> ·
       <a href="https://github.com/qianyiai/homebrew-tap"><strong>🍺&nbsp;Homebrew</strong></a>
-    </small>
+    </sub>
   </p>
 </div>
 

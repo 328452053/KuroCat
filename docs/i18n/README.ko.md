@@ -29,7 +29,7 @@
   </p>
 
   <p>
-    <small>
+    <sub>
       <a href="https://kurocat.org/ko/"><strong>🌐&nbsp;3D 체험</strong></a> ·
       <a href="https://kurocat.org/skills/?lang=en"><strong>🧩&nbsp;스킬 광장</strong></a> ·
       <a href="https://kurocat.org/skins/?lang=ko"><strong>🎨&nbsp;스킨 광장</strong></a> ·
@@ -38,7 +38,7 @@
       <a href="https://kurocat.org/ko/obs/"><strong>🎥&nbsp;OBS</strong></a> ·
       <a href="#mcp"><strong>✦&nbsp;AI 동반자</strong></a> ·
       <a href="https://github.com/qianyiai/homebrew-tap"><strong>🍺&nbsp;Homebrew</strong></a>
-    </small>
+    </sub>
   </p>
 </div>
 
