@@ -94,8 +94,9 @@ pub(crate) fn clamp_base_height_to_canonical(
 /// Whether a post-resize geometry read-back may be trusted on Linux.
 ///
 /// A window manager can only make a window *bigger* than requested (minimum-track / min-size
-/// constraints), never smaller. A read-back that is smaller than the request therefore has not
-/// been applied yet and must not be used to "correct" the stored insets.
+/// constraints), never smaller. Additionally, when shrinking (e.g. 380 -> 290 as stacked bubbles
+/// clear), an asynchronous X11/XWayland WM may still report the unchanged pre-resize `(prev_w,
+/// prev_h)`. In both cases the read-back is stale and must not overwrite stored insets.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn linux_readback_is_applied(
@@ -103,8 +104,17 @@ pub(crate) fn linux_readback_is_applied(
     actual_h: u32,
     requested_w: u32,
     requested_h: u32,
+    prev_w: u32,
+    prev_h: u32,
 ) -> bool {
-    actual_w >= requested_w && actual_h >= requested_h
+    if actual_w < requested_w || actual_h < requested_h {
+        return false;
+    }
+    if (requested_w != prev_w || requested_h != prev_h) && actual_w == prev_w && actual_h == prev_h
+    {
+        return false;
+    }
+    true
 }
 
 /// Canonical pet stage height in physical px for the current `keyboardLayout` + `scale`.
@@ -396,17 +406,16 @@ fn apply_headroom_on_main(
     let base_w = (win_w as i32 - safe_cur.left - safe_cur.right).max(1);
     let base_h = (win_h as i32 - safe_cur.top).max(1);
     #[cfg(target_os = "linux")]
-    let mut base_y = base_y;
-    #[cfg(target_os = "linux")]
-    let base_h = {
+    let (base_y, base_h, absorbed_top) = {
         let (clamped, absorbed) = clamp_base_height_to_canonical(
             base_h,
             canonical_stage_height_phys(app).unwrap_or(i32::MAX),
         );
         // Leftover apron above the stage: the real stage top is lower than the window maths assumed.
-        base_y += absorbed;
-        clamped
+        (base_y + absorbed, clamped, absorbed)
     };
+    #[cfg(not(target_os = "linux"))]
+    let absorbed_top: i32 = 0;
     let base_width_log = f64::from(base_w) / dpi;
     let base_height_log = f64::from(base_h) / dpi;
 
@@ -460,7 +469,7 @@ fn apply_headroom_on_main(
         left: target_left_phys,
         right: target_right_phys,
     };
-    if target_phys == cur.phys && safe_cur == cur.phys {
+    if target_phys == cur.phys && safe_cur == cur.phys && absorbed_top == 0 {
         let settled = BubbleInsetsLog {
             top: f64::from(cur.phys.top) / dpi,
             left: f64::from(cur.phys.left) / dpi,
@@ -502,11 +511,10 @@ fn apply_headroom_on_main(
             .map(|(p, s)| (p.x, p.y, s.width, s.height));
         if let Some((ax, ay, aw, ah)) = actual_rect {
             #[cfg(target_os = "linux")]
-            if !linux_readback_is_applied(aw, ah, new_w, new_h) {
-                // Resize still in flight (asynchronous WM): trust the request, never shrink insets from stale data.
-                target_phys
-            } else
-            if aw == new_w && ah == new_h {
+            let stale_readback = !linux_readback_is_applied(aw, ah, new_w, new_h, win_w, win_h);
+            #[cfg(not(target_os = "linux"))]
+            let stale_readback = false;
+            if stale_readback || (aw == new_w && ah == new_h) {
                 target_phys
             } else {
                 let extra_w = (aw as i32 - base_w).max(0);
@@ -865,13 +873,17 @@ mod tests {
     #[test]
     fn linux_readback_smaller_than_request_is_stale() {
         use super::linux_readback_is_applied;
-        // Exactly what was requested: applied.
-        assert!(linux_readback_is_applied(280, 380, 280, 380));
+        // Exactly what was requested (grew 220 -> 380): applied.
+        assert!(linux_readback_is_applied(280, 380, 280, 380, 280, 220));
         // WM enforced a larger minimum size: applied (and reconciled by the caller).
-        assert!(linux_readback_is_applied(300, 380, 280, 380));
-        // Stale pre-resize geometry (still the old 220px-tall window): NOT applied.
-        assert!(!linux_readback_is_applied(280, 220, 280, 380));
-        assert!(!linux_readback_is_applied(210, 380, 280, 380));
+        assert!(linux_readback_is_applied(300, 380, 280, 380, 280, 220));
+        // Stale pre-resize geometry when growing (still the old 220px-tall window): NOT applied.
+        assert!(!linux_readback_is_applied(280, 220, 280, 380, 280, 220));
+        assert!(!linux_readback_is_applied(210, 380, 280, 380, 210, 220));
+        // Stale pre-resize geometry when shrinking (380 -> 290, WM still reports old 380): NOT applied.
+        assert!(!linux_readback_is_applied(280, 380, 280, 290, 280, 380));
+        // Shrink applied cleanly (380 -> 290, WM reports 290): applied.
+        assert!(linux_readback_is_applied(280, 290, 280, 290, 280, 380));
     }
 
     use super::{
