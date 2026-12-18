@@ -248,7 +248,7 @@ const SYSTEM_ACCORDION_SECTIONS: readonly SystemAccordionSectionId[] = [
 ];
 
 const BREED_COLLAPSED_STORAGE_KEY = 'kurocat_breed_collapsed';
-const BUILTIN_BREEDS_COLLAPSED_STORAGE_KEY = 'kurocat_builtin_breeds_collapsed';
+const LEGACY_BUILTIN_BREEDS_COLLAPSED_STORAGE_KEY = 'kurocat_builtin_breeds_collapsed';
 const INTERACT_COLLAPSED_STORAGE_KEY = 'kurocat_interact_collapsed_v6';
 
 const DEFAULT_INTERACT_COLLAPSED: Record<InteractSectionId, boolean> = {
@@ -284,17 +284,9 @@ function saveBreedCollapsed(collapsed: boolean): void {
   }
 }
 
-function loadBuiltinBreedsCollapsed(): boolean {
+function purgeLegacyBuiltinBreedsCollapsed(): void {
   try {
-    return window.localStorage.getItem(BUILTIN_BREEDS_COLLAPSED_STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function saveBuiltinBreedsCollapsed(collapsed: boolean): void {
-  try {
-    window.localStorage.setItem(BUILTIN_BREEDS_COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+    window.localStorage.removeItem(LEGACY_BUILTIN_BREEDS_COLLAPSED_STORAGE_KEY);
   } catch {
     // ignore storage errors
   }
@@ -522,7 +514,7 @@ let activeTab: MenuTabId = loadLastMenuTab();
 const menuTabScrollMap: Partial<Record<MenuTabId, number>> = loadMenuTabScrollMap();
 let userTabClickEpoch = 0;
 let breedCollapsed = loadBreedCollapsed();
-let builtinBreedsCollapsed = loadBuiltinBreedsCollapsed();
+purgeLegacyBuiltinBreedsCollapsed();
 let interactCollapsed: Record<InteractSectionId, boolean> = loadInteractCollapsed();
 let shouldScrollActiveBreed = (menuTabScrollMap.appearance ?? 0) <= 0;
 let settingsPatchSeq = 0;
@@ -637,9 +629,7 @@ const breedCardEl = document.getElementById('breed-card') as HTMLElement | null;
 const btnBreedCollapseEl = document.getElementById('btn-breed-collapse') as HTMLButtonElement | null;
 const breedActivePreviewEl = document.getElementById('breed-active-preview') as HTMLSpanElement | null;
 const builtinBreedsWrapEl = document.getElementById('builtin-breeds-wrap') as HTMLDivElement | null;
-const btnBuiltinBreedsCollapseEl = document.getElementById('btn-builtin-breeds-collapse') as HTMLButtonElement | null;
 const builtinBreedsCountEl = document.getElementById('builtin-breeds-count') as HTMLSpanElement | null;
-const builtinBreedsSummaryEl = document.getElementById('builtin-breeds-summary') as HTMLSpanElement | null;
 const breedPillsEl = document.getElementById('breed-pills') as HTMLDivElement;
 const breedCountEl = document.getElementById('breed-count') as HTMLSpanElement | null;
 const scaleSliderEl = document.getElementById('scale-slider') as HTMLInputElement;
@@ -1337,10 +1327,8 @@ function renderBreedPills(): void {
     btnBreedCollapseEl.setAttribute('aria-expanded', breedCollapsed ? 'false' : 'true');
   }
   if (builtinBreedsWrapEl) {
-    builtinBreedsWrapEl.classList.toggle('is-collapsed', builtinBreedsCollapsed);
-  }
-  if (btnBuiltinBreedsCollapseEl) {
-    btnBuiltinBreedsCollapseEl.setAttribute('aria-expanded', builtinBreedsCollapsed ? 'false' : 'true');
+    // Nested built-in collapse was removed in v5.2.6; always keep built-in breeds visible when card is expanded.
+    builtinBreedsWrapEl.classList.remove('is-collapsed');
   }
   if (builtinBreedsCountEl) {
     builtinBreedsCountEl.textContent = String(visibleCats.length);
@@ -1350,12 +1338,6 @@ function renderBreedPills(): void {
   if (breedActivePreviewEl) {
     breedActivePreviewEl.textContent = activeCat ? formatBreedPillLabel(activeCat) : '';
     breedActivePreviewEl.classList.toggle('hidden', !breedCollapsed || !activeCat);
-  }
-  if (builtinBreedsSummaryEl) {
-    const activeBuiltinCat = visibleCats.find((c) => c.id === settings.catBreed);
-    const showBuiltinSummary = builtinBreedsCollapsed && Boolean(activeBuiltinCat);
-    builtinBreedsSummaryEl.textContent = showBuiltinSummary ? formatBreedPillLabel(activeBuiltinCat!) : '';
-    builtinBreedsSummaryEl.classList.toggle('hidden', !showBuiltinSummary);
   }
 
   breedPillsEl.innerHTML = '';
@@ -1404,7 +1386,7 @@ function renderBreedPills(): void {
     breedPillsEl.appendChild(btn);
   }
 
-  if (!breedCollapsed && !builtinBreedsCollapsed && shouldScrollActiveBreed && activeBtn) {
+  if (!breedCollapsed && shouldScrollActiveBreed && activeBtn) {
     shouldScrollActiveBreed = false;
     if (!builtinBreedsWrapEl?.classList.contains('hidden') && (menuTabScrollMap.appearance ?? 0) <= 0) {
       requestAnimationFrame(() => {
@@ -4518,19 +4500,6 @@ async function bootstrap(): Promise<void> {
         interactCollapsed.display = true;
         saveInteractCollapsed(interactCollapsed);
         syncInteractCollapseUI();
-        shouldScrollActiveBreed = true;
-      }
-      renderBreedPills();
-    });
-  }
-
-  if (btnBuiltinBreedsCollapseEl) {
-    btnBuiltinBreedsCollapseEl.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (e.detail > 0) btnBuiltinBreedsCollapseEl.blur();
-      builtinBreedsCollapsed = !builtinBreedsCollapsed;
-      saveBuiltinBreedsCollapsed(builtinBreedsCollapsed);
-      if (!builtinBreedsCollapsed) {
         shouldScrollActiveBreed = true;
       }
       renderBreedPills();

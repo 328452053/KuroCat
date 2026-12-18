@@ -21,9 +21,22 @@ import {
   registerCoopFishSpriteUrlProvider,
   type CoopFishDesignMeta,
 } from './coopFishMeta';
+import {
+  resolveCoopExclusiveUpgrade,
+  resolveDualFishingVictoryCatch,
+  rollDualFishingBite,
+  type CoopCatchRollContext,
+} from './coopFishingLoot';
 
-export { buildWearableTwinShellCrown3D, ensureStudioCoopSprites, COOP_FISH_DESIGN_META };
-export type { CoopFishDesignMeta };
+export {
+  buildWearableTwinShellCrown3D,
+  ensureStudioCoopSprites,
+  COOP_FISH_DESIGN_META,
+  resolveCoopExclusiveUpgrade,
+  resolveDualFishingVictoryCatch,
+  rollDualFishingBite,
+};
+export type { CoopFishDesignMeta, CoopCatchRollContext };
 
 const TAU = Math.PI * 2;
 
@@ -38,69 +51,6 @@ export interface CoopCatch3DInstance {
     moveAmt?: number,
     moveDir?: number,
   ): void;
-}
-
-export interface CoopCatchRollContext {
-  mode: 'y_dual' | 'split_assist';
-  sceneId: FishingSceneId;
-  isRare: boolean;
-  syncRatio?: number;
-  syncTotalSec?: number;
-  rescueCount?: number;
-  assistMashCount?: number;
-  assistPeakPower?: number;
-}
-
-/**
- * Evaluates live co-op gameplay telemetry to reward players with a thematic Co-op Exclusive Fish
- * when conditions are met during a dual-cat catch!
- */
-export function resolveCoopExclusiveUpgrade(
-  baseId: CoopFishingCatchId | string,
-  ctx: CoopCatchRollContext,
-): CoopFishingCatchId | null {
-  if (ctx.mode === 'y_dual') {
-    const syncRatio = ctx.syncRatio ?? 0;
-    const syncSec = ctx.syncTotalSec ?? 0;
-    const rescues = ctx.rescueCount ?? 0;
-    if (ctx.isRare && ((rescues > 0 && syncRatio >= 0.45) || syncRatio >= 0.85)) {
-      return 'twin_bond_crown';
-    }
-    if (ctx.isRare && syncRatio >= 0.68) {
-      return 'twin_seadragon';
-    }
-    if (rescues > 0) {
-      return 'duplex_hermit_crab';
-    }
-    if (syncSec >= 2.8) {
-      return 'twin_electric_eel';
-    }
-    if (syncSec >= 0.8) {
-      return 'kissing_gourami';
-    }
-    if (ctx.sceneId === 'lotus' || ctx.sceneId === 'ice') {
-      return 'twin_jellyfish';
-    }
-    return 'yin_yang_koi';
-  }
-
-  // Split-Assist mode triggers
-  const mashes = ctx.assistMashCount ?? 0;
-  const peak = ctx.assistPeakPower ?? 0;
-  if (ctx.isRare && (mashes >= 15 || peak >= 0.92)) {
-    return Math.random() < 0.25 ? 'twin_bond_crown' : 'starlight_whale';
-  }
-  if (mashes >= 10) {
-    return 'sunfish';
-  }
-  if (!ctx.isRare && Math.random() < 0.35) {
-    return 'sushi_boat';
-  }
-  if (ctx.sceneId === 'lotus' || ctx.sceneId === 'ice') {
-    return 'twin_jellyfish';
-  }
-  void baseId;
-  return 'yin_yang_koi';
 }
 
 

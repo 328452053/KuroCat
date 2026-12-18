@@ -4499,18 +4499,6 @@ html.win7-ulw-mode .inline-wardrobe-strip {
   gap: 5px;
 }
 
-.inline-builtin-breeds-wrap.is-collapsed {
-  gap: 0;
-}
-
-.inline-builtin-breeds-wrap.is-collapsed .inline-sub-chevron {
-  transform: rotate(-90deg);
-}
-
-.inline-builtin-breeds-wrap.is-collapsed .breed-chips {
-  display: none !important;
-}
-
 .inline-imported-skins-wrap {
   margin-top: 0;
   padding-top: 0;
@@ -4518,18 +4506,6 @@ html.win7-ulw-mode .inline-wardrobe-strip {
   display: flex;
   flex-direction: column;
   gap: 5px;
-}
-
-.inline-imported-skins-wrap.is-collapsed {
-  gap: 0;
-}
-
-.inline-imported-skins-wrap.is-collapsed .inline-sub-chevron {
-  transform: rotate(-90deg);
-}
-
-.inline-imported-skins-wrap.is-collapsed .inline-imported-chips {
-  display: none !important;
 }
 
 #breed-card.is-collapsed .inline-import-drawer,
