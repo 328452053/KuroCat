@@ -117,6 +117,8 @@ interface ObsFishingCrownSnapshot {
   wearCrown?: boolean;
   diamondCrownUnlocked?: boolean;
   wearDiamondCrown?: boolean;
+  twinCrownUnlocked?: boolean;
+  wearTwinCrown?: boolean;
 }
 
 type InputEvent =
@@ -846,7 +848,10 @@ const NIGHT_LAMP_DISMISSED_UNTIL_KEY = 'kurocat_night_lamp_dismissed_until_v1';
 let obsFishingSnapshot: ObsFishingCrownSnapshot | null = null;
 let lastObsNightLampLit: boolean | null = null;
 
-function getObsCrownState(): { visible: boolean; tier: 'gold' | 'diamond' } {
+function getObsCrownState(): { visible: boolean; tier: 'gold' | 'diamond' | 'twin' } {
+  if (obsFishingSnapshot?.twinCrownUnlocked && obsFishingSnapshot?.wearTwinCrown) {
+    return { visible: true, tier: 'twin' };
+  }
   if (obsFishingSnapshot?.diamondCrownUnlocked && obsFishingSnapshot?.wearDiamondCrown) {
     return { visible: true, tier: 'diamond' };
   }
