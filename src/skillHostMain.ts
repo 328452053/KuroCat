@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   normalizeSkillBubbleAccent,
+  SKILL_COOP_LOOPBACK_CHANNEL,
   SKILL_HUD_CHANNEL_NAME,
   type SkillHudBroadcastMessage,
 } from './overheadStack';
@@ -21,12 +22,22 @@ import {
 const skillHudChannel: BroadcastChannel | null =
   typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SKILL_HUD_CHANNEL_NAME) : null;
 
+const coopLoopbackChannel: BroadcastChannel | null =
+  typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SKILL_COOP_LOOPBACK_CHANNEL) : null;
+
 function broadcastSkillHud(msg: SkillHudBroadcastMessage): void {
   try {
     skillHudChannel?.postMessage(msg);
   } catch {
     // ignore closed channel
   }
+}
+
+interface SkillWindowSpec {
+  width?: number;
+  height?: number;
+  resizable?: boolean;
+  mode?: 'panel' | 'interactive' | string;
 }
 
 interface SkillPackage {
@@ -42,6 +53,7 @@ interface SkillPackage {
     name?: Record<string, string>;
     permissions?: string[];
     sourceUrl?: string;
+    window?: SkillWindowSpec;
   };
   bundleHtml: string;
 }
@@ -58,6 +70,27 @@ interface HostBridgeRequest {
   reqId?: number;
   method?: string;
   params?: Record<string, unknown>;
+}
+
+interface SkillVisitRoomSnapshot {
+  roomId: string;
+  role: 'host' | 'guest';
+  peer: {
+    uid: string;
+    nick: string;
+    breed: string;
+  };
+  freeChatUnlocked: boolean;
+  anonymous: boolean;
+  loopback?: boolean;
+}
+
+interface LoopbackPacket {
+  kind: 'plugin' | 'mode-sync' | 'ping';
+  fromRole: 'host' | 'guest';
+  skillId: string;
+  packet?: Record<string, unknown>;
+  freeChatUnlocked?: boolean;
 }
 
 const STRICT_OFFLINE_CSP =
@@ -91,17 +124,68 @@ const ALLOWED_PET_SFX = new Set([
   'click',
 ]);
 
+const ALLOWED_OVERLAY_STYLES = new Set(['laser', 'feather', 'butterfly', 'yarn', 'fish']);
+const ALLOWED_VFX_KINDS = new Set([
+  'spark',
+  'sweat',
+  'exclamation',
+  'question',
+  'dust',
+  'bonk',
+  'heart',
+  'star',
+]);
+const ALLOWED_MOTION_PRESETS = new Set([
+  'watch',
+  'stalk',
+  'creep',
+  'pounce',
+  'chase',
+  'skid',
+  'bonk',
+  'catch',
+  'celebrate',
+  'idle',
+]);
+
+const MAX_PLUGIN_PAYLOAD_BYTES = 4096;
+const PLUGIN_RATE_PER_SEC = 20;
+const PLUGIN_RATE_BURST = 40;
+
 let lastPetReactAt = 0;
 let lastPetSfxAt = 0;
+let lastVfxAt = 0;
+let pluginTokens = PLUGIN_RATE_BURST;
+let pluginTokenLastMs = performance.now();
 
 const frameEl = document.getElementById('skill-frame') as HTMLIFrameElement;
 const errorEl = document.getElementById('skill-error') as HTMLDivElement;
 const errorMsgEl = document.getElementById('skill-error-msg') as HTMLParagraphElement;
+const devBadgeEl = document.getElementById('sdb-badge') as HTMLSpanElement | null;
+const devLabelEl = document.getElementById('sdb-label') as HTMLSpanElement | null;
+const devReloadBtn = document.getElementById('sdb-reload') as HTMLButtonElement | null;
+const devDualCoopBtn = document.getElementById('sdb-dual-coop') as HTMLButtonElement | null;
+const devLoopbackModeBtn = document.getElementById('sdb-loopback-mode') as HTMLButtonElement | null;
+const interactiveTitleEl = document.getElementById('sib-title') as HTMLSpanElement | null;
+const interactiveReloadBtn = document.getElementById('sib-reload') as HTMLButtonElement | null;
+const interactiveStopBtn = document.getElementById('sib-stop') as HTMLButtonElement | null;
+
+const urlParams = new URLSearchParams(window.location.search);
+const loopbackRoleParam = urlParams.get('loopbackRole');
+const loopbackRole: 'host' | 'guest' | null =
+  loopbackRoleParam === 'host' || loopbackRoleParam === 'guest' ? loopbackRoleParam : null;
+const currentWindowLabel = loopbackRole === 'guest' ? 'skill-host-peer' : 'skill-host';
 
 let activeSkillId = '';
 let activePermissions = new Set<string>();
 let activeNonce = '';
 let activePkg: SkillPackage | null = null;
+let activeInteractiveMode = false;
+let stageAcquired = false;
+let overlayPropActive = false;
+let coopSessionActive = false;
+let loopbackFreeChatUnlocked = false;
+let liveVisitRoom: SkillVisitRoomSnapshot | null = null;
 let resolvedLocale = 'zh-CN';
 let currentPetMeta = {
   breed: 'black',
@@ -120,7 +204,103 @@ function generateNonce(): string {
   return out;
 }
 
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function finiteOr(raw: unknown, fallback: number): number {
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
+}
+
+function getLocalizedSkillName(pkg: SkillPackage | null): string {
+  if (!pkg) return 'KuroCat Skill';
+  const nameMap = pkg.manifest?.name;
+  if (nameMap && typeof nameMap === 'object') {
+    return (
+      nameMap[resolvedLocale] ||
+      nameMap['zh-CN'] ||
+      nameMap['en'] ||
+      Object.values(nameMap)[0] ||
+      pkg.id
+    );
+  }
+  return pkg.id;
+}
+
+function isSafeStrangerToken(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return true;
+  if (s.length > 32) return false;
+  if (s.includes('://') || s.includes('http') || s.includes('www.') || s.includes('@')) {
+    return false;
+  }
+  let digitCount = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const code = ch.charCodeAt(0);
+    const isAlphaNum =
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122);
+    if (code >= 48 && code <= 57) digitCount++;
+    if (!isAlphaNum && ch !== '_' && ch !== '-' && ch !== ':' && ch !== '.') {
+      return false;
+    }
+  }
+  return digitCount < 6;
+}
+
+function strangerPayloadContainsFreeText(val: unknown, depth = 0): boolean {
+  if (depth > 8) return true;
+  if (typeof val === 'string') {
+    return !isSafeStrangerToken(val);
+  }
+  if (Array.isArray(val)) {
+    if (val.length > 256) return true;
+    return val.some((item) => strangerPayloadContainsFreeText(item, depth + 1));
+  }
+  if (val && typeof val === 'object') {
+    const entries = Object.entries(val as Record<string, unknown>);
+    if (entries.length > 64) return true;
+    for (const [k, v] of entries) {
+      if (!isSafeStrangerToken(k)) return true;
+      if (strangerPayloadContainsFreeText(v, depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+function consumePluginToken(): boolean {
+  const now = performance.now();
+  const dtSec = Math.max(0, (now - pluginTokenLastMs) / 1000);
+  pluginTokenLastMs = now;
+  pluginTokens = Math.min(PLUGIN_RATE_BURST, pluginTokens + dtSec * PLUGIN_RATE_PER_SEC);
+  if (pluginTokens < 1) {
+    return false;
+  }
+  pluginTokens -= 1;
+  return true;
+}
+
+function getEffectiveRoom(): SkillVisitRoomSnapshot | null {
+  if (loopbackRole) {
+    return {
+      roomId: `loopback-${activeSkillId || 'dev'}`,
+      role: loopbackRole,
+      peer:
+        loopbackRole === 'host'
+          ? { uid: 'DEV-GUEST', nick: '橘猫测试号 (Guest)', breed: 'orange-tabby' }
+          : { uid: 'DEV-HOST', nick: '小黑猫房主 (Host)', breed: 'black' },
+      freeChatUnlocked: loopbackFreeChatUnlocked,
+      anonymous: !loopbackFreeChatUnlocked,
+      loopback: true,
+    };
+  }
+  return liveVisitRoom;
+}
+
 function showError(message: string): void {
+  document.body.classList.remove('is-interactive');
   frameEl.style.display = 'none';
   errorEl.classList.add('visible');
   errorMsgEl.textContent = message;
@@ -129,6 +309,94 @@ function showError(message: string): void {
 function clearError(): void {
   errorEl.classList.remove('visible');
   frameEl.style.display = 'block';
+}
+
+function updateHostChrome(): void {
+  const isDev = activeSkillId.startsWith('dev:');
+  const hasCoop = activePermissions.has('visit.coop');
+  const title = getLocalizedSkillName(activePkg);
+
+  document.body.classList.toggle('is-interactive', activeInteractiveMode);
+  document.body.classList.toggle('show-dev-bar', isDev || Boolean(loopbackRole));
+
+  if (interactiveTitleEl) {
+    interactiveTitleEl.textContent = isDev ? `[DEV] ${title}` : title;
+  }
+  if (interactiveReloadBtn) {
+    interactiveReloadBtn.style.display = isDev ? 'inline-block' : 'none';
+  }
+  if (devBadgeEl) {
+    devBadgeEl.textContent = loopbackRole
+      ? loopbackRole === 'host'
+        ? 'LOOPBACK · HOST'
+        : 'LOOPBACK · GUEST'
+      : 'DEV';
+  }
+  if (devLabelEl) {
+    devLabelEl.textContent = `${title} (${activeSkillId})`;
+  }
+  if (devReloadBtn) {
+    devReloadBtn.style.display = isDev ? 'inline-block' : 'none';
+  }
+  if (devDualCoopBtn) {
+    devDualCoopBtn.style.display = !loopbackRole && hasCoop ? 'inline-block' : 'none';
+  }
+  if (devLoopbackModeBtn) {
+    devLoopbackModeBtn.style.display = loopbackRole ? 'inline-block' : 'none';
+    devLoopbackModeBtn.textContent = loopbackFreeChatUnlocked
+      ? '好友模式 (自由通信)'
+      : '陌生人模式 (防私聊校验)';
+    devLoopbackModeBtn.classList.toggle('active', loopbackFreeChatUnlocked);
+  }
+}
+
+function releaseActiveRuntimeResources(reason = 'closed'): void {
+  if (stageAcquired && activeSkillId) {
+    stageAcquired = false;
+    broadcastSkillHud({
+      type: 'stage-release',
+      skillId: activeSkillId,
+      payload: { reason },
+    });
+  }
+  if (activePermissions.has('pet.pose') && activeSkillId) {
+    broadcastSkillHud({
+      type: 'pose-clear',
+      skillId: activeSkillId,
+      payload: { reason },
+    });
+  }
+  if (overlayPropActive) {
+    overlayPropActive = false;
+    void invoke('skill_overlay_clear_prop').catch(() => {});
+  }
+  if (coopSessionActive && activeSkillId) {
+    coopSessionActive = false;
+    sendPluginPacket({ t: 'v_plugin_exit', pluginId: activeSkillId, reason });
+  }
+}
+
+async function stopInteractiveSkill(reason = 'escape'): Promise<void> {
+  releaseActiveRuntimeResources(reason);
+  await invoke('skills_close_window', { label: currentWindowLabel }).catch(() => {});
+}
+
+function sendPluginPacket(packet: Record<string, unknown>): void {
+  if (!activeSkillId) return;
+  if (loopbackRole) {
+    coopLoopbackChannel?.postMessage({
+      kind: 'plugin',
+      fromRole: loopbackRole,
+      skillId: activeSkillId,
+      packet,
+    } satisfies LoopbackPacket);
+    return;
+  }
+  broadcastSkillHud({
+    type: 'visit-plugin-send',
+    skillId: activeSkillId,
+    payload: packet,
+  });
 }
 
 function buildInjectedBridgeScript(nonce: string): string {
@@ -151,6 +419,17 @@ function buildInjectedBridgeScript(nonce: string): string {
       }, '*');
     });
   }
+  function addListener(event, fn) {
+    if (typeof fn !== 'function') return function () {};
+    if (!listeners[event]) listeners[event] = [];
+    listeners[event].push(fn);
+    return function () {
+      var arr = listeners[event];
+      if (!arr) return;
+      var idx = arr.indexOf(fn);
+      if (idx >= 0) arr.splice(idx, 1);
+    };
+  }
   window.addEventListener('message', function (ev) {
     var msg = ev.data;
     if (!msg || !msg.__kuroSkillHost || msg.nonce !== NONCE) return;
@@ -170,19 +449,9 @@ function buildInjectedBridgeScript(nonce: string): string {
     }
   });
   window.KuroSkill = Object.freeze({
-    apiVersion: 2,
+    apiVersion: 3,
     ready: function () { return callHost('ready'); },
-    on: function (event, fn) {
-      if (typeof fn !== 'function') return function () {};
-      if (!listeners[event]) listeners[event] = [];
-      listeners[event].push(fn);
-      return function () {
-        var arr = listeners[event];
-        if (!arr) return;
-        var idx = arr.indexOf(fn);
-        if (idx >= 0) arr.splice(idx, 1);
-      };
-    },
+    on: addListener,
     activity: Object.freeze({
       getDay: function (date) { return callHost('activity.getDay', { date: date || null }); },
       getHistory: function (days) { return callHost('activity.getHistory', { days: days || 90 }); },
@@ -197,7 +466,34 @@ function buildInjectedBridgeScript(nonce: string): string {
       getMemory: function () { return callHost('pet.getMemory'); },
       captureSnapshot: function (opts) { return callHost('pet.captureSnapshot', opts || {}); },
       react: function (action, opts) { return callHost('pet.react', Object.assign({ action: action }, opts || {})); },
-      playSfx: function (sound) { return callHost('pet.playSfx', { sound: sound }); }
+      playSfx: function (sound) { return callHost('pet.playSfx', { sound: sound }); },
+      setLookAt: function (nx, ny) { return callHost('pet.setLookAt', { nx: nx, ny: ny }); },
+      setFacing: function (dir) { return callHost('pet.setFacing', { dir: dir }); },
+      setPose: function (channels) { return callHost('pet.setPose', { channels: channels || {} }); },
+      playMotion: function (preset, opts) { return callHost('pet.playMotion', Object.assign({ preset: preset }, opts || {})); },
+      clearPose: function () { return callHost('pet.clearPose'); },
+      on: function (event, fn) { return addListener(event, fn); }
+    }),
+    stage: Object.freeze({
+      acquire: function (opts) { return callHost('stage.acquire', opts || {}); },
+      release: function () { return callHost('stage.release'); },
+      getScreenState: function () { return callHost('stage.getScreenState'); },
+      moveTo: function (x, y) { return callHost('stage.moveTo', { x: x, y: y }); }
+    }),
+    overlay: Object.freeze({
+      setCursorProp: function (opts) { return callHost('overlay.setCursorProp', opts || {}); },
+      clearCursorProp: function () { return callHost('overlay.clearCursorProp'); },
+      spawnVfx: function (opts) { return callHost('overlay.spawnVfx', opts || {}); }
+    }),
+    visit: Object.freeze({
+      getRoom: function () { return callHost('visit.getRoom'); },
+      invite: function (meta) { return callHost('visit.invite', { meta: meta || {} }); },
+      acceptInvite: function () { return callHost('visit.acceptInvite'); },
+      declineInvite: function () { return callHost('visit.declineInvite'); },
+      cancelInvite: function () { return callHost('visit.cancelInvite'); },
+      send: function (payload) { return callHost('visit.send', { payload: payload }); },
+      exit: function (reason) { return callHost('visit.exit', { reason: reason || 'exit' }); },
+      on: function (event, fn) { return addListener('visit:' + event, fn); }
     }),
     system: Object.freeze({
       getStatus: function () { return callHost('system.getStatus'); }
@@ -223,7 +519,8 @@ function buildInjectedBridgeScript(nonce: string): string {
       copyPng: function (dataUrl) { return callHost('image.copyPng', { dataUrl: dataUrl }); }
     }),
     window: Object.freeze({
-      openSource: function () { return callHost('window.openSource'); }
+      openSource: function () { return callHost('window.openSource'); },
+      close: function () { return callHost('window.close'); }
     }),
     dock: Object.freeze({
       supportsCountdown: true,
@@ -269,6 +566,57 @@ function postToSkill(payload: Record<string, unknown>): void {
   );
 }
 
+function sanitizePoseChannels(raw: unknown): Record<string, number | boolean> {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const out: Record<string, number | boolean> = {};
+  const clampMap: Record<string, [number, number]> = {
+    weight: [0, 1],
+    bendX: [-0.6, 0.6],
+    bendZ: [-0.6, 0.6],
+    squash: [-0.45, 0.45],
+    bellySwell: [-0.3, 0.4],
+    torsoStretchY: [-0.42, 0.52],
+    torsoRumpLift: [-0.2, 0.72],
+    torsoSlim: [-0.2, 0.3],
+    rumpWiggleX: [-0.45, 0.45],
+    rootOffsetX: [-0.45, 0.45],
+    rootOffsetY: [-0.42, 0.65],
+    rootScale: [0.85, 1.18],
+    rootPitch: [-1.1, 1.25],
+    rootYaw: [-1.2, 1.2],
+    rootRoll: [-0.7, 0.7],
+    headPitch: [-1.15, 0.9],
+    airplaneEars: [0, 1],
+    earPerk: [-0.35, 0.45],
+    tailX: [-0.75, 0.75],
+    tailY: [-0.55, 0.75],
+    tailZ: [-0.6, 0.6],
+    tailUpright: [0, 1],
+    tailMirror: [0, 1],
+    forearmFlat: [0, 1],
+    pawLX: [-0.7, 0.5],
+    pawLY: [-0.2, 0.85],
+    pawLZ: [0.1, 0.95],
+    pawRX: [-0.5, 0.7],
+    pawRY: [-0.2, 0.85],
+    pawRZ: [0.1, 0.95],
+    hindLiftL: [0, 0.45],
+    hindLiftR: [0, 0.45],
+    hindStrideL: [-0.35, 0.35],
+    hindStrideR: [-0.35, 0.35],
+    catchHappy: [0, 1],
+  };
+  for (const [k, [lo, hi]] of Object.entries(clampMap)) {
+    if (typeof src[k] === 'number' && Number.isFinite(src[k])) {
+      out[k] = clamp(src[k] as number, lo, hi);
+    }
+  }
+  if (typeof src.pawActive === 'boolean') {
+    out.pawActive = src.pawActive;
+  }
+  return out;
+}
+
 async function refreshPetMeta(): Promise<void> {
   try {
     const [settings, loc] = await Promise.all([
@@ -295,8 +643,14 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
   switch (method) {
     case 'ready':
       await refreshPetMeta();
+      if (activePermissions.has('visit.coop') && !loopbackRole && activeSkillId) {
+        broadcastSkillHud({ type: 'visit-state-req', skillId: activeSkillId });
+      }
       return {
+        apiVersion: 3,
         locale: resolvedLocale,
+        mode: activeInteractiveMode ? 'interactive' : 'panel',
+        loopbackRole,
         skill: activePkg
           ? {
               id: activePkg.id,
@@ -306,6 +660,7 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
             }
           : null,
         petMeta: currentPetMeta,
+        room: activePermissions.has('visit.coop') ? getEffectiveRoom() : null,
       };
 
     case 'pet.getMeta':
@@ -367,6 +722,290 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
       const width = typeof params.width === 'number' ? params.width : 960;
       const height = typeof params.height === 'number' ? params.height : 640;
       return invoke<CatSnapshotReply>('skill_request_cat_snapshot', { pose, width, height });
+    }
+
+    case 'stage.acquire': {
+      requirePerm('pet.stage');
+      if (!activeSkillId) throw new Error('No active skill');
+      stageAcquired = true;
+      const restoreOnRelease = params.restoreOnRelease !== false;
+      const hidePeripherals = Boolean(params.hidePeripherals);
+      broadcastSkillHud({
+        type: 'stage-acquire',
+        skillId: activeSkillId,
+        payload: {
+          title: getLocalizedSkillName(activePkg),
+          restoreOnRelease,
+          hidePeripherals,
+        },
+      });
+      return { ok: true };
+    }
+
+    case 'stage.release': {
+      requirePerm('pet.stage');
+      if (!activeSkillId) return { ok: true };
+      stageAcquired = false;
+      broadcastSkillHud({
+        type: 'stage-release',
+        skillId: activeSkillId,
+        payload: { reason: 'skill_release' },
+      });
+      if (activePermissions.has('pet.pose')) {
+        broadcastSkillHud({
+          type: 'pose-clear',
+          skillId: activeSkillId,
+          payload: { reason: 'stage_release' },
+        });
+      }
+      if (overlayPropActive) {
+        overlayPropActive = false;
+        await invoke('skill_overlay_clear_prop').catch(() => {});
+      }
+      return { ok: true };
+    }
+
+    case 'stage.getScreenState': {
+      requirePerm('pet.stage');
+      return invoke('skill_stage_get_screen_state');
+    }
+
+    case 'stage.moveTo': {
+      requirePerm('pet.stage');
+      if (!stageAcquired) {
+        throw new Error('Stage not acquired. Call KuroSkill.stage.acquire() first.');
+      }
+      const x = Math.round(finiteOr(params.x, 0));
+      const y = Math.round(finiteOr(params.y, 0));
+      await invoke('skill_stage_move_window', { x, y });
+      return { ok: true };
+    }
+
+    case 'pet.setLookAt': {
+      requirePerm('pet.pose');
+      if (!activeSkillId) throw new Error('No active skill');
+      const nx = clamp(finiteOr(params.nx, 0), -1, 1);
+      const ny = clamp(finiteOr(params.ny, 0), -1, 1);
+      broadcastSkillHud({
+        type: 'pose-lookat',
+        skillId: activeSkillId,
+        payload: { nx, ny },
+      });
+      return { ok: true };
+    }
+
+    case 'pet.setFacing': {
+      requirePerm('pet.pose');
+      if (!activeSkillId) throw new Error('No active skill');
+      const dir = finiteOr(params.dir, 1) < 0 ? -1 : 1;
+      broadcastSkillHud({
+        type: 'pose-facing',
+        skillId: activeSkillId,
+        payload: { dir },
+      });
+      return { ok: true };
+    }
+
+    case 'pet.setPose': {
+      requirePerm('pet.pose');
+      if (!activeSkillId) throw new Error('No active skill');
+      const channels = sanitizePoseChannels(params.channels);
+      broadcastSkillHud({
+        type: 'pose-set',
+        skillId: activeSkillId,
+        payload: { channels },
+      });
+      return { ok: true };
+    }
+
+    case 'pet.playMotion': {
+      requirePerm('pet.pose');
+      if (!activeSkillId) throw new Error('No active skill');
+      const preset = typeof params.preset === 'string' ? params.preset.trim().toLowerCase() : 'watch';
+      if (!ALLOWED_MOTION_PRESETS.has(preset)) {
+        throw new Error(`Unsupported motion preset: ${preset}`);
+      }
+      const facing = finiteOr(params.facing, 1) < 0 ? -1 : 1;
+      const progress = clamp(finiteOr(params.progress, 0.5), 0, 1);
+      const velX = clamp(finiteOr(params.velX, 0), -1, 1);
+      const velY = clamp(finiteOr(params.velY, 0), -1, 1);
+      const gazeX = clamp(finiteOr(params.gazeX, 0), -1, 1);
+      const gazeYUp = clamp(finiteOr(params.gazeYUp, 0), -1, 1);
+      const intensity = clamp(finiteOr(params.intensity, 1), 0.1, 1.5);
+      broadcastSkillHud({
+        type: 'pose-motion',
+        skillId: activeSkillId,
+        payload: { preset, facing, progress, velX, velY, gazeX, gazeYUp, intensity },
+      });
+      return { ok: true };
+    }
+
+    case 'pet.clearPose': {
+      requirePerm('pet.pose');
+      if (!activeSkillId) return { ok: true };
+      broadcastSkillHud({
+        type: 'pose-clear',
+        skillId: activeSkillId,
+        payload: { reason: 'manual' },
+      });
+      return { ok: true };
+    }
+
+    case 'overlay.setCursorProp': {
+      requirePerm('pet.overlay');
+      const style = typeof params.style === 'string' ? params.style.trim().toLowerCase() : 'laser';
+      if (!ALLOWED_OVERLAY_STYLES.has(style)) {
+        throw new Error(`Unsupported cursor prop style: ${style}`);
+      }
+      const rawColor = typeof params.color === 'string' ? params.color.trim() : '#ff2e63';
+      const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#ff2e63';
+      const size = Math.round(clamp(finiteOr(params.size, 26), 10, 96));
+      await invoke('skill_overlay_set_prop', { style, color, size });
+      overlayPropActive = true;
+      return { ok: true };
+    }
+
+    case 'overlay.clearCursorProp': {
+      requirePerm('pet.overlay');
+      overlayPropActive = false;
+      await invoke('skill_overlay_clear_prop');
+      return { ok: true };
+    }
+
+    case 'overlay.spawnVfx': {
+      requirePerm('pet.overlay');
+      if (!activeSkillId) throw new Error('No active skill');
+      const now = performance.now();
+      if (now - lastVfxAt < 80) {
+        return { ok: false, throttled: true };
+      }
+      lastVfxAt = now;
+      const kind = typeof params.kind === 'string' ? params.kind.trim().toLowerCase() : 'spark';
+      if (!ALLOWED_VFX_KINDS.has(kind)) {
+        throw new Error(`Unsupported VFX kind: ${kind}`);
+      }
+      const x = clamp(finiteOr(params.x, 0.5), 0.05, 0.95);
+      const y = clamp(finiteOr(params.y, 0.45), 0.05, 0.95);
+      const color =
+        typeof params.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(params.color.trim())
+          ? params.color.trim()
+          : '#ff4d6d';
+      broadcastSkillHud({
+        type: 'overlay-vfx',
+        skillId: activeSkillId,
+        payload: { kind, x, y, color },
+      });
+      return { ok: true };
+    }
+
+    case 'visit.getRoom': {
+      requirePerm('visit.coop');
+      return getEffectiveRoom();
+    }
+
+    case 'visit.invite': {
+      requirePerm('visit.coop');
+      if (!activeSkillId || !activePkg) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      if (!consumePluginToken()) throw new Error('PLUGIN_RATE_LIMIT');
+      const meta = params.meta && typeof params.meta === 'object' ? params.meta : {};
+      const metaJson = JSON.stringify(meta);
+      if (new TextEncoder().encode(metaJson).length > 2048) {
+        throw new Error('PLUGIN_PAYLOAD_TOO_LARGE');
+      }
+      if (!room.freeChatUnlocked && strangerPayloadContainsFreeText(meta)) {
+        throw new Error('PLUGIN_STRANGER_TEXT_BLOCKED');
+      }
+      coopSessionActive = true;
+      sendPluginPacket({
+        t: 'v_plugin_invite',
+        pluginId: activeSkillId,
+        skillCode: activePkg.code || '',
+        skillName: getLocalizedSkillName(activePkg).slice(0, 48),
+        version: activePkg.version || '1.0.0',
+        meta,
+      });
+      return { ok: true };
+    }
+
+    case 'visit.acceptInvite': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      coopSessionActive = true;
+      sendPluginPacket({
+        t: 'v_plugin_invite_reply',
+        pluginId: activeSkillId,
+        accept: true,
+      });
+      return { ok: true };
+    }
+
+    case 'visit.declineInvite': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      sendPluginPacket({
+        t: 'v_plugin_invite_reply',
+        pluginId: activeSkillId,
+        accept: false,
+      });
+      return { ok: true };
+    }
+
+    case 'visit.cancelInvite': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      sendPluginPacket({
+        t: 'v_plugin_invite_cancel',
+        pluginId: activeSkillId,
+      });
+      return { ok: true };
+    }
+
+    case 'visit.send': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      if (!consumePluginToken()) throw new Error('PLUGIN_RATE_LIMIT');
+      const payload = params.payload ?? {};
+      const jsonStr = JSON.stringify(payload);
+      const byteLen = new TextEncoder().encode(jsonStr).length;
+      if (byteLen > MAX_PLUGIN_PAYLOAD_BYTES) {
+        throw new Error('PLUGIN_PAYLOAD_TOO_LARGE');
+      }
+      if (!room.freeChatUnlocked && strangerPayloadContainsFreeText(payload)) {
+        throw new Error('PLUGIN_STRANGER_TEXT_BLOCKED');
+      }
+      coopSessionActive = true;
+      sendPluginPacket({
+        t: 'v_plugin_msg',
+        pluginId: activeSkillId,
+        payload,
+      });
+      return { ok: true, bytes: byteLen };
+    }
+
+    case 'visit.exit': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) return { ok: true };
+      const room = getEffectiveRoom();
+      coopSessionActive = false;
+      if (room) {
+        const reason = typeof params.reason === 'string' ? params.reason.slice(0, 32) : 'exit';
+        sendPluginPacket({
+          t: 'v_plugin_exit',
+          pluginId: activeSkillId,
+          reason: isSafeStrangerToken(reason) ? reason : 'exit',
+        });
+      }
+      return { ok: true };
     }
 
     case 'activity.getDay': {
@@ -495,36 +1134,46 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
       await invoke('skills_open_source_url', { id: activeSkillId });
       return { ok: true };
 
+    case 'window.close':
+      await stopInteractiveSkill('skill_close');
+      return { ok: true };
+
     case 'dock.set': {
       if (!activeSkillId) throw new Error('No active skill');
       const now = Date.now();
       const countdownTo = sanitizeCountdownTo(params.countdownTo, now);
       const liveRate = sanitizeDockLiveRate(params.liveRate, now);
       const liveEval = liveRate ? evaluateDockLiveRate(liveRate, now) : null;
-      const rawValueText = typeof params.value === 'string'
-        ? params.value.trim().slice(0, 24)
-        : typeof params.valueText === 'string'
-          ? params.valueText.trim().slice(0, 24)
-          : '';
+      const rawValueText =
+        typeof params.value === 'string'
+          ? params.value.trim().slice(0, 24)
+          : typeof params.valueText === 'string'
+            ? params.valueText.trim().slice(0, 24)
+            : '';
       const valueText =
         rawValueText ||
         (liveEval ? liveEval.text : '') ||
         (countdownTo ? formatDockCountdown(Math.max(0, countdownTo - now)) : '');
-      if (!valueText) throw new Error('dock.set requires a non-empty value, countdownTo, or liveRate');
+      if (!valueText) {
+        throw new Error('dock.set requires a non-empty value, countdownTo, or liveRate');
+      }
       const accentRaw = params.accent;
       const accent: 'violet' | 'lime' | 'amber' =
         accentRaw === 'lime' || accentRaw === 'amber' ? accentRaw : 'violet';
-      const unitText = typeof params.unit === 'string'
-        ? params.unit.trim().slice(0, 10)
-        : typeof params.unitText === 'string'
-          ? params.unitText.trim().slice(0, 10)
-          : undefined;
-      const badgeText = typeof params.badge === 'string'
-        ? params.badge.trim().slice(0, 12)
-        : typeof params.badgeText === 'string'
-          ? params.badgeText.trim().slice(0, 12)
-          : undefined;
-      const tooltip = typeof params.tooltip === 'string' ? params.tooltip.trim().slice(0, 96) : undefined;
+      const unitText =
+        typeof params.unit === 'string'
+          ? params.unit.trim().slice(0, 10)
+          : typeof params.unitText === 'string'
+            ? params.unitText.trim().slice(0, 10)
+            : undefined;
+      const badgeText =
+        typeof params.badge === 'string'
+          ? params.badge.trim().slice(0, 12)
+          : typeof params.badgeText === 'string'
+            ? params.badgeText.trim().slice(0, 12)
+            : undefined;
+      const tooltip =
+        typeof params.tooltip === 'string' ? params.tooltip.trim().slice(0, 96) : undefined;
       const progress = sanitizeDockProgress(params.progress) ?? liveEval?.progress;
       const quickAction = sanitizeDockQuickAction(params.quickAction);
       const onFinishBubble = sanitizeDockFinishBubble(params.onFinishBubble);
@@ -566,19 +1215,23 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
 
     case 'bubble.show': {
       if (!activeSkillId) throw new Error('No active skill');
-      const title = typeof params.title === 'string'
-        ? params.title.replace(/\s+/g, ' ').trim().slice(0, 72)
-        : typeof params.text === 'string'
-          ? params.text.replace(/\s+/g, ' ').trim().slice(0, 72)
-          : '';
+      const title =
+        typeof params.title === 'string'
+          ? params.title.replace(/\s+/g, ' ').trim().slice(0, 72)
+          : typeof params.text === 'string'
+            ? params.text.replace(/\s+/g, ' ').trim().slice(0, 72)
+            : '';
       if (!title) throw new Error('bubble.show requires title');
-      const sub = typeof params.sub === 'string' ? params.sub.replace(/\s+/g, ' ').trim().slice(0, 84) : '';
+      const sub =
+        typeof params.sub === 'string' ? params.sub.replace(/\s+/g, ' ').trim().slice(0, 84) : '';
       const icon = typeof params.icon === 'string' ? params.icon.trim().slice(0, 6) : '✨';
-      const actionLabel = typeof params.actionLabel === 'string' ? params.actionLabel.trim().slice(0, 18) : '';
+      const actionLabel =
+        typeof params.actionLabel === 'string' ? params.actionLabel.trim().slice(0, 18) : '';
       const accent = normalizeSkillBubbleAccent(params.accent);
-      const ttlMs = typeof params.ttlMs === 'number' && Number.isFinite(params.ttlMs)
-        ? Math.max(2500, Math.min(60_000, Math.round(params.ttlMs)))
-        : 12_000;
+      const ttlMs =
+        typeof params.ttlMs === 'number' && Number.isFinite(params.ttlMs)
+          ? Math.max(2500, Math.min(60_000, Math.round(params.ttlMs)))
+          : 12_000;
       broadcastSkillHud({
         type: 'bubble-show',
         skillId: activeSkillId,
@@ -598,6 +1251,26 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
   }
 }
 
+function dispatchIncomingPluginPacket(packet: Record<string, unknown>): void {
+  if (!activePermissions.has('visit.coop') || !activeSkillId) return;
+  const pid = typeof packet.pluginId === 'string' ? packet.pluginId : '';
+  if (pid && pid !== activeSkillId) return;
+  const t = typeof packet.t === 'string' ? packet.t : '';
+  if (t === 'v_plugin_invite') {
+    postToSkill({ type: 'event', event: 'visit:invite', payload: packet });
+  } else if (t === 'v_plugin_invite_reply') {
+    if (packet.accept) coopSessionActive = true;
+    postToSkill({ type: 'event', event: 'visit:inviteReply', payload: packet });
+  } else if (t === 'v_plugin_invite_cancel') {
+    postToSkill({ type: 'event', event: 'visit:inviteCancel', payload: packet });
+  } else if (t === 'v_plugin_msg') {
+    postToSkill({ type: 'event', event: 'visit:msg', payload: packet.payload ?? {} });
+  } else if (t === 'v_plugin_exit') {
+    coopSessionActive = false;
+    postToSkill({ type: 'event', event: 'visit:exit', payload: packet });
+  }
+}
+
 window.addEventListener('message', (ev: MessageEvent) => {
   if (ev.source !== frameEl.contentWindow) return;
   const req = ev.data as HostBridgeRequest | null;
@@ -606,7 +1279,9 @@ window.addEventListener('message', (ev: MessageEvent) => {
   }
   const reqId = req.reqId;
   const method = String(req.method || '');
-  const params = (req.params && typeof req.params === 'object' ? req.params : {}) as Record<string, unknown>;
+  const params = (
+    req.params && typeof req.params === 'object' ? req.params : {}
+  ) as Record<string, unknown>;
 
   void handleBridgeCall(method, params)
     .then((result) => {
@@ -621,6 +1296,79 @@ window.addEventListener('message', (ev: MessageEvent) => {
       });
     });
 });
+
+window.addEventListener('keydown', (ev: KeyboardEvent) => {
+  if (ev.key === 'Escape' && (activeInteractiveMode || stageAcquired)) {
+    ev.preventDefault();
+    void stopInteractiveSkill('escape');
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  releaseActiveRuntimeResources('window_closed');
+});
+
+interactiveStopBtn?.addEventListener('click', () => {
+  void stopInteractiveSkill('button');
+});
+
+async function reloadDevSkill(): Promise<void> {
+  if (!activeSkillId.startsWith('dev:')) return;
+  try {
+    releaseActiveRuntimeResources('dev_reload');
+    const pkg = await invoke<SkillPackage>('skills_reload_dev_package', { id: activeSkillId });
+    applyLoadedPackage(pkg);
+  } catch (err) {
+    showError(err instanceof Error ? err.message : String(err));
+  }
+}
+
+devReloadBtn?.addEventListener('click', () => {
+  void reloadDevSkill();
+});
+
+interactiveReloadBtn?.addEventListener('click', () => {
+  void reloadDevSkill();
+});
+
+devDualCoopBtn?.addEventListener('click', () => {
+  if (!activeSkillId) return;
+  void invoke('skills_open_coop_dual_window', { id: activeSkillId }).catch((err) => {
+    showError(err instanceof Error ? err.message : String(err));
+  });
+});
+
+devLoopbackModeBtn?.addEventListener('click', () => {
+  if (!loopbackRole) return;
+  loopbackFreeChatUnlocked = !loopbackFreeChatUnlocked;
+  updateHostChrome();
+  const room = getEffectiveRoom();
+  postToSkill({ type: 'event', event: 'visit:roomChanged', payload: room });
+  coopLoopbackChannel?.postMessage({
+    kind: 'mode-sync',
+    fromRole: loopbackRole,
+    skillId: activeSkillId,
+    freeChatUnlocked: loopbackFreeChatUnlocked,
+  } satisfies LoopbackPacket);
+});
+
+function applyLoadedPackage(pkg: SkillPackage): void {
+  activePkg = pkg;
+  activeSkillId = pkg.id;
+  activePermissions = new Set<string>(
+    Array.isArray(pkg.manifest?.permissions) ? pkg.manifest.permissions : [],
+  );
+  activeInteractiveMode =
+    !loopbackRole &&
+    (pkg.manifest?.window?.mode === 'interactive' || urlParams.get('mode') === 'interactive');
+  activeNonce = generateNonce();
+  clearError();
+  updateHostChrome();
+  frameEl.srcdoc = injectSandboxPrelude(pkg.bundleHtml, activeNonce);
+  if (activePermissions.has('visit.coop') && !loopbackRole) {
+    broadcastSkillHud({ type: 'visit-state-req', skillId: activeSkillId });
+  }
+}
 
 async function loadSkill(skillId: string, onlyIfChanged = false): Promise<void> {
   const cleanId = skillId.trim();
@@ -641,21 +1389,17 @@ async function loadSkill(skillId: string, onlyIfChanged = false): Promise<void> 
     ) {
       return;
     }
-    activePkg = pkg;
-    activeSkillId = pkg.id;
-    activePermissions = new Set<string>(
-      Array.isArray(pkg.manifest?.permissions) ? pkg.manifest.permissions : [],
-    );
-    activeNonce = generateNonce();
-    frameEl.srcdoc = injectSandboxPrelude(pkg.bundleHtml, activeNonce);
+    if (activeSkillId && activeSkillId !== pkg.id) {
+      releaseActiveRuntimeResources('skill_switched');
+    }
+    applyLoadedPackage(pkg);
   } catch (err) {
     showError(err instanceof Error ? err.message : String(err));
   }
 }
 
 async function init(): Promise<void> {
-  const params = new URLSearchParams(window.location.search);
-  const initialId = params.get('skill') || '';
+  const initialId = urlParams.get('skill') || '';
   await loadSkill(initialId);
 
   await listen<string>(
@@ -666,7 +1410,7 @@ async function init(): Promise<void> {
         void loadSkill(ev.payload, sameSkill);
       }
     },
-    { target: 'skill-host' },
+    { target: currentWindowLabel },
   );
 
   await listen<Array<{ id?: string; version?: string }>>('kuro-skills-updated', (ev) => {
@@ -684,12 +1428,12 @@ async function init(): Promise<void> {
         postToSkill({ type: 'event', event: 'activity-tick', payload: ev.payload });
       }
     },
-    { target: 'skill-host' },
+    { target: currentWindowLabel },
   );
 
   let petChangeTimer: number | null = null;
   const notifyPetChanged = () => {
-    if (!activePermissions.has('pet.snapshot')) return;
+    if (!activePermissions.has('pet.snapshot') && !activePermissions.has('pet.meta')) return;
     if (petChangeTimer !== null) window.clearTimeout(petChangeTimer);
     petChangeTimer = window.setTimeout(() => {
       petChangeTimer = null;
@@ -708,6 +1452,65 @@ async function init(): Promise<void> {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'dock-action' && msg.skillId === activeSkillId) {
         postToSkill({ type: 'event', event: 'dock-action', payload: msg.payload || {} });
+        return;
+      }
+      if (msg.type === 'stage-force-released' && (!msg.skillId || msg.skillId === activeSkillId)) {
+        stageAcquired = false;
+        if (overlayPropActive) {
+          overlayPropActive = false;
+          void invoke('skill_overlay_clear_prop').catch(() => {});
+        }
+        if (activePermissions.has('pet.stage')) {
+          postToSkill({ type: 'event', event: 'stageReleased', payload: msg.payload || {} });
+        }
+        if (activeInteractiveMode) {
+          void invoke('skills_close_window', { label: currentWindowLabel }).catch(() => {});
+        }
+        return;
+      }
+      if (msg.type === 'pet-event' && activePermissions.has('pet.events')) {
+        const eventName = typeof msg.payload?.event === 'string' ? msg.payload.event : '';
+        if (eventName) {
+          postToSkill({ type: 'event', event: eventName, payload: msg.payload?.data ?? {} });
+        }
+        return;
+      }
+      if (msg.type === 'visit-state-push' && !loopbackRole && activePermissions.has('visit.coop')) {
+        liveVisitRoom = (msg.payload?.room as SkillVisitRoomSnapshot | null | undefined) ?? null;
+        if (!liveVisitRoom) {
+          coopSessionActive = false;
+        }
+        postToSkill({ type: 'event', event: 'visit:roomChanged', payload: liveVisitRoom });
+        return;
+      }
+      if (msg.type === 'visit-plugin-recv' && !loopbackRole && activePermissions.has('visit.coop')) {
+        if (msg.payload && typeof msg.payload === 'object') {
+          dispatchIncomingPluginPacket(msg.payload);
+        }
+        return;
+      }
+      if (msg.type === 'visit-plugin-error' && !loopbackRole && activePermissions.has('visit.coop')) {
+        if (!msg.skillId || msg.skillId === activeSkillId) {
+          postToSkill({ type: 'event', event: 'visit:error', payload: msg.payload || {} });
+        }
+      }
+    };
+  }
+
+  if (coopLoopbackChannel && loopbackRole) {
+    coopLoopbackChannel.onmessage = (ev: MessageEvent<LoopbackPacket>) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.fromRole === loopbackRole) return;
+      if (msg.skillId !== activeSkillId) return;
+      if (msg.kind === 'mode-sync' && typeof msg.freeChatUnlocked === 'boolean') {
+        loopbackFreeChatUnlocked = msg.freeChatUnlocked;
+        updateHostChrome();
+        postToSkill({ type: 'event', event: 'visit:roomChanged', payload: getEffectiveRoom() });
+        return;
+      }
+      if (msg.kind === 'plugin' && msg.packet) {
+        dispatchIncomingPluginPacket(msg.packet);
       }
     };
   }

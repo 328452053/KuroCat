@@ -23,7 +23,7 @@ import siameseYowl from './handoverLite/yowl.json';
 import { HandoverStage, type HandoverStageHost } from './handoverStage';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatPhase, type TreatStatusSnapshot } from './treatTypes';
 import { computeAnchoredScreenGaze, type ScreenGazeAnchorPoint } from './obsEyeAnchor';
-import { TeaserWandPoseDriver } from './teaserWandPose';
+import { TeaserWandPoseDriver, type TeaserWandPose3D } from './teaserWandPose';
 import type { TeaserWandVisualState } from './teaserWandTypes';
 import {
   FurShaderSystem,
@@ -2169,6 +2169,7 @@ export class KuroCatEngine3D {
   private teaserWandGrumpyAmt = 0;
   private teaserWandState: TeaserWandVisualState | null = null;
   private readonly teaserWandPose = new TeaserWandPoseDriver();
+  private skillPoseOverride: Partial<TeaserWandPose3D> | null = null;
   private crownGroup: THREE.Group | null = null;
   private diamondCrownGroup: THREE.Group | null = null;
   private twinCrownGroup: THREE.Group | null = null;
@@ -7860,6 +7861,14 @@ export class KuroCatEngine3D {
     this.wakeRendering();
   }
 
+  public setSkillPoseOverride(pose: Partial<TeaserWandPose3D> | null): void {
+    this.skillPoseOverride = pose ? { ...pose } : null;
+    if (pose) {
+      this.wake('gentle');
+    }
+    this.wakeRendering();
+  }
+
   public setExternalRenderHook(
     hook: ((dt: number) => void) | null,
     opts?: { drivesCustomAdapter?: boolean },
@@ -9855,6 +9864,22 @@ export class KuroCatEngine3D {
     const twPose = this.teaserWandState
       ? this.teaserWandPose.step(this.teaserWandState, dt)
       : this.teaserWandPose.pose;
+    if (this.skillPoseOverride) {
+      const ov = this.skillPoseOverride;
+      const blend = approach(16, dt);
+      const targetWeight = typeof ov.weight === 'number' ? ov.weight : 1;
+      twPose.weight += (targetWeight - twPose.weight) * blend;
+      for (const key of Object.keys(ov) as Array<keyof TeaserWandPose3D>) {
+        if (key === 'weight') continue;
+        const val = ov[key];
+        if (typeof val === 'number' && typeof twPose[key] === 'number') {
+          (twPose as unknown as Record<string, number>)[key] +=
+            (val - (twPose as unknown as Record<string, number>)[key]) * blend;
+        } else if (typeof val === 'boolean') {
+          (twPose as unknown as Record<string, boolean>)[key] = val;
+        }
+      }
+    }
     const twW = twPose.weight * (1 - peek);
 
     const anyCozySquint =

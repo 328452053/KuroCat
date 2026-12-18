@@ -148,6 +148,18 @@ export interface DesktopVisitHostApi {
     peerAppearance: VisitCatAppearance | null,
   ) => void;
   onRemotePianoMessage: (msg: Record<string, unknown>) => void;
+  onRemotePluginMessage?: (msg: Record<string, unknown>) => void;
+  onPluginRelayError?: (code: string, msg: string) => void;
+}
+
+interface PendingPluginInvite {
+  fromUid: string;
+  fromNick: string;
+  pluginId: string;
+  skillCode: string;
+  skillName: string;
+  version: string;
+  installed: boolean;
 }
 
 const GUEST_CO_VKS = [0x51, 0x57, 0x45, 0x52, 0x54, 0x41, 0x53, 0x44, 0x46, 0x47, 0x5a, 0x58, 0x43, 0x56];
@@ -591,6 +603,7 @@ export class DesktopVisitManager {
   private friendsCheckTimer: number | null = null;
   private pendingPianoInvite: VisitPianoInvite | null = null;
   private pendingGameInvite: VisitGameInvite | null = null;
+  private pendingPluginInvite: PendingPluginInvite | null = null;
   private pendingFriendReqCard: VisitIncomingFriendRequest | null = null;
   private outgoingInvite: OutgoingInviteState | null = null;
   private room: VisitRoomState | null = null;
@@ -1036,6 +1049,7 @@ export class DesktopVisitManager {
               );
             }
             this.lastNotice = `🎉 已和 ${peerNick} (${peerUid}) 互加好友！自由打字聊天已解锁 ✨`;
+            this.host.onVisitRoomChanged(this.room, this.demoMode, this.peerAppearance);
             this.lastNoticeKind = 'ok';
             this.showHostBubble('⭐ 互加好友成功！自由聊天已解锁 ✨', 3800);
             this.showGuestBubble('🎉 以后可以直接用 UID 敲门啦！', 3800);
@@ -1183,6 +1197,9 @@ export class DesktopVisitManager {
           }
         },
         onError: (code, msg) => {
+          if (code.startsWith('PLUGIN_') || code === 'DEV_PLUGIN_FRIENDS_ONLY') {
+            this.host.onPluginRelayError?.(code, msg);
+          }
           this.clearOutgoingKnock();
           if (code === 'MATCH_TOO_FAST') {
             this.matching = false;
@@ -1619,6 +1636,7 @@ export class DesktopVisitManager {
       this.pendingKnock ||
         this.pendingPianoInvite ||
         this.pendingGameInvite ||
+        this.pendingPluginInvite ||
         this.pendingFriendReqCard ||
         !this.knockCardEl.classList.contains('hidden'),
     );
@@ -2737,6 +2755,33 @@ export class DesktopVisitManager {
     }
   }
 
+  public getSkillVisitRoom(): {
+    roomId: string;
+    role: 'host' | 'guest';
+    peer: { uid: string; nick: string; breed: string };
+    freeChatUnlocked: boolean;
+    anonymous: boolean;
+  } | null {
+    if (!this.room || this.demoMode) return null;
+    return {
+      roomId: this.room.roomId,
+      role: this.room.role,
+      peer: {
+        uid: this.room.peer.uid,
+        nick: this.getPeerDisplayName(),
+        breed: this.room.peer.breed,
+      },
+      freeChatUnlocked: Boolean(this.room.freeChatUnlocked),
+      anonymous: Boolean(this.room.anonymous),
+    };
+  }
+
+  public sendPluginRelay(packet: Record<string, unknown>): boolean {
+    if (!this.room || this.demoMode) return false;
+    this.client.sendRelay(packet);
+    return true;
+  }
+
   public getDesiredHeadroom(stageW: number, stageH: number, pianoActive: boolean): { top: number; horiz: number } {
     const activeCoop = this.host.getActiveCoopGame?.() ?? null;
     if (activeCoop) {
@@ -2792,6 +2837,7 @@ export class DesktopVisitManager {
       return this.hasVisibleKnockCard() ||
         this.pendingPianoInvite ||
         this.pendingGameInvite ||
+        this.pendingPluginInvite ||
         this.pendingFriendReqCard
         ? {
             top: Math.max(76, ovH > 8 ? ovH + 72 : 76),
@@ -2809,7 +2855,10 @@ export class DesktopVisitManager {
       };
     }
     const hasIncomingCard = Boolean(
-      this.pendingPianoInvite || this.pendingGameInvite || this.pendingFriendReqCard,
+      this.pendingPianoInvite ||
+        this.pendingGameInvite ||
+        this.pendingPluginInvite ||
+        this.pendingFriendReqCard,
     );
     const baseTop = hasIncomingCard && hasOutgoingInvite
       ? Math.max(156, ovH > 8 ? ovH + 124 : 156)
@@ -4130,6 +4179,7 @@ export class DesktopVisitManager {
       e.stopPropagation();
       if (this.pendingPianoInvite) this.acceptPianoInvite();
       else if (this.pendingGameInvite) this.acceptGameInvite();
+      else if (this.pendingPluginInvite) void this.acceptPluginInvite();
       else if (this.pendingFriendReqCard) this.acceptIncomingFriendRequestCard();
       else this.acceptPendingKnock();
     });
@@ -4137,6 +4187,7 @@ export class DesktopVisitManager {
       e.stopPropagation();
       if (this.pendingPianoInvite) this.declinePianoInvite();
       else if (this.pendingGameInvite) this.declineGameInvite();
+      else if (this.pendingPluginInvite) this.declinePluginInvite();
       else if (this.pendingFriendReqCard) this.declineIncomingFriendRequestCard();
       else this.declinePendingKnock();
     });
@@ -5311,6 +5362,7 @@ export class DesktopVisitManager {
     this.pendingKnock = knock;
     this.pendingPianoInvite = null;
     this.pendingGameInvite = null;
+    this.pendingPluginInvite = null;
     this.peerAppearance = sanitizeIncomingAppearance(knock.fromAppearance);
     this.phase = 'peeking';
     this.demoMode = isDemo;
@@ -5494,6 +5546,7 @@ export class DesktopVisitManager {
   private showIncomingPianoInvite(invite: VisitPianoInvite): void {
     this.pendingFriendReqCard = null;
     this.pendingGameInvite = null;
+    this.pendingPluginInvite = null;
     const section: PianoCoopSection = invite.section === 'full' ? 'full' : 'highlight';
     this.pendingPianoInvite = { ...invite, section };
     const lanesLabel = formatPianoLanesLabel(invite.lanes);
@@ -5642,6 +5695,7 @@ export class DesktopVisitManager {
   private showIncomingGameInvite(invite: VisitGameInvite): void {
     this.pendingFriendReqCard = null;
     this.pendingPianoInvite = null;
+    this.pendingPluginInvite = null;
     this.pendingGameInvite = invite;
     const isCafe = invite.game === 'cafe';
     this.knockTitleEl.textContent = isCafe
@@ -5731,6 +5785,133 @@ export class DesktopVisitManager {
     this.broadcastState();
   }
 
+  private async showIncomingPluginInvite(raw: Record<string, unknown>): Promise<void> {
+    if (!this.room) return;
+    const pluginId = typeof raw.pluginId === 'string' ? raw.pluginId.trim() : '';
+    if (!pluginId) return;
+    const skillCode = typeof raw.skillCode === 'string' ? raw.skillCode.trim().toUpperCase() : '';
+    const skillName =
+      typeof raw.skillName === 'string' && raw.skillName.trim()
+        ? raw.skillName.trim().slice(0, 48)
+        : pluginId;
+    const version = typeof raw.version === 'string' ? raw.version.trim() : '1.0.0';
+    let installed = false;
+    if (this.host.isTauri) {
+      try {
+        const list = await invoke<Array<{ id?: string; enabled?: boolean }>>('skills_list');
+        installed = Array.isArray(list) && list.some((s) => s?.id === pluginId);
+      } catch {
+        installed = false;
+      }
+    }
+    const isDev = pluginId.startsWith('dev:');
+    const canOneClickInstall = !installed && !isDev && /^KCS-[A-Z0-9-]{3,24}$/.test(skillCode);
+
+    this.pendingFriendReqCard = null;
+    this.pendingPianoInvite = null;
+    this.pendingGameInvite = null;
+    this.pendingPluginInvite = {
+      fromUid: this.room.peer.uid,
+      fromNick: this.getPeerDisplayName(),
+      pluginId,
+      skillCode,
+      skillName,
+      version,
+      installed,
+    };
+
+    if (installed) {
+      this.knockTitleEl.textContent = `🎮 ${this.pendingPluginInvite.fromNick} 邀请你一起玩《${skillName}》！`;
+      this.btnAcceptEl.textContent = '🎮 接受加入';
+    } else if (canOneClickInstall) {
+      this.knockTitleEl.textContent = `🎮 ${this.pendingPluginInvite.fromNick} 邀请你一起玩《${skillName}》！（未安装）`;
+      this.btnAcceptEl.textContent = '✨ 一键安装并加入';
+    } else if (isDev) {
+      this.knockTitleEl.textContent = `🛠️ ${this.pendingPluginInvite.fromNick} 邀请联机测试本地开发技能《${skillName}》`;
+      this.btnAcceptEl.textContent = '尝试打开';
+    } else {
+      this.knockTitleEl.textContent = `🎮 ${this.pendingPluginInvite.fromNick} 邀请你玩《${skillName}》`;
+      this.btnAcceptEl.textContent = '去技能广场';
+    }
+    this.btnDeclineEl.textContent = '稍后';
+    this.knockCardEl.classList.remove('hidden');
+    this.syncMainPriorityOnTop();
+    catAudio.playAgentNotice('done');
+    this.host.requestLayoutRefresh();
+    this.onStageLayoutUpdated();
+    this.broadcastState();
+  }
+
+  private async acceptPluginInvite(): Promise<void> {
+    const invite = this.pendingPluginInvite;
+    this.pendingPluginInvite = null;
+    document.body.classList.remove('visit-knock-priority');
+    this.knockCardEl.classList.add('hidden');
+    this.syncMainPriorityOnTop();
+    if (!invite || !this.room) return;
+
+    let targetId = invite.pluginId;
+    if (!invite.installed) {
+      if (invite.pluginId.startsWith('dev:')) {
+        this.showHostBubble(`🛠️ 请先加载同名本地开发技能目录 (${invite.pluginId}) 再接受邀请`, 4200);
+        this.scheduleHitRectSync();
+        return;
+      }
+      if (!/^KCS-[A-Z0-9-]{3,24}$/.test(invite.skillCode)) {
+        this.showHostBubble(`⚠️ 未找到《${invite.skillName}》的官方技能码，无法自动安装`, 3800);
+        this.scheduleHitRectSync();
+        return;
+      }
+      this.showHostBubble(`⬇️ 正在安全安装《${invite.skillName}》(${invite.skillCode})…`, 5000);
+      try {
+        const res = await invoke<{ skill?: { id?: string } }>('skills_install', {
+          code: invite.skillCode,
+        });
+        if (res?.skill?.id) {
+          targetId = res.skill.id;
+        }
+      } catch (err) {
+        this.showHostBubble(`⚠️ 安装《${invite.skillName}》失败：${String(err || '')}`, 4600);
+        this.scheduleHitRectSync();
+        return;
+      }
+    }
+
+    if (this.host.isTauri) {
+      try {
+        await invoke('skills_open_window', { id: targetId });
+      } catch (err) {
+        this.showHostBubble(`⚠️ 打开《${invite.skillName}》失败：${String(err || '')}`, 4000);
+        this.scheduleHitRectSync();
+        return;
+      }
+    }
+    if (!this.demoMode && this.room) {
+      this.client.sendRelay({ t: 'v_plugin_invite_reply', pluginId: targetId, accept: true });
+    }
+    this.showHostBubble(`🎮 已加入《${invite.skillName}》联机！`, 2600);
+    this.scheduleHitRectSync();
+    this.broadcastState();
+  }
+
+  private declinePluginInvite(): void {
+    const invite = this.pendingPluginInvite;
+    this.pendingPluginInvite = null;
+    document.body.classList.remove('visit-knock-priority');
+    this.knockCardEl.classList.add('hidden');
+    this.syncMainPriorityOnTop();
+    if (invite && this.room && !this.demoMode) {
+      this.client.sendRelay({
+        t: 'v_plugin_invite_reply',
+        pluginId: invite.pluginId,
+        accept: false,
+      });
+    }
+    this.host.requestLayoutRefresh();
+    this.onStageLayoutUpdated();
+    this.broadcastState();
+  }
+
   private enterVisitingRoom(room: VisitRoomState, isDemo: boolean): void {
     this.stopKnockHopLoop();
     this.clearOutgoingInvite(false);
@@ -5739,6 +5920,7 @@ export class DesktopVisitManager {
     this.pendingKnock = null;
     this.pendingPianoInvite = null;
     this.pendingGameInvite = null;
+    this.pendingPluginInvite = null;
     this.peerAppearance = keptAppearance;
     this.skinPartsAssembler.clear();
     this.lastSkinPartsReqSentAt.clear();
@@ -5899,6 +6081,7 @@ export class DesktopVisitManager {
     this.pendingKnock = null;
     this.pendingPianoInvite = null;
     this.pendingGameInvite = null;
+    this.pendingPluginInvite = null;
     this.lastInvitedCustomPiece = null;
     this.peerAppearance = null;
     this.clearPeerCustomPartsState();
@@ -6732,6 +6915,27 @@ export class DesktopVisitManager {
               this.showHostBubble(`👋 ${this.getPeerDisplayName()} 已退出${label}回到桌面`, 2600);
             }
           }, 1250);
+        }
+      }
+      return;
+    }
+    if (t.startsWith('v_plugin_')) {
+      this.host.onRemotePluginMessage?.(msg);
+      if (t === 'v_plugin_invite') {
+        void this.showIncomingPluginInvite(msg);
+      } else if (t === 'v_plugin_invite_cancel') {
+        const pid = typeof msg.pluginId === 'string' ? msg.pluginId : '';
+        if (this.pendingPluginInvite && (!pid || this.pendingPluginInvite.pluginId === pid)) {
+          const name = this.pendingPluginInvite.skillName;
+          const peerName = this.getPeerDisplayName();
+          this.pendingPluginInvite = null;
+          document.body.classList.remove('visit-knock-priority');
+          this.knockCardEl.classList.add('hidden');
+          this.syncMainPriorityOnTop();
+          this.showHostBubble(`🎮 ${peerName} 取消了《${name}》邀请`, 2800);
+          this.host.requestLayoutRefresh();
+          this.onStageLayoutUpdated();
+          this.broadcastState();
         }
       }
       return;

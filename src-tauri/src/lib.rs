@@ -4532,51 +4532,90 @@ fn skills_open_source_url(id: String) -> Result<(), String> {
     Ok(())
 }
 
-fn open_skill_host_window_inner(app: &AppHandle, skill_id: &str) -> Result<(), String> {
-    let clean_id = skills::sanitize_skill_id(skill_id);
+fn open_skill_host_window_with_query(
+    app: &AppHandle,
+    label: &str,
+    skill_id: &str,
+    extra_query: &str,
+    offset_x_px: Option<i32>,
+) -> Result<(), String> {
+    let clean_id = skills::sanitize_skill_id_allow_dev(skill_id);
     let meta = skills::get_installed_skill(&clean_id).ok_or_else(|| "技能未安装".to_string())?;
-    let win_w = meta.window.width.clamp(240.0, 960.0);
-    let win_h = meta.window.height.clamp(110.0, 960.0);
-    let min_w = meta.window.min_width.clamp(220.0, win_w);
-    let min_h = meta.window.min_height.clamp(100.0, win_h);
+    let is_interactive = meta.window.mode.eq_ignore_ascii_case("interactive");
+    let (win_w, win_h, min_w, min_h, resizable, decorations, always_on_top) = if is_interactive {
+        (340.0, 46.0, 260.0, 42.0, false, false, true)
+    } else {
+        let w = meta.window.width.clamp(240.0, 960.0);
+        let h = meta.window.height.clamp(110.0, 960.0);
+        let mw = meta.window.min_width.clamp(220.0, w);
+        let mh = meta.window.min_height.clamp(100.0, h);
+        (w, h, mw, mh, meta.window.resizable, true, false)
+    };
     let title = meta
         .name
         .get("zh-CN")
         .or_else(|| meta.name.get("en-US"))
         .cloned()
         .unwrap_or_else(|| "KuroCat Skill".to_string());
-    let full_title = format!("KuroCat · {title}");
+    let full_title = if extra_query.contains("loopbackRole=guest") {
+        format!("KuroCat · {title} [Guest 模拟]")
+    } else if extra_query.contains("loopbackRole=host") {
+        format!("KuroCat · {title} [Host 模拟]")
+    } else {
+        format!("KuroCat · {title}")
+    };
 
-    if let Some(existing) = app.get_webview_window("skill-host") {
-        let _ = existing.set_title(&full_title);
-        let _ = existing.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
-            min_w, min_h,
-        ))));
-        let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize::new(win_w, win_h)));
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        let _ = app.emit_to("skill-host", "kuro-skill-select", &clean_id);
-        return Ok(());
+    if let Some(existing) = app.get_webview_window(label) {
+        // If switching between panel and interactive mode (decorations differ), recreate cleanly
+        let same_decor = existing.is_decorated().unwrap_or(true) == decorations;
+        if same_decor && extra_query.is_empty() {
+            let _ = existing.set_title(&full_title);
+            let _ = existing.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+                min_w, min_h,
+            ))));
+            let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize::new(win_w, win_h)));
+            let _ = existing.set_always_on_top(always_on_top);
+            let _ = existing.unminimize();
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            let _ = app.emit_to(label, "kuro-skill-select", &clean_id);
+            return Ok(());
+        }
+        let _ = existing.destroy();
     }
 
-    let url_path = format!("skill-host.html?skill={clean_id}");
-    let created = tauri::WebviewWindowBuilder::new(
+    let encoded_id = clean_id.replace(':', "%3A");
+    let url_path = if extra_query.is_empty() {
+        format!("skill-host.html?skill={encoded_id}")
+    } else {
+        format!("skill-host.html?skill={encoded_id}&{extra_query}")
+    };
+    let mut builder = tauri::WebviewWindowBuilder::new(
         app,
-        "skill-host",
+        label,
         tauri::WebviewUrl::App(url_path.into()),
     )
     .title(&full_title)
     .inner_size(win_w, win_h)
     .min_inner_size(min_w, min_h)
-    .resizable(meta.window.resizable)
-    .decorations(true)
-    .transparent(false)
-    .center()
+    .resizable(resizable)
+    .decorations(decorations)
+    .transparent(is_interactive)
+    .always_on_top(always_on_top)
     .visible(true)
-    .additional_browser_args(WEBVIEW_BROWSER_ARGS)
-    .build()
-    .map_err(|e| format!("无法打开技能窗口: {e}"))?;
+    .additional_browser_args(WEBVIEW_BROWSER_ARGS);
+
+    if is_interactive {
+        builder = builder.position(24.0, 24.0);
+    } else if let Some(ox) = offset_x_px {
+        builder = builder.position(ox as f64, 96.0);
+    } else {
+        builder = builder.center();
+    }
+
+    let created = builder
+        .build()
+        .map_err(|e| format!("无法打开技能窗口: {e}"))?;
 
     #[cfg(windows)]
     win_apply_webview_low_memory(&created);
@@ -4585,8 +4624,25 @@ fn open_skill_host_window_inner(app: &AppHandle, skill_id: &str) -> Result<(), S
     #[cfg(target_os = "linux")]
     linux_webview::apply_low_memory(&created);
 
-    let _ = created.set_focus();
+    let cleanup_app = app.clone();
+    let cleanup_label = label.to_string();
+    created.on_window_event(move |ev| {
+        if matches!(ev, tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed) {
+            if cleanup_label == "skill-host" {
+                teaser_wand::clear_skill_overlay_prop();
+                let _ = cleanup_app.emit_to("main", "kuro-skill-host-closed", ());
+            }
+        }
+    });
+
+    if !is_interactive {
+        let _ = created.set_focus();
+    }
     Ok(())
+}
+
+fn open_skill_host_window_inner(app: &AppHandle, skill_id: &str) -> Result<(), String> {
+    open_skill_host_window_with_query(app, "skill-host", skill_id, "", None)
 }
 
 #[tauri::command]
@@ -4601,6 +4657,53 @@ async fn skills_open_window(app: AppHandle, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "打开技能窗口超时".to_string())?
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn skills_load_dev_dir(dir_path: String) -> Result<skills::InstalledSkillMeta, String> {
+    skills::load_dev_skill_from_dir(&dir_path)
+}
+
+#[tauri::command]
+fn skills_reload_dev_package(id: String) -> Result<skills::SkillPackage, String> {
+    skills::reload_dev_skill_package(&id)
+}
+
+#[tauri::command]
+fn skills_remove_dev(id: String) -> Vec<skills::InstalledSkillMeta> {
+    skills::remove_dev_skill(&id)
+}
+
+#[tauri::command]
+fn skills_close_window(app: AppHandle, label: Option<String>) {
+    let target = label.unwrap_or_else(|| "skill-host".to_string());
+    if target == "skill-host" {
+        teaser_wand::clear_skill_overlay_prop();
+    }
+    if let Some(win) = app.get_webview_window(&target) {
+        let _ = win.close();
+    }
+}
+
+#[tauri::command]
+async fn skills_open_coop_dual_window(app: AppHandle, id: String) -> Result<(), String> {
+    close_context_menu_inner(&app);
+    let handle = app.clone();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    app.run_on_main_thread(move || {
+        let r1 = open_skill_host_window_with_query(&handle, "skill-host", &id, "loopbackRole=host", Some(80));
+        let r2 = r1.and_then(|_| {
+            open_skill_host_window_with_query(&handle, "skill-host-peer", &id, "loopbackRole=guest", Some(620))
+        });
+        let _ = tx.send(r2);
+    })
+    .map_err(|e| format!("调度双窗联调失败: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| "打开双窗联调超时".to_string())?
     })
     .await
     .map_err(|e| e.to_string())?
@@ -13213,6 +13316,9 @@ pub fn run() {
             handle.listen("kuro-privacy", |ev| {
                 let active = ev.payload().trim() == "true";
                 obs::set_privacy_active(active);
+                if active {
+                    teaser_wand::clear_skill_overlay_prop();
+                }
             });
             {
                 #[cfg(windows)]
@@ -13337,6 +13443,33 @@ pub fn run() {
             }
             if should_hide_desktop_pet(&s) {
                 set_pet_visible(&handle, false);
+            }
+
+            // Optional `--dev-skill <dir>` CLI flag for instant local community skill testing
+            {
+                let mut cli_args = std::env::args().skip(1);
+                while let Some(arg) = cli_args.next() {
+                    if arg == "--dev-skill" {
+                        if let Some(dir) = cli_args.next() {
+                            let dev_handle = handle.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(900));
+                                match skills::load_dev_skill_from_dir(&dir) {
+                                    Ok(meta) => {
+                                        let h2 = dev_handle.clone();
+                                        let sid = meta.id.clone();
+                                        let _ = dev_handle.run_on_main_thread(move || {
+                                            let _ = open_skill_host_window_inner(&h2, &sid);
+                                        });
+                                    }
+                                    Err(err) => {
+                                        eprintln!("[dev-skill] failed to load {}: {}", dir, err);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
             }
 
             if std::env::args().any(|a| a == "--demo") {
@@ -13499,6 +13632,11 @@ pub fn run() {
             skills_open_plaza_url,
             skills_open_source_url,
             skills_open_window,
+            skills_load_dev_dir,
+            skills_reload_dev_package,
+            skills_remove_dev,
+            skills_close_window,
+            skills_open_coop_dual_window,
             activity_get_day,
             activity_get_live_state,
             activity_get_history,
@@ -13533,6 +13671,10 @@ pub fn run() {
             teaser_wand_command_from_menu,
             teaser_wand::get_teaser_wand_screen_state,
             teaser_wand::set_teaser_wand_window_pos,
+            teaser_wand::skill_stage_get_screen_state,
+            teaser_wand::skill_stage_move_window,
+            teaser_wand::skill_overlay_set_prop,
+            teaser_wand::skill_overlay_clear_prop,
             set_main_keyboard_capture,
             set_skill_dock_active,
             set_skill_dock_hit_rect,

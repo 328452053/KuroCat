@@ -593,7 +593,9 @@ function renderSkillsList(force = false): void {
         window.clearTimeout(pendingDeleteTimer);
         pendingDeleteTimer = null;
       }
-      void invoke<InstalledSkillMeta[]>('skills_uninstall', { id: skill.id })
+      const isDevSkill = skill.id.startsWith('dev:');
+      const removeCmd = isDevSkill ? 'skills_remove_dev' : 'skills_uninstall';
+      void invoke<InstalledSkillMeta[]>(removeCmd, { id: skill.id })
         .then((nextList) => {
           installedSkills = Array.isArray(nextList) ? nextList : [];
           if (skill.id === 'cat-cafe') {
@@ -609,7 +611,26 @@ function renderSkillsList(force = false): void {
         });
     });
 
-    actionRow.append(openBtn, delBtn);
+    if (skill.permissions.includes('visit.coop')) {
+      const dualBtn = document.createElement('button');
+      dualBtn.type = 'button';
+      dualBtn.className = 'inline-skill-drawer-open-btn';
+      const zh = getActiveLocale().toLowerCase().startsWith('zh');
+      dualBtn.textContent = zh ? '双开测试' : 'Dual Test';
+      dualBtn.title = zh
+        ? '同进程双开 Host + Guest 窗口模拟联机'
+        : 'Open Host + Guest dual loopback windows';
+      dualBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (!host?.isTauri()) return;
+        void invoke('skills_open_coop_dual_window', { id: skill.id }).catch((err) => {
+          setStatus(String(err || 'Failed to open dual test'), 'err');
+        });
+      });
+      actionRow.append(openBtn, dualBtn, delBtn);
+    } else {
+      actionRow.append(openBtn, delBtn);
+    }
     drawer.append(switchRow);
     if (updateStrip) drawer.append(updateStrip);
     if (dockRow) drawer.append(dockRow);
@@ -774,7 +795,16 @@ function renderSkillsList(force = false): void {
           ? t('menu.skill_sub_clocked_out', { keys: kStr, time: todayActivity.clockOutAt })
           : t('menu.skill_sub_today_keys', { keys: kStr });
       } else if (skill.enabled) {
-        subEl.textContent = t('menu.skill_sub_active');
+        const zh = getActiveLocale().toLowerCase().startsWith('zh');
+        if (skill.id.startsWith('dev:')) {
+          subEl.textContent = zh ? '🛠️ DEV 本地调试' : '🛠️ DEV Local';
+        } else if (skill.permissions.includes('visit.coop')) {
+          subEl.textContent = zh ? '🤝 支持双猫联机' : '🤝 Co-op Ready';
+        } else if (skill.permissions.includes('pet.stage') || skill.permissions.includes('pet.pose')) {
+          subEl.textContent = zh ? '🎮 桌面互动玩具' : '🎮 Desktop Toy';
+        } else {
+          subEl.textContent = t('menu.skill_sub_active');
+        }
       } else {
         subEl.textContent = t('menu.skill_sub_paused');
       }
@@ -958,6 +988,19 @@ export async function installSkillCodeFromInput(rawCode?: string): Promise<void>
   if (importSubmitBtn) importSubmitBtn.disabled = true;
   setStatus(t('menu.skill_installing'), 'info');
   try {
+    const isLocalDevDir =
+      /^[a-zA-Z]:[\\/]/.test(code) || code.startsWith('/') || code.startsWith('./') || code.startsWith('..\\') || code.startsWith('../');
+    if (isLocalDevDir) {
+      const meta = await invoke<InstalledSkillMeta>('skills_load_dev_dir', { dir: code });
+      markSkillWorkflowActive();
+      host?.onSwitchToInteractTab?.();
+      await refreshInlineSkills();
+      if (codeInputEl) codeInputEl.value = '';
+      const skillName = pickLocalizedText(meta?.name, meta?.id || code);
+      setStatus(`🛠️ 已加载本地开发技能：${skillName} (${meta.id})`, 'ok', 2800);
+      void invoke('skills_open_window', { id: meta.id }).catch(() => {});
+      return;
+    }
     const res = await invoke<SkillInstallResult>('skills_install', { code });
     markSkillWorkflowActive();
     host?.onSwitchToInteractTab?.();

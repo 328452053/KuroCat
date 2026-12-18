@@ -1889,45 +1889,77 @@ fn kylin_snapshot_waiters(
 }
 
 pub fn open_skill_host_window_kylin(app: &AppHandle, skill_id: &str) -> Result<(), String> {
+    open_skill_host_window_kylin_with_opts(app, skill_id, "skill-host", None)
+}
+
+fn open_skill_host_window_kylin_with_opts(
+    app: &AppHandle,
+    skill_id: &str,
+    label: &str,
+    loopback_role: Option<&str>,
+) -> Result<(), String> {
     close_context_menu(app);
-    let clean_id = skills::sanitize_skill_id(skill_id);
+    let clean_id = skills::sanitize_skill_id_allow_dev(skill_id);
     let meta = skills::get_installed_skill(&clean_id).ok_or_else(|| "技能未安装".to_string())?;
-    let win_w = meta.window.width.clamp(240.0, 960.0).round() as i32;
-    let win_h = meta.window.height.clamp(110.0, 960.0).round() as i32;
+    let is_interactive = loopback_role.is_none() && meta.window.mode == "interactive";
+    let win_w = if is_interactive {
+        340
+    } else {
+        meta.window.width.clamp(240.0, 960.0).round() as i32
+    };
+    let win_h = if is_interactive {
+        46
+    } else {
+        meta.window.height.clamp(110.0, 960.0).round() as i32
+    };
     let title = meta
         .name
         .get("zh-CN")
         .or_else(|| meta.name.get("en-US"))
         .cloned()
         .unwrap_or_else(|| "KuroCat Skill".to_string());
-    let full_title = format!("KuroCat · {title}");
+    let full_title = match loopback_role {
+        Some("host") => format!("KuroCat · {title} [Host]"),
+        Some("guest") => format!("KuroCat · {title} [Guest]"),
+        _ => format!("KuroCat · {title}"),
+    };
 
-    if let Some(existing) = app.get_webview_window("skill-host") {
-        let _ = existing.set_logical_size(LogicalSize::new(win_w as f64, win_h as f64));
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        let _ = app.emit_to("skill-host", "kuro-skill-select", &clean_id);
-        return Ok(());
+    if let Some(existing) = app.get_webview_window(label) {
+        if loopback_role.is_some() {
+            let _ = existing.close();
+        } else {
+            let _ = existing.set_logical_size(LogicalSize::new(win_w as f64, win_h as f64));
+            let _ = existing.show();
+            let _ = existing.set_focus();
+            let _ = app.emit_to(label, "kuro-skill-select", &clean_id);
+            return Ok(());
+        }
     }
 
     let state = app.state::<AppState>();
-    let url = format!("{}?skill={clean_id}", state.bridge.page_url("skill-host.html"));
-    let init_script = state.bridge.build_init_script("skill-host");
+    let mut url = format!("{}?skill={clean_id}", state.bridge.page_url("skill-host.html"));
+    if is_interactive {
+        url.push_str("&mode=interactive");
+    }
+    if let Some(role) = loopback_role {
+        url.push_str(&format!("&loopbackRole={role}"));
+    }
+    let init_script = state.bridge.build_init_script(label);
     state
         .win_mgr
         .create_window(WindowCreateOptions {
-            label: "skill-host".to_string(),
+            label: label.to_string(),
             title: full_title,
             url,
             init_script,
             icon_path: state.icon_path.clone(),
             width: win_w,
             height: win_h,
-            decorated: true,
-            resizable: meta.window.resizable,
-            transparent: false,
-            always_on_top: false,
-            skip_taskbar: false,
+            decorated: !is_interactive,
+            resizable: if is_interactive { false } else { meta.window.resizable },
+            transparent: is_interactive,
+            always_on_top: is_interactive,
+            skip_taskbar: is_interactive,
             accept_focus: true,
             initial_visible: true,
         })
@@ -4800,6 +4832,62 @@ pub fn dispatch_ipc_command(app: &AppHandle, label: &str, cmd: &str, args: Value
                 Err(e) => IpcReply::Error(e),
             }
         }
+        "skills_load_dev_dir" => {
+            let dir = args.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+            match skills::load_dev_skill_from_dir(dir) {
+                Ok(meta) => {
+                    let _ = app.emit("kuro-skills-updated", skills::list_installed_skills());
+                    json_ok(meta)
+                }
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skills_reload_dev_package" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            match skills::reload_dev_skill_package(id) {
+                Ok(pkg) => json_ok(pkg),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skills_remove_dev" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let list = skills::remove_dev_skill(id);
+            let _ = app.emit("kuro-skills-updated", &list);
+            json_ok(list)
+        }
+        "skills_close_window" => {
+            let label = args
+                .get("label")
+                .and_then(|v| v.as_str())
+                .filter(|s| *s == "skill-host" || *s == "skill-host-peer")
+                .unwrap_or("skill-host");
+            if let Some(win) = app.get_webview_window(label) {
+                let _ = win.close();
+            }
+            let _ = app.emit("kuro-skill-host-closed", label);
+            json_ok(Value::Null)
+        }
+        "skills_open_coop_dual_window" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if let Err(e) = open_skill_host_window_kylin_with_opts(app, id, "skill-host", Some("host")) {
+                return IpcReply::Error(e);
+            }
+            match open_skill_host_window_kylin_with_opts(app, id, "skill-host-peer", Some("guest")) {
+                Ok(()) => json_ok(Value::Null),
+                Err(e) => IpcReply::Error(e),
+            }
+        }
+        "skill_stage_get_screen_state" => json_ok(get_teaser_wand_screen_state_kylin(app)),
+        "skill_stage_move_window" => {
+            if let (Some(x), Some(y)) = (
+                args.get("x").and_then(|v| v.as_f64()).map(|v| v.round() as i32),
+                args.get("y").and_then(|v| v.as_f64()).map(|v| v.round() as i32),
+            ) {
+                set_teaser_wand_window_pos_kylin(app, x, y);
+            }
+            json_ok(Value::Null)
+        }
+        "skill_overlay_set_prop" | "skill_overlay_clear_prop" => json_ok(Value::Null),
         "activity_get_day" => {
             let date = args.get("date").and_then(|v| v.as_str());
             json_ok(activity_stats::get_day_snapshot(date))

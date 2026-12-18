@@ -32,6 +32,7 @@ import {
   type SkillHudBroadcastMessage,
 } from './overheadStack';
 import { SkillDockController } from './skillDock';
+import { SkillStageBridge } from './skillStageBridge';
 import { STAGE_PRIORITY, StageArbiter } from './core/stageArbiter';
 import { ActivityRegistry, InteractiveSceneHost } from './core/activityHost';
 import { CompanionDirector } from './companion/director';
@@ -709,10 +710,70 @@ const overheadSkillBubbles = new OverheadSkillBubbleController({
 });
 const skillHudChannel: BroadcastChannel | null =
   typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SKILL_HUD_CHANNEL_NAME) : null;
+
+function broadcastSkillHudFromMain(msg: SkillHudBroadcastMessage): void {
+  try {
+    skillHudChannel?.postMessage(msg);
+  } catch {
+    // ignore closed channel
+  }
+}
+
+const skillStageBridge = new SkillStageBridge({
+  isTauri: () => isTauriRuntime,
+  isPrivacyActive: () => Boolean(privacyActive),
+  getEngine3D: () => engine3d,
+  getEngine2D: () => engine,
+  onStopConflictingModes: () => {
+    if (teaserWandSnapshot.active || teaserWandController?.isActive()) {
+      stopTeaserWandDesktop('switch_mode');
+    }
+    if (fishingSnapshot.active || fishingController?.isActive()) {
+      stopFishingDesktop();
+    }
+    if (activeVisitCoopGame || visitCoopLoadingGame) stopVisitCoopDesktop();
+    if (cafeModeActive) stopCafeDesktop();
+    if (isPianoActiveOrLoading()) stopPianoDesktop();
+    if (treatModeActive) cleanupTreatModeDesktop(true);
+    if (tailPickerOpen) closeTailPicker();
+    closeContextMenu();
+  },
+  onStageClaimChanged: () => {
+    syncSkillDockState();
+  },
+  onSetPeripheralsHidden: (hidden) => {
+    applyTeaserWandPeripheralsHidden(hidden);
+  },
+  broadcastToSkills: broadcastSkillHudFromMain,
+});
+
 if (skillHudChannel) {
   skillHudChannel.onmessage = (ev: MessageEvent<SkillHudBroadcastMessage>) => {
     const msg = ev.data;
-    if (!msg || typeof msg !== 'object' || !msg.skillId) return;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'visit-state-req') {
+      broadcastSkillHudFromMain({
+        type: 'visit-state-push',
+        skillId: msg.skillId || '',
+        payload: { room: desktopVisit?.getSkillVisitRoom() ?? null },
+      });
+      return;
+    }
+    if (msg.type === 'visit-plugin-send' && msg.payload) {
+      const sent = desktopVisit?.sendPluginRelay(msg.payload);
+      if (!sent) {
+        broadcastSkillHudFromMain({
+          type: 'visit-plugin-error',
+          skillId: msg.skillId || '',
+          payload: { code: 'NOT_IN_ROOM', msg: '当前未在双人联机房间内' },
+        });
+      }
+      return;
+    }
+    if (!msg.skillId) return;
+    if (skillStageBridge.handleBroadcast(msg)) {
+      return;
+    }
     if (msg.type === 'bubble-show' && msg.payload) {
       const p = msg.payload;
       overheadSkillBubbles.push({
@@ -1180,6 +1241,7 @@ let companionDirector: CompanionDirector | null = null;
 function syncStageArbiterState(): void {
   const visitCoopExclusive = Boolean(activeVisitCoopGame || visitCoopLoadingGame);
   const teaserWandExclusive = Boolean(teaserWandSnapshot.active);
+  const skillStageExclusive = skillStageBridge.isStageActive();
   stageArbiter.setClaim('privacy', STAGE_PRIORITY.PRIVACY, Boolean(privacyActive));
   stageArbiter.setClaim('peek', STAGE_PRIORITY.PHYSICAL, currentPeekEdge !== 'none');
   stageArbiter.setClaim('fishing', STAGE_PRIORITY.EXCLUSIVE, Boolean(fishingSnapshot.active));
@@ -1189,6 +1251,7 @@ function syncStageArbiterState(): void {
   stageArbiter.setClaim('tail-picker', STAGE_PRIORITY.EXCLUSIVE, Boolean(tailPickerOpen));
   stageArbiter.setClaim('visit-coop', STAGE_PRIORITY.EXCLUSIVE, visitCoopExclusive);
   stageArbiter.setClaim('teaser-wand', STAGE_PRIORITY.EXCLUSIVE, teaserWandExclusive);
+  stageArbiter.setClaim('skill-stage', STAGE_PRIORITY.EXCLUSIVE, skillStageExclusive);
   stageArbiter.setClaim('game', STAGE_PRIORITY.EXCLUSIVE, Boolean(gameActive));
   stageArbiter.setClaim('paused', STAGE_PRIORITY.EXCLUSIVE, Boolean(pausedGuardActive));
   stageArbiter.setClaim(
@@ -1202,7 +1265,7 @@ function syncStageArbiterState(): void {
 function syncSkillDockState(): void {
   syncStageArbiterState();
   const visitCoopExclusive = Boolean(activeVisitCoopGame || visitCoopLoadingGame);
-  const teaserWandExclusive = Boolean(teaserWandSnapshot.active);
+  const teaserWandExclusive = Boolean(teaserWandSnapshot.active) || skillStageBridge.isStageActive();
   skillDock.setSuppressed({
     fishing: Boolean(fishingSnapshot.active),
     cafe: Boolean(cafeModeActive),
@@ -2560,14 +2623,25 @@ let lastDragVelSyncAt = 0;
 function syncPetInteractionToLive(ev: PetInteractionEvent): void {
   const now = performance.now();
   if (ev.kind === 'pet') {
-    companionDirector?.recordPetInteraction(ev.zone === 'chin' ? 'chin' : 'head');
+    const z = ev.zone === 'chin' ? 'chin' : 'head';
+    companionDirector?.recordPetInteraction(z);
     if (now - lastPetSyncAt < 140) return;
     lastPetSyncAt = now;
+    skillStageBridge.emitPetInteraction(z);
   } else if (ev.kind === 'tap') {
-    if (ev.zone === 'tail') companionDirector?.recordPetInteraction('tail');
-    else if (ev.zone === 'nose') companionDirector?.recordPetInteraction('nose');
-    else if (ev.zone === 'chin') companionDirector?.recordPetInteraction('chin');
-    else if (ev.zone === 'head') companionDirector?.recordPetInteraction('head');
+    if (ev.zone === 'tail') {
+      companionDirector?.recordPetInteraction('tail');
+      skillStageBridge.emitPetInteraction('tail');
+    } else if (ev.zone === 'nose') {
+      companionDirector?.recordPetInteraction('nose');
+      skillStageBridge.emitPetInteraction('nose');
+    } else if (ev.zone === 'chin') {
+      companionDirector?.recordPetInteraction('chin');
+      skillStageBridge.emitPetInteraction('chin');
+    } else if (ev.zone === 'head') {
+      companionDirector?.recordPetInteraction('head');
+      skillStageBridge.emitPetInteraction('head');
+    }
   } else if (ev.kind === 'drag' && (typeof ev.vx === 'number' || typeof ev.vy === 'number')) {
     if (Math.hypot(ev.vx ?? 0, ev.vy ?? 0) > 1.8) {
       companionDirector?.recordPetInteraction('scruff');
@@ -2664,6 +2738,7 @@ function handleTreatEngineUpdate(source: '2d' | '3d', st: TreatStatusSnapshot): 
     if (!st.autoDemo) {
       void invoke('record_treat_fed', { flavor: st.flavor }).catch(() => {});
       companionDirector?.recordPetInteraction('treat', st.flavor);
+      skillStageBridge.emitPetInteraction('treat', st.flavor);
       onDesktopTreatFinished(st.flavor);
     }
   } else if (source === '3d' && st.fedCount > lastTreatFedCount3d) {
@@ -2671,6 +2746,7 @@ function handleTreatEngineUpdate(source: '2d' | '3d', st: TreatStatusSnapshot): 
     if (!st.autoDemo) {
       void invoke('record_treat_fed', { flavor: st.flavor }).catch(() => {});
       companionDirector?.recordPetInteraction('treat', st.flavor);
+      skillStageBridge.emitPetInteraction('treat', st.flavor);
       onDesktopTreatFinished(st.flavor);
     }
   }
@@ -3131,7 +3207,10 @@ async function startTeaserWandDesktop(): Promise<void> {
     void invoke('set_teaser_wand_active', { active: false }).catch(() => {});
     return;
   }
-  // Strict mutual exclusion with Fishing, Cafe, Piano & Treat
+  // Strict mutual exclusion with Fishing, Cafe, Piano, Treat & Skill Stage
+  if (skillStageBridge.isStageActive()) {
+    skillStageBridge.forceRelease('switch_mode');
+  }
   if (fishingSnapshot.active || fishingController?.isActive()) {
     stopFishingDesktop();
   }
@@ -5571,6 +5650,26 @@ async function ensureDesktopVisitInitialized(): Promise<DesktopVisitManager> {
     onVisitRoomChanged: (_room: VisitRoomState | null) => {
       syncPianoDuetPartnerFromVisit();
       syncActiveVisitCoopAppearances();
+      broadcastSkillHudFromMain({
+        type: 'visit-state-push',
+        skillId: '',
+        payload: { room: desktopVisit?.getSkillVisitRoom() ?? null },
+      });
+    },
+    onRemotePluginMessage: (msg) => {
+      const pid = typeof msg.pluginId === 'string' ? msg.pluginId : '';
+      broadcastSkillHudFromMain({
+        type: 'visit-plugin-recv',
+        skillId: pid,
+        payload: msg,
+      });
+    },
+    onPluginRelayError: (code, msg) => {
+      broadcastSkillHudFromMain({
+        type: 'visit-plugin-error',
+        skillId: '',
+        payload: { code, msg },
+      });
     },
     onRemotePianoMessage: (msg) => {
       const msgType = typeof msg?.t === 'string' ? msg.t : '';
@@ -10866,6 +10965,7 @@ async function bootstrap(): Promise<void> {
         }
         if (!p.repeat && !privacyActive) {
           desktopVisit?.onLocalKeyPulse(p.vk);
+          skillStageBridge.emitKeyPulse(p.vk);
         }
         break;
       }
@@ -11104,6 +11204,7 @@ async function bootstrap(): Promise<void> {
     // Keep Piano Mode active across password fields (#302): politely close eyes, pause
     // playback/rhythm, release keyboard capture, and resume cleanly after password entry.
     pianoController?.setPrivacyMode(privacyActive);
+    skillStageBridge.emitPrivacyChanged(privacyActive);
     syncPianoRhythmKeyboardCapture();
     syncSkillDockState();
     syncSantaHatBubbleUI();
@@ -11116,6 +11217,9 @@ async function bootstrap(): Promise<void> {
     syncKeyboardHoverCursor(false);
     if (treatModeActive) {
       cleanupTreatModeDesktop(true);
+    }
+    if (skillStageBridge.isStageActive()) {
+      skillStageBridge.forceRelease('hidden');
     }
     if (fishingSnapshot.active) {
       stopFishingDesktop();
@@ -11140,6 +11244,16 @@ async function bootstrap(): Promise<void> {
   await listen<boolean>('kuro-pet-visibility', (ev) => {
     if (!Boolean(ev.payload)) {
       cleanupTransientPetOverlays();
+    }
+  });
+
+  await listen<string>('kuro-skill-host-closed', (ev) => {
+    skillStageBridge.handleHostWindowClosed(typeof ev.payload === 'string' ? ev.payload : undefined);
+  });
+
+  window.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape' && skillStageBridge.isStageActive()) {
+      skillStageBridge.forceRelease('escape');
     }
   });
 
