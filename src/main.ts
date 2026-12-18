@@ -6059,7 +6059,25 @@ const IDLE_3D_DISPOSE_MS = 8000;
 let webgl3dUnavailable = false;
 let webglContextLostRecoveryAttempts = 0;
 let webglContextLostRecoveryTimer: number | null = null;
-const WEBGL_RECOVERY_BACKOFF_MS = [400, 1200, 2500] as const;
+let deferred3DRecoveryPending = false;
+const WEBGL_RECOVERY_BACKOFF_MS = [500, 1500, 3000, 6000] as const;
+
+function scheduleDeferred3DRecovery(delayMs: number): void {
+  if (webglContextLostRecoveryTimer !== null) {
+    window.clearTimeout(webglContextLostRecoveryTimer);
+    webglContextLostRecoveryTimer = null;
+  }
+  webglContextLostRecoveryTimer = window.setTimeout(() => {
+    webglContextLostRecoveryTimer = null;
+    if (gameActive || gpuEcoActive || displaySleeping) {
+      deferred3DRecoveryPending = true;
+      return;
+    }
+    if (wants3DNow() && !engine3d && !loading3dPromise) {
+      activateRenderEngine();
+    }
+  }, delayMs);
+}
 let isWin7Ulw = false;
 let lastPadPoints: readonly PadPoint[] = [];
 let padUnavailable = false;
@@ -7369,15 +7387,19 @@ function bindCanvas3dListeners(el: HTMLCanvasElement): void {
         window.clearTimeout(webglContextLostRecoveryTimer);
         webglContextLostRecoveryTimer = null;
       }
-      // Transient sleep/wake or GPU driver resets can take >300ms to restore D3D11/WebGL.
-      // Retry with backoff before ever persisting a fallback out of 3D / Naiwa (#292).
-      webglContextLostRecoveryAttempts = 1;
-      webglContextLostRecoveryTimer = window.setTimeout(() => {
-        webglContextLostRecoveryTimer = null;
-        if (wants3DNow() && !engine3d && !loading3dPromise) {
-          activateRenderEngine();
-        }
-      }, WEBGL_RECOVERY_BACKOFF_MS[0]);
+      // During fullscreen games or display sleep (#314), DXGI/DWM can reset WebGL while the game
+      // still holds exclusive GPU access. Stay in temporary 2D and defer 3D recreation until exit
+      // instead of burning retries and permanently locking the user out of 3D.
+      if (gameActive || gpuEcoActive || displaySleeping) {
+        deferred3DRecoveryPending = true;
+        webglContextLostRecoveryAttempts = 0;
+      } else {
+        // Transient sleep/wake or GPU driver resets can take >300ms to restore D3D11/WebGL.
+        // Retry with backoff before ever persisting a fallback out of 3D / Naiwa (#292).
+        deferred3DRecoveryPending = false;
+        webglContextLostRecoveryAttempts = 1;
+        scheduleDeferred3DRecovery(WEBGL_RECOVERY_BACKOFF_MS[0]);
+      }
     }
   });
 }
@@ -8049,6 +8071,8 @@ function activateRenderEngine(): void {
             notifyHostAppearanceUpdated();
           }
         };
+        webgl3dUnavailable = false;
+        deferred3DRecoveryPending = false;
         webglContextLostRecoveryAttempts = 0;
         if (webglContextLostRecoveryTimer !== null) {
           window.clearTimeout(webglContextLostRecoveryTimer);
@@ -8081,6 +8105,41 @@ function activateRenderEngine(): void {
         canvas3d.classList.remove('webgl-probe-init');
         canvas3d.classList.add('hidden');
         canvas.classList.remove('hidden');
+        // While a fullscreen game or display sleep is still active (#314), never latch
+        // `webgl3dUnavailable` or persist `renderMode: '2d'`: stay in temporary 2D and
+        // automatically rebuild 3D once the game exits or display wakes.
+        if (gameActive || gpuEcoActive || displaySleeping) {
+          deferred3DRecoveryPending = true;
+          webglContextLostRecoveryAttempts = 0;
+          if (webglContextLostRecoveryTimer !== null) {
+            window.clearTimeout(webglContextLostRecoveryTimer);
+            webglContextLostRecoveryTimer = null;
+          }
+          pianoPendingStart = false;
+          pianoPendingPieceKey = undefined;
+          pianoLoadingOverlayActive = false;
+          if (coopTransitionOverlay.getCurrentGame() === 'piano') {
+            coopTransitionOverlay.hide(true);
+          }
+          syncExclusiveSceneActiveToBackend();
+          if (engine) {
+            syncEngine2DState();
+            if (!visitCoopHostEnginePaused) {
+              engine.start();
+            }
+          } else {
+            void ensureEngine2D().then((loaded) => {
+              if (!loaded || active3d) return;
+              canvas3d.classList.add('hidden');
+              canvas.classList.remove('hidden');
+              syncEngine2DState();
+              if (!visitCoopHostEnginePaused) {
+                loaded.start();
+              }
+            });
+          }
+          return;
+        }
         // During transient post-`webglcontextlost` recovery (#292), keep rendering 2D temporarily
         // and retry with backoff BEFORE persisting `{ renderMode: '2d', catBreed: 'black' }`.
         if (
@@ -8096,15 +8155,7 @@ function activateRenderEngine(): void {
           syncExclusiveSceneActiveToBackend();
           const delayMs = WEBGL_RECOVERY_BACKOFF_MS[webglContextLostRecoveryAttempts];
           webglContextLostRecoveryAttempts += 1;
-          if (webglContextLostRecoveryTimer !== null) {
-            window.clearTimeout(webglContextLostRecoveryTimer);
-          }
-          webglContextLostRecoveryTimer = window.setTimeout(() => {
-            webglContextLostRecoveryTimer = null;
-            if (wants3DNow() && !engine3d && !loading3dPromise) {
-              activateRenderEngine();
-            }
-          }, delayMs);
+          scheduleDeferred3DRecovery(delayMs);
           if (engine) {
             syncEngine2DState();
             if (!visitCoopHostEnginePaused) {
@@ -9086,8 +9137,13 @@ async function confirmTailPicker(): Promise<void> {
 }
 
 async function applySettingsPatch(patch: Partial<AppSettings>): Promise<void> {
-  if (patch.renderMode === '3d') {
+  if (patch.renderMode === '3d' || patch.catBreed === 'naiwa') {
     webgl3dUnavailable = false;
+    deferred3DRecoveryPending = false;
+    if (!engine3d) {
+      canvas3dDirty = true;
+      webglContextLostRecoveryAttempts = 1;
+    }
   }
   const prevCatBreed = settings.catBreed;
   const appearancePatch =
@@ -10211,11 +10267,17 @@ async function bootstrap(): Promise<void> {
     previewOpacityOverride = null;
     settings = ev.payload;
     if (
-      (prevRenderMode === '2d' && settings.renderMode !== '2d') ||
-      (settings.catBreed === 'naiwa' && prevCatBreed !== 'naiwa')
+      (settings.renderMode !== '2d' && (prevRenderMode === '2d' || webgl3dUnavailable || !active3d)) ||
+      (settings.catBreed === 'naiwa' && (prevCatBreed !== 'naiwa' || webgl3dUnavailable || !active3d))
     ) {
-      webgl3dUnavailable = false;
-      webglContextLostRecoveryAttempts = 0;
+      if (webgl3dUnavailable || prevRenderMode === '2d' || (settings.catBreed === 'naiwa' && prevCatBreed !== 'naiwa')) {
+        webgl3dUnavailable = false;
+        deferred3DRecoveryPending = false;
+        if (!engine3d) {
+          canvas3dDirty = true;
+          webglContextLostRecoveryAttempts = 1;
+        }
+      }
     }
     lastKnownLockState = settings.clickThroughLocked;
     syncMenuUI();
@@ -11112,6 +11174,17 @@ async function bootstrap(): Promise<void> {
       } else if (wants3DNow() && !visitCoopHostEnginePaused) {
         engine3d.start();
       }
+    } else if (
+      !sleeping &&
+      !gameActive &&
+      !gpuEcoActive &&
+      (deferred3DRecoveryPending || (webgl3dUnavailable && settings.renderMode !== '2d'))
+    ) {
+      deferred3DRecoveryPending = false;
+      webgl3dUnavailable = false;
+      canvas3dDirty = true;
+      webglContextLostRecoveryAttempts = 1;
+      scheduleDeferred3DRecovery(700);
     }
     catAudio.setDisplaySleeping(sleeping);
   });
@@ -11424,15 +11497,32 @@ async function bootstrap(): Promise<void> {
   await Promise.all([
     listen<{ active?: boolean; gameName?: string | null; needsAdmin?: boolean; gpuEco?: boolean }>('kuro-game-active', (ev) => {
       sawGameActiveEvent = true;
+      const wasHeavy = gameActive || gpuEcoActive;
       gameActive = Boolean(ev.payload?.active);
       gpuEcoActive = Boolean(ev.payload?.gpuEco) || gameActive;
+      const nowHeavy = gameActive || gpuEcoActive;
       syncStageArbiterState();
       const wearNow = shouldWearHeadphonesNow();
-      engine?.setGameActive(gameActive || gpuEcoActive);
-      engine3d?.setGameActive(gameActive || gpuEcoActive);
+      engine?.setGameActive(nowHeavy);
+      engine3d?.setGameActive(nowHeavy);
       engine?.setHeadphones(wearNow);
       engine3d?.setHeadphones(wearNow);
       scheduleAgentBubbleLayout();
+
+      // Auto-recover 3D smoothly after exiting a fullscreen game whose DXGI reset lost WebGL (#314)
+      if (
+        wasHeavy &&
+        !nowHeavy &&
+        !displaySleeping &&
+        !active3d &&
+        (deferred3DRecoveryPending || (webgl3dUnavailable && settings.renderMode !== '2d'))
+      ) {
+        deferred3DRecoveryPending = false;
+        webgl3dUnavailable = false;
+        canvas3dDirty = true;
+        webglContextLostRecoveryAttempts = 1;
+        scheduleDeferred3DRecovery(700);
+      }
 
       if (
         isWindowsPlatform() &&

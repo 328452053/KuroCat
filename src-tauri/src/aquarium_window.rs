@@ -1,9 +1,8 @@
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(not(target_os = "linux"))]
 use tauri::{LogicalSize, Size};
@@ -33,7 +32,6 @@ pub fn extract_user_scale_from_snapshot(snapshot: &Option<serde_json::Value>) ->
 }
 
 static AQUARIUM_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-static NEXT_WRITE_ID: AtomicUsize = AtomicUsize::new(0);
 static PROGRAMMATIC_MOVE: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "macos")]
 static AQUARIUM_DRAG_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -91,24 +89,8 @@ pub fn load_aquarium_state() -> Option<serde_json::Value> {
 pub fn save_aquarium_state(snapshot: &serde_json::Value) -> Result<serde_json::Value, String> {
     let _guard = io_lock().lock().map_err(|e| e.to_string())?;
     let path = aquarium_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let write_id = NEXT_WRITE_ID.fetch_add(1, Ordering::Relaxed);
-    let mut tmp_os = path.as_os_str().to_os_string();
-    tmp_os.push(format!(".{}.{write_id}.tmp", std::process::id()));
-    let tmp_path = PathBuf::from(tmp_os);
-
     let bytes = serde_json::to_vec_pretty(snapshot).map_err(|e| e.to_string())?;
-    {
-        let mut f = fs::File::create(&tmp_path).map_err(|e| e.to_string())?;
-        f.write_all(&bytes).map_err(|e| e.to_string())?;
-        let _ = f.sync_all();
-    }
-    if fs::rename(&tmp_path, &path).is_err() {
-        let _ = fs::copy(&tmp_path, &path);
-        let _ = fs::remove_file(&tmp_path);
-    }
+    crate::config::write_file_safely(&path, &bytes).map_err(|e| e.to_string())?;
     Ok(snapshot.clone())
 }
 

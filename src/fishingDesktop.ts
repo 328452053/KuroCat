@@ -3632,6 +3632,8 @@ export class DesktopFishingController {
     this.syncHeadAccessories();
     this.intern.desk.deskGroup.visible = false;
     this.intern.desk.deskGroup.position.y = -1.9;
+    // Tuck/hide seated side hind paws while inside the enclosed wooden sailboat hull so paws never poke out behind the lifebuoy (#316)
+    this.engine3d.setHindPawsVisible(false);
 
     // Preserve cat size (~1:1 with normal typing) while framing the compact sailboat cleanly
     this.intern.orbitAzimuthTarget = this.fishingOrbitAz;
@@ -3724,6 +3726,7 @@ export class DesktopFishingController {
     }
     this.intern.desk.deskGroup.visible = true;
     this.intern.desk.deskGroup.position.y = 0;
+    this.engine3d.setHindPawsVisible(true);
     this.intern.catRoot.position.copy(this.intern.homePos);
     this.intern.bend.x = 0;
     this.intern.bend.z = 0;

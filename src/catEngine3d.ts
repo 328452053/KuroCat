@@ -5518,6 +5518,13 @@ export class KuroCatEngine3D {
     }
   }
 
+  /** Shows or hides the side-tucked seated hind paws (e.g. hidden inside the enclosed sailboat cockpit so paws never clip through the tapered wooden hull, #316). */
+  public setHindPawsVisible(visible: boolean): void {
+    for (const hp of this.hindPaws) {
+      hp.mesh.visible = visible;
+    }
+  }
+
   public cancelHandover(): void {
     const pendingTarget = this.pendingHandoverTarget;
     this.clearPendingHandoverCoalesce(true);
