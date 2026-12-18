@@ -209,6 +209,7 @@ function makeRng(seed) {
   const menuMain = fs.readFileSync(path.join(root, 'src/menuMain.ts'), 'utf8');
   const styleCss = fs.readFileSync(path.join(root, 'src/style.css'), 'utf8');
   const dualDemo = fs.readFileSync(path.join(root, 'src/visit/demos/dualFishingDemo.ts'), 'utf8');
+  const pianoDesktop = fs.readFileSync(path.join(root, 'src/piano/catPianoDesktop.ts'), 'utf8');
 
   assert.ok(
     menuMain.includes("removeItem(LEGACY_BUILTIN_BREEDS_COLLAPSED_STORAGE_KEY)"),
@@ -238,7 +239,12 @@ function makeRng(seed) {
     dualDemo.includes('rollDualFishingBite') && dualDemo.includes('resolveDualFishingVictoryCatch'),
     'dualFishingDemo.ts must use exact weighted 80/20 bite & victory loot functions',
   );
-  console.log('PASS [6/6] Static regression guards for orphaned breed collapse & dual fishing');
+  assert.ok(
+    pianoDesktop.includes('onStagePointerMove') &&
+      pianoDesktop.includes('nextAutoHide !== prevAutoHide'),
+    'catPianoDesktop.ts must wake toolbar on pointermove and notify onLayoutChange on autohide toggle for Win7 ULW & fit sync',
+  );
+  console.log('PASS [6/6] Static regression guards for orphaned breed collapse, dual fishing & piano toolbar reveal');
 }
 
 console.log('\nALL 6 DUAL-FISHING & BREED-COLLAPSE SUITES PASSED!');

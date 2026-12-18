@@ -832,6 +832,12 @@ export class DesktopPianoController {
     this.setStagePointerInside(true);
   };
 
+  private readonly onStagePointerMove = () => {
+    if (!this.stagePointerInside) {
+      this.setStagePointerInside(true);
+    }
+  };
+
   private readonly onStagePointerLeave = () => {
     this.setStagePointerInside(false);
   };
@@ -975,6 +981,7 @@ export class DesktopPianoController {
     });
     this.rhythmCanvas.addEventListener('pointerdown', this.onRhythmCanvasClick);
     this.stageHostEl?.addEventListener('pointerenter', this.onStagePointerEnter);
+    this.stageHostEl?.addEventListener('pointermove', this.onStagePointerMove);
     this.stageHostEl?.addEventListener('pointerleave', this.onStagePointerLeave);
     this.topBarEl.addEventListener('pointerenter', this.onTopBarPointerEnter);
     this.topBarEl.addEventListener('pointerleave', this.onTopBarPointerLeave);
@@ -2961,6 +2968,7 @@ export class DesktopPianoController {
     } else {
       document.documentElement.style.removeProperty('--piano-bottom-lift-y');
     }
+    this.callbacks.onLayoutChange?.();
   }
 
   private clearBarAutoHideTimer(): void {
@@ -2989,18 +2997,27 @@ export class DesktopPianoController {
   }
 
   private syncToolbarVisibility(): void {
+    const prevAutoHide = this.topBarEl.classList.contains('kc-piano-bar-autohide');
     if (this.shouldForceShowToolbar()) {
       this.clearBarAutoHideTimer();
       this.topBarEl.classList.remove('kc-piano-bar-autohide');
     } else {
       this.topBarEl.classList.add('kc-piano-bar-autohide');
     }
+    const nextAutoHide = this.topBarEl.classList.contains('kc-piano-bar-autohide');
+    if (nextAutoHide !== prevAutoHide) {
+      this.callbacks.onLayoutChange?.();
+    }
   }
 
   private scheduleToolbarAutoHide(delayMs = 1500): void {
     this.clearBarAutoHideTimer();
     if (this.shouldForceShowToolbar()) {
+      const wasHidden = this.topBarEl.classList.contains('kc-piano-bar-autohide');
       this.topBarEl.classList.remove('kc-piano-bar-autohide');
+      if (wasHidden) {
+        this.callbacks.onLayoutChange?.();
+      }
       return;
     }
     this.barAutoHideTimer = window.setTimeout(() => {
@@ -3245,6 +3262,7 @@ export class DesktopPianoController {
     this.unsubLocaleChange = null;
     this.rhythmCanvas.removeEventListener('pointerdown', this.onRhythmCanvasClick);
     this.stageHostEl?.removeEventListener('pointerenter', this.onStagePointerEnter);
+    this.stageHostEl?.removeEventListener('pointermove', this.onStagePointerMove);
     this.stageHostEl?.removeEventListener('pointerleave', this.onStagePointerLeave);
     this.topBarEl.removeEventListener('pointerenter', this.onTopBarPointerEnter);
     this.topBarEl.removeEventListener('pointerleave', this.onTopBarPointerLeave);
