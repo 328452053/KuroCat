@@ -5331,7 +5331,19 @@ function getMenuMatchVibeCounts(
   const stats = snap?.matchLobbyStats;
   if (!stats) return { playing: 0, waiting: 0 };
   if (vibe === 'any' || vibe === 'chill') {
-    return { playing: stats.playing.any || 0, waiting: stats.waiting.any || 0 };
+    const pluginsSum = Object.values(stats.playing.plugins || {}).reduce(
+      (acc, n) => acc + (Number.isFinite(n) && n > 0 ? n : 0),
+      0,
+    );
+    const gamesSum =
+      (stats.playing.fishing || 0) +
+      (stats.playing.cafe || 0) +
+      (stats.playing.piano || 0) +
+      pluginsSum;
+    return {
+      playing: Math.max(0, (stats.playing.any || 0) - gamesSum),
+      waiting: stats.waiting.any || 0,
+    };
   }
   if (vibe === 'fishing') {
     return { playing: stats.playing.fishing || 0, waiting: stats.waiting.fishing || 0 };
@@ -5405,19 +5417,17 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
   }
 
   if (onlineBadgeEl) {
-    const totalOnline =
-      snap?.matchLobbyStats?.online ??
-      (snap?.status === 'online' && snap.onlineCount > 0 ? snap.onlineCount : 0);
-    const badgeKey = totalOnline > 0 ? String(totalOnline) : '';
+    const totalPlaying = snap?.matchLobbyStats?.playing.any ?? 0;
+    const badgeKey = totalPlaying > 0 ? String(totalPlaying) : '';
     if (badgeKey !== lastMatchOnlineBadgeKey) {
       lastMatchOnlineBadgeKey = badgeKey;
-      if (totalOnline > 0) {
+      if (totalPlaying > 0) {
         onlineBadgeEl.classList.remove('hidden');
         onlineBadgeEl.textContent = '';
         const dot = document.createElement('span');
         dot.className = 'visit-match-live-dot';
         const txt = document.createElement('span');
-        txt.textContent = `${formatCompactMatchCount(totalOnline)} 人在线`;
+        txt.textContent = `${formatCompactMatchCount(totalPlaying)} 猫正在联机`;
         onlineBadgeEl.append(dot, txt);
       } else {
         onlineBadgeEl.classList.add('hidden');
@@ -5455,7 +5465,10 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         if (isMatching && !isActive) {
           btn.title = '正在匹配中，点上方取消后再切换玩法';
         } else if (playing > 0) {
-          btn.title = `${opt.fullLabel} · 当前 ${playing} 人在线同玩`;
+          btn.title =
+            opt.vibe === 'any'
+              ? `${opt.fullLabel} · 当前 ${playing} 猫正在串门闲逛`
+              : `${opt.fullLabel} · 当前 ${playing} 猫正在同玩`;
         } else {
           btn.title = opt.fullLabel;
         }
@@ -5474,7 +5487,7 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         if (playing > 0) {
           const badge = document.createElement('span');
           badge.className = 'visit-vibe-badge is-playing';
-          badge.textContent = `${formatCompactMatchCount(playing)}人`;
+          badge.textContent = `${formatCompactMatchCount(playing)}猫`;
           btn.appendChild(badge);
         }
 
