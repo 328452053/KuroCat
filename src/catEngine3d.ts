@@ -6170,6 +6170,122 @@ export class KuroCatEngine3D {
     }
   }
 
+  /**
+   * Captures a standalone vertical transparent sprite (shoulder at top, paw + toes at bottom)
+   * of the active character's REAL 3D arm & paw (including built-in fur shaders, tuxedo mittens,
+   * tabby stripes, and custom 3D wardrobe/Plaza sleeves such as hoodies), or the artist's
+   * original paw PNG for 2D sprite skins. Restores the live scene before returning so zero
+   * flicker is visible on screen.
+   */
+  public captureArmPawDataUrl(side: 'left' | 'right' = 'right'): string | null {
+    if (this.disposed || this.isContextLost()) return null;
+    // 2D custom sprite characters carry the artist's original paw PNG directly!
+    if (this.plazaCustomInput?.kind === 'sprite_2d') {
+      const layers = this.plazaCustomInput.sprite2d?.layers;
+      const pick =
+        side === 'left'
+          ? layers?.leftPaw?.dataUrl || layers?.rightPaw?.dataUrl
+          : layers?.rightPaw?.dataUrl || layers?.leftPaw?.dataUrl;
+      if (pick && pick.startsWith('data:image/')) return pick;
+      return null;
+    }
+    // Non-cat / external GLB / procedural characters hide `this.arms`
+    if (this.activeCustomAdapter && this.activeCustomAdapter.isReady?.() !== false) {
+      return null;
+    }
+    const wantSign = side === 'left' ? -1 : 1;
+    const arm = this.arms.find((a) => a.s === wantSign) ?? this.arms[0];
+    if (!arm || (!arm.limb.fill.mesh.visible && !arm.paw.visible)) {
+      return null;
+    }
+
+    const posAttr = arm.limb.fill.mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+    const normAttr = arm.limb.fill.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    if (!posAttr || !normAttr) return null;
+
+    const savedPos = new Float32Array(posAttr.array as Float32Array);
+    const savedNorm = new Float32Array(normAttr.array as Float32Array);
+    const savedCaps = arm.limb.caps.map((cap) => ({
+      cap,
+      pos: cap.position.clone(),
+      quat: cap.quaternion.clone(),
+      scale: cap.scale.clone(),
+      vis: cap.visible,
+    }));
+    const savedPawPos = arm.paw.position.clone();
+    const savedPawQuat = arm.paw.quaternion.clone();
+    const savedPawScale = arm.paw.scale.clone();
+    const savedPawVis = arm.paw.visible;
+    const savedFillVis = arm.limb.fill.mesh.visible;
+
+    const savedSceneVis = this.scene.children.map((child) => ({ child, vis: child.visible }));
+    const keepSet = new Set<THREE.Object3D>([arm.limb.fill.mesh, arm.paw, ...arm.limb.caps]);
+
+    try {
+      for (const entry of savedSceneVis) {
+        if (entry.child instanceof THREE.Light || keepSet.has(entry.child)) {
+          entry.child.visible = true;
+        } else {
+          entry.child.visible = false;
+        }
+      }
+      arm.limb.fill.mesh.visible = true;
+      for (const cap of arm.limb.caps) cap.visible = true;
+      arm.paw.visible = true;
+
+      // Pose vertically downward along -Y facing +Z so both built-in fur shaders and
+      // wardrobeParts3d custom sleeve textures (`n.x` width + `vAlong` length) align 1:1!
+      arm.limb.update(
+        (u, out) => {
+          out.set(0, mix(0.58, -0.44, u), 0);
+        },
+        (u) => mix(0.146, 0.104, smoothstep(0.0, 0.9, u)),
+      );
+      arm.paw.position.set(0, -0.46, 0.024);
+      arm.paw.scale.set(0.156, 0.108, 0.148);
+      arm.paw.quaternion.setFromEuler(new THREE.Euler(Math.PI * 0.42, 0, 0));
+
+      const cw = Math.max(1, this.canvas.width);
+      const ch = Math.max(1, this.canvas.height);
+      const aspect = cw / ch;
+      const halfH = 0.74;
+      const halfW = halfH * aspect;
+      const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 12);
+      orthoCam.position.set(0, -0.01, 3.0);
+      orthoCam.lookAt(0, -0.01, 0);
+      orthoCam.updateProjectionMatrix();
+
+      this.renderer.render(this.scene, orthoCam);
+      return this.canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      (posAttr.array as Float32Array).set(savedPos);
+      posAttr.needsUpdate = true;
+      (normAttr.array as Float32Array).set(savedNorm);
+      normAttr.needsUpdate = true;
+      for (const c of savedCaps) {
+        c.cap.position.copy(c.pos);
+        c.cap.quaternion.copy(c.quat);
+        c.cap.scale.copy(c.scale);
+        c.cap.visible = c.vis;
+      }
+      arm.paw.position.copy(savedPawPos);
+      arm.paw.quaternion.copy(savedPawQuat);
+      arm.paw.scale.copy(savedPawScale);
+      arm.paw.visible = savedPawVis;
+      arm.limb.fill.mesh.visible = savedFillVis;
+      for (const entry of savedSceneVis) {
+        entry.child.visible = entry.vis;
+      }
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } catch {
+        // ignore restore render errors
+      }
+    }
+  }
+
   public setTabletActive(active: boolean): void {
     const next = Boolean(active);
     if (next !== this.desk.isTabletActive()) {

@@ -276,3 +276,94 @@ export async function cropHeadPortraitFromDataUrl(
     return null;
   }
 }
+
+/**
+ * Tightly trims a transparent vertical arm+paw capture (shoulder at top, paw at bottom)
+ * so it can be cleanly stretched/positioned from an avatar frame onto a mini-game board.
+ */
+export async function trimVerticalArmSpriteFromDataUrl(
+  rawDataUrl: string | null | undefined,
+  maxHeight = 256,
+): Promise<string | null> {
+  if (!rawDataUrl || typeof rawDataUrl !== 'string' || !rawDataUrl.startsWith('data:image/')) {
+    return null;
+  }
+  const img = await loadImageElement(rawDataUrl);
+  if (!img || img.naturalWidth < 8 || img.naturalHeight < 8) return null;
+
+  const srcW = img.naturalWidth;
+  const srcH = img.naturalHeight;
+  const scanScale = Math.min(1, PORTRAIT_SCAN_MAX / Math.max(srcW, srcH));
+  const scanW = Math.max(16, Math.round(srcW * scanScale));
+  const scanH = Math.max(16, Math.round(srcH * scanScale));
+
+  const scanCanvas = document.createElement('canvas');
+  scanCanvas.width = scanW;
+  scanCanvas.height = scanH;
+  const scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+  if (!scanCtx) return null;
+
+  scanCtx.clearRect(0, 0, scanW, scanH);
+  scanCtx.drawImage(img, 0, 0, scanW, scanH);
+
+  let pixels: Uint8ClampedArray;
+  try {
+    pixels = scanCtx.getImageData(0, 0, scanW, scanH).data;
+  } catch {
+    return null;
+  }
+
+  let minX = scanW;
+  let maxX = -1;
+  let minY = scanH;
+  let maxY = -1;
+  for (let y = 0; y < scanH; y++) {
+    const rowOff = y * scanW * 4;
+    for (let x = 0; x < scanW; x++) {
+      if (pixels[rowOff + x * 4 + 3] > 16) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX <= minX || maxY <= minY) return null;
+
+  const invScale = 1 / scanScale;
+  const padX = Math.max(2, Math.round((maxX - minX + 1) * invScale * 0.06));
+  const padY = 2;
+  const sx = clamp(Math.floor(minX * invScale) - padX, 0, srcW - 1);
+  const sy = clamp(Math.floor(minY * invScale) - padY, 0, srcH - 1);
+  const ex = clamp(Math.ceil((maxX + 1) * invScale) + padX, sx + 4, srcW);
+  const ey = clamp(Math.ceil((maxY + 1) * invScale) + padY, sy + 4, srcH);
+  const cropW = ex - sx;
+  const cropH = ey - sy;
+
+  const outScale = Math.min(1, maxHeight / Math.max(cropH, 1));
+  const outW = Math.max(16, Math.round(cropW * outScale));
+  const outH = Math.max(24, Math.round(cropH * outScale));
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return null;
+
+  outCtx.clearRect(0, 0, outW, outH);
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.drawImage(img, sx, sy, cropW, cropH, 0, 0, outW, outH);
+
+  try {
+    const webp = outCanvas.toDataURL('image/webp', 0.92);
+    if (webp && webp.startsWith('data:image/webp')) return webp;
+  } catch {
+    // fallback to png below
+  }
+  try {
+    return outCanvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}

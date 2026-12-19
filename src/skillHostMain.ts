@@ -81,12 +81,14 @@ interface SkillVisitRoomSnapshot {
     nick: string;
     breed: string;
     avatarDataUrl?: string;
+    pawDataUrl?: string;
   };
   peer: {
     uid: string;
     nick: string;
     breed: string;
     avatarDataUrl?: string;
+    pawDataUrl?: string;
   };
   freeChatUnlocked: boolean;
   anonymous: boolean;
@@ -203,6 +205,7 @@ let currentPetMeta: {
   renderMode: string;
   locale: string;
   avatarDataUrl?: string;
+  pawDataUrl?: string;
 } = {
   breed: 'black',
   name: '小黑猫',
@@ -688,6 +691,7 @@ async function refreshPetMeta(): Promise<void> {
         renderMode: String(settings.renderMode || '3d'),
         locale: resolvedLocale,
         ...(currentPetMeta.avatarDataUrl ? { avatarDataUrl: currentPetMeta.avatarDataUrl } : {}),
+        ...(currentPetMeta.pawDataUrl ? { pawDataUrl: currentPetMeta.pawDataUrl } : {}),
       };
     }
   } catch {
@@ -1495,7 +1499,7 @@ async function init(): Promise<void> {
       if (msg.type === 'visit-state-push' && !loopbackRole && (activePermissions.has('visit.coop') || activePermissions.has('pet.meta'))) {
         if (msg.skillId && activeSkillId && msg.skillId !== activeSkillId) return;
         const selfMeta = msg.payload?.selfMeta as
-          | { name?: unknown; breed?: unknown; avatarDataUrl?: unknown }
+          | { name?: unknown; breed?: unknown; avatarDataUrl?: unknown; pawDataUrl?: unknown }
           | undefined;
         let petMetaChanged = false;
         if (selfMeta && typeof selfMeta === 'object') {
@@ -1513,6 +1517,14 @@ async function init(): Promise<void> {
             selfMeta.avatarDataUrl !== currentPetMeta.avatarDataUrl
           ) {
             currentPetMeta.avatarDataUrl = selfMeta.avatarDataUrl;
+            petMetaChanged = true;
+          }
+          const nextPawUrl =
+            typeof selfMeta.pawDataUrl === 'string' && selfMeta.pawDataUrl.startsWith('data:image/')
+              ? selfMeta.pawDataUrl
+              : undefined;
+          if (nextPawUrl !== currentPetMeta.pawDataUrl) {
+            currentPetMeta.pawDataUrl = nextPawUrl;
             petMetaChanged = true;
           }
         }

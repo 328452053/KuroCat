@@ -851,7 +851,8 @@ function handleFx(fx: VisitGuestFxPayload): void {
   }
   if (fx.kind === 'capture-request') {
     const dataUrl = engine.captureFrameDataUrl() ?? null;
-    emitAction({ action: 'capture-response', reqId: fx.reqId, dataUrl });
+    const pawDataUrl = engine.captureArmPawDataUrl('right') ?? null;
+    emitAction({ action: 'capture-response', reqId: fx.reqId, dataUrl, pawDataUrl });
   }
 }
 
