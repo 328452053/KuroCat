@@ -604,6 +604,7 @@ export class DesktopVisitManager {
   private pendingPianoInvite: VisitPianoInvite | null = null;
   private pendingGameInvite: VisitGameInvite | null = null;
   private pendingPluginInvite: PendingPluginInvite | null = null;
+  private autoJoinedPlugin: { id: string; at: number } | null = null;
   private pendingFriendReqCard: VisitIncomingFriendRequest | null = null;
   private outgoingInvite: OutgoingInviteState | null = null;
   private room: VisitRoomState | null = null;
@@ -2755,14 +2756,25 @@ export class DesktopVisitManager {
     }
   }
 
-  public getSkillVisitRoom(): {
+  public getSkillVisitRoom(forSkillId?: string): {
     roomId: string;
     role: 'host' | 'guest';
     peer: { uid: string; nick: string; breed: string };
     freeChatUnlocked: boolean;
     anonymous: boolean;
+    autoJoined?: boolean;
   } | null {
     if (!this.room || this.demoMode) return null;
+    let autoJoined = false;
+    if (
+      forSkillId &&
+      this.autoJoinedPlugin &&
+      this.autoJoinedPlugin.id === forSkillId &&
+      Date.now() - this.autoJoinedPlugin.at < 15_000
+    ) {
+      autoJoined = true;
+      this.autoJoinedPlugin = null;
+    }
     return {
       roomId: this.room.roomId,
       role: this.room.role,
@@ -2773,6 +2785,7 @@ export class DesktopVisitManager {
       },
       freeChatUnlocked: Boolean(this.room.freeChatUnlocked),
       anonymous: Boolean(this.room.anonymous),
+      ...(autoJoined ? { autoJoined: true } : {}),
     };
   }
 
@@ -5170,6 +5183,9 @@ export class DesktopVisitManager {
           }
           this.togglePianoInvitePopover(true);
           break;
+        case 'invite-coop-skill':
+          void this.inviteCoopPluginSkill(cmd);
+          break;
         case 'demo-knock':
           this.startLocalDemoKnock(cmd.breed ?? 'orange-tabby', cmd.nick ?? '大橘猫');
           break;
@@ -5878,9 +5894,11 @@ export class DesktopVisitManager {
     }
 
     if (this.host.isTauri) {
+      this.autoJoinedPlugin = { id: targetId, at: Date.now() };
       try {
         await invoke('skills_open_window', { id: targetId });
       } catch (err) {
+        this.autoJoinedPlugin = null;
         this.showHostBubble(`⚠️ 打开《${invite.skillName}》失败：${String(err || '')}`, 4000);
         this.scheduleHitRectSync();
         return;
@@ -5892,6 +5910,99 @@ export class DesktopVisitManager {
     this.showHostBubble(`🎮 已加入《${invite.skillName}》联机！`, 2600);
     this.scheduleHitRectSync();
     this.broadcastState();
+  }
+
+  private async inviteCoopPluginSkill(info: {
+    pluginId: string;
+    skillCode: string;
+    skillName: string;
+    version: string;
+  }): Promise<void> {
+    if (!info.pluginId) return;
+    if (this.host.isTauri) {
+      try {
+        await invoke('skills_open_window', { id: info.pluginId });
+      } catch (err) {
+        this.showHostBubble(`⚠️ 打开《${info.skillName}》失败：${String(err || '')}`, 3600);
+        return;
+      }
+    }
+    if (this.room && !this.demoMode) {
+      this.client.sendRelay({
+        t: 'v_plugin_invite',
+        pluginId: info.pluginId,
+        skillCode: info.skillCode || '',
+        skillName: info.skillName.slice(0, 48),
+        version: info.version || '1.0.0',
+        meta: {},
+      });
+      this.showHostBubble(
+        `🎮 已向 ${this.getPeerDisplayName()} 发出《${info.skillName}》联机邀请…`,
+        3200,
+      );
+    }
+  }
+
+  private async refreshToyPopoverCoopSkills(): Promise<void> {
+    if (!this.toyPopoverEl) return;
+    this.toyPopoverEl.querySelectorAll('.vt-coop-skill-btn').forEach((el) => el.remove());
+    if (!this.host.isTauri) return;
+    try {
+      const list = await invoke<
+        Array<{
+          id?: string;
+          code?: string;
+          version?: string;
+          enabled?: boolean;
+          permissions?: string[];
+          name?: Record<string, string>;
+        }>
+      >('skills_list');
+      if (!Array.isArray(list)) return;
+      const coopSkills = list.filter(
+        (s) =>
+          s &&
+          s.id &&
+          s.enabled !== false &&
+          Array.isArray(s.permissions) &&
+          s.permissions.includes('visit.coop'),
+      );
+      const snapBtn = this.toyPopoverEl.querySelector('#btn-toy-snap');
+      for (const s of coopSkills.slice(0, 6)) {
+        const title =
+          s.name?.['zh-CN'] ||
+          s.name?.['en-US'] ||
+          (s.name ? Object.values(s.name)[0] : '') ||
+          s.code ||
+          s.id!;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'vt-btn accent vt-coop-skill-btn';
+        btn.title = `邀请好友一起玩《${title}》`;
+        btn.textContent = `🎮 ${title.slice(0, 8)}`;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.toggleToyPopover(false);
+          void this.inviteCoopPluginSkill({
+            pluginId: s.id!,
+            skillCode: s.code || '',
+            skillName: title,
+            version: s.version || '1.0.0',
+          });
+        });
+        if (snapBtn) {
+          this.toyPopoverEl.insertBefore(btn, snapBtn);
+        } else {
+          this.toyPopoverEl.appendChild(btn);
+        }
+      }
+      if (this.toysOpen) {
+        this.repositionVisitFloatingControls();
+        this.scheduleHitRectSync();
+      }
+    } catch {
+      // ignore
+    }
   }
 
   private declinePluginInvite(): void {
@@ -6361,7 +6472,10 @@ export class DesktopVisitManager {
     }
     this.toysOpen = open;
     this.toyPopoverEl.classList.toggle('hidden', !open);
-    if (open) this.repositionVisitFloatingControls();
+    if (open) {
+      void this.refreshToyPopoverCoopSkills();
+      this.repositionVisitFloatingControls();
+    }
     this.syncMainPriorityOnTop();
     if (!open) this.scheduleHoverPillFade();
     this.scheduleHitRectSync();

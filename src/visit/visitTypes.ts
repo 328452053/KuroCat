@@ -245,6 +245,7 @@ export type VisitMenuCommand =
   | { action: 'send-bubble'; text: string }
   | { action: 'pet-guest'; kind?: 'head' | 'chin' }
   | { action: 'open-piano-coop' }
+  | { action: 'invite-coop-skill'; pluginId: string; skillCode: string; skillName: string; version: string }
   | { action: 'demo-knock'; breed?: string; nick?: string }
   | { action: 'update-nick'; nick: string };
 

@@ -5788,12 +5788,41 @@ html.win7-ulw-mode .inline-wardrobe-strip {
 
 .visit-subtabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 3px;
   padding: 3px;
   border-radius: 10px;
   background: rgba(0, 0, 0, 0.30);
   border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.visit-subtabs.is-visiting {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.visit-coop-empty {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: rgba(180, 172, 200, 0.85);
+  text-align: center;
+  padding: 12px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+}
+
+.visit-coop-empty.hidden {
+  display: none;
+}
+
+#visit-pane-games {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#visit-pane-games.hidden {
+  display: none;
 }
 
 .visit-subtabs.hidden {

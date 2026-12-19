@@ -755,7 +755,7 @@ if (skillHudChannel) {
       broadcastSkillHudFromMain({
         type: 'visit-state-push',
         skillId: msg.skillId || '',
-        payload: { room: desktopVisit?.getSkillVisitRoom() ?? null },
+        payload: { room: desktopVisit?.getSkillVisitRoom(msg.skillId || undefined) ?? null },
       });
       return;
     }
