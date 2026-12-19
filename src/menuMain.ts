@@ -489,6 +489,9 @@ const LAST_VISIT_MATCH_VIBE_STORAGE_KEY = 'kurocat_visit_match_vibe_v1';
 
 function normalizeMenuMatchVibe(raw: unknown): VisitMatchVibe {
   const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (s === 'chill' || s === 'study') {
+    return 'chill';
+  }
   if (s === 'fishing' || s === 'cafe' || s === 'piano') {
     return s;
   }
@@ -3693,8 +3696,9 @@ async function bootstrap(): Promise<void> {
             }
             break;
           }
-          selectedMenuMatchVibe = vibe;
-          saveLastVisitMatchVibe(vibe);
+          // Clicking an already-selected intent toggles back to pure full-pool random matching ('any')
+          selectedMenuMatchVibe = selectedMenuMatchVibe === vibe ? 'any' : vibe;
+          saveLastVisitMatchVibe(selectedMenuMatchVibe);
           renderMenuMatchVibeGrid(lastMenuVisitSnap);
           break;
         }
@@ -5266,11 +5270,11 @@ function formatCompactMatchCount(count: number): string {
 function getMenuMatchVibeOptions(): MenuMatchVibeOption[] {
   const list: MenuMatchVibeOption[] = [
     {
-      vibe: 'any',
-      emoji: '🎲',
-      pillLabel: '随便偶遇',
-      ctaLabel: '随机匹配',
-      fullLabel: '随便偶遇（全池秒配）',
+      vibe: 'chill',
+      emoji: '🐾',
+      pillLabel: '挂机陪坐',
+      ctaLabel: '挂机陪坐',
+      fullLabel: '挂机陪坐（安静打字/摸鱼）',
     },
     {
       vibe: 'fishing',
@@ -5308,6 +5312,15 @@ function getMenuMatchVibeOptions(): MenuMatchVibeOption[] {
 }
 
 function resolveMenuMatchVibeOption(vibe: VisitMatchVibe): MenuMatchVibeOption {
+  if (vibe === 'any') {
+    return {
+      vibe: 'any',
+      emoji: '🎲',
+      pillLabel: '随机匹配',
+      ctaLabel: '随机匹配',
+      fullLabel: '全池随机秒配',
+    };
+  }
   const options = getMenuMatchVibeOptions();
   const hit = options.find((o) => o.vibe === vibe);
   if (hit) return hit;
@@ -5321,7 +5334,13 @@ function resolveMenuMatchVibeOption(vibe: VisitMatchVibe): MenuMatchVibeOption {
       fullLabel: pid,
     };
   }
-  return options[0];
+  return {
+    vibe: 'any',
+    emoji: '🎲',
+    pillLabel: '随机匹配',
+    ctaLabel: '随机匹配',
+    fullLabel: '全池随机秒配',
+  };
 }
 
 function getMenuMatchVibeCounts(
@@ -5392,11 +5411,13 @@ function syncMatchToggleButtonAndHint(snap: VisitPublicSnapshot | null): void {
           ? '正在全池寻找有缘猫友，匹配成功立刻见面…'
           : `优先匹配同选「${cur.pillLabel}」玩家，无同选自动全池偶遇…`;
     } else if (selectedMenuMatchVibe === 'any') {
-      hintEl.textContent = '全池随机秒配 · 对方选了玩法也可一键开局';
+      hintEl.textContent = '直接点上方全池秒配 · 或点选下方指定玩法';
+    } else if (selectedMenuMatchVibe === 'chill') {
+      hintEl.textContent = '优先配同样安静挂机陪坐的猫友 · 再点一次取消';
     } else if (selectedMenuMatchVibe.startsWith('plugin:')) {
-      hintEl.textContent = '优先同选直开 · 若对方未安装可先串门或邀请安装';
+      hintEl.textContent = '优先同选直开 · 再点一次取消回到随机';
     } else {
-      hintEl.textContent = `优先同选「${cur.pillLabel}」直开 · 无同选自动全池兜底`;
+      hintEl.textContent = `优先同选「${cur.pillLabel}」直开 · 再点一次取消`;
     }
   }
 }
@@ -5409,6 +5430,7 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
 
   if (
     !isMatching &&
+    selectedMenuMatchVibe !== 'any' &&
     hasLoadedInlineSkills() &&
     !options.some((o) => o.vibe === selectedMenuMatchVibe)
   ) {
@@ -5427,7 +5449,7 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         const dot = document.createElement('span');
         dot.className = 'visit-match-live-dot';
         const txt = document.createElement('span');
-        txt.textContent = `${formatCompactMatchCount(totalPlaying)} 猫正在联机`;
+        txt.textContent = `${formatCompactMatchCount(totalPlaying)} 人正在联机`;
         onlineBadgeEl.append(dot, txt);
       } else {
         onlineBadgeEl.classList.add('hidden');
@@ -5459,16 +5481,15 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         if (isMatching && !isActive) btn.classList.add('is-locked');
         btn.dataset.action = 'visit-pick-vibe';
         btn.dataset.vibe = opt.vibe;
-        btn.setAttribute('role', 'radio');
-        btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
 
         if (isMatching && !isActive) {
           btn.title = '正在匹配中，点上方取消后再切换玩法';
         } else if (playing > 0) {
           btn.title =
-            opt.vibe === 'any'
-              ? `${opt.fullLabel} · 当前 ${playing} 猫正在串门闲逛`
-              : `${opt.fullLabel} · 当前 ${playing} 猫正在同玩`;
+            opt.vibe === 'chill'
+              ? `${opt.fullLabel} · 当前 ${playing} 人正在桌面陪坐`
+              : `${opt.fullLabel} · 当前 ${playing} 人正在同玩`;
         } else {
           btn.title = opt.fullLabel;
         }
@@ -5487,7 +5508,7 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         if (playing > 0) {
           const badge = document.createElement('span');
           badge.className = 'visit-vibe-badge is-playing';
-          badge.textContent = `${formatCompactMatchCount(playing)}猫`;
+          badge.textContent = `${formatCompactMatchCount(playing)}人`;
           btn.appendChild(badge);
         }
 
