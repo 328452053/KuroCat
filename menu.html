@@ -1393,11 +1393,10 @@
                 </div>
               </div>
 
-              <!-- Row 3: Clean 3-Subtab Switcher (Friends | Blind-Box Match | Co-op Games) -->
+              <!-- Row 3: Clean 2-Subtab Switcher (Friends | Blind-Box Match, shown when idle) -->
               <div class="visit-subtabs" id="visit-subtabs" role="tablist">
                 <button class="visit-subtab active" type="button" id="btn-visit-subtab-friends" data-action="visit-switch-subtab" data-subtab="friends" role="tab">👥 好友</button>
                 <button class="visit-subtab" type="button" id="btn-visit-subtab-match" data-action="visit-switch-subtab" data-subtab="match" role="tab">🎲 盲盒</button>
-                <button class="visit-subtab" type="button" id="btn-visit-subtab-games" data-action="visit-switch-subtab" data-subtab="games" role="tab">🎮 游戏</button>
               </div>
 
               <!-- ─── PANE 1: FRIENDS & KNOCK ─── -->
@@ -1454,50 +1453,56 @@
               <div class="visit-pane hidden" id="visit-pane-match">
                 <button class="visit-mini-btn primary visit-match-go" type="button" id="btn-visit-match-toggle" data-action="visit-match-toggle">🎲 随机匹配</button>
               </div>
-
-              <!-- ─── PANE 3: CO-OP GAMES (visit.coop Skills) ─── -->
-              <div class="visit-pane hidden" id="visit-pane-games">
-                <div class="visit-coop-empty" id="visit-coop-empty">
-                  暂无联机游戏 · 点下方「联机广场」或「+ 添加游戏」安装
-                </div>
-                <div class="interact-mode-grid inline-skills-grid" id="visit-coop-skills-list"></div>
-
-                <div class="inline-import-drawer hidden" id="visit-coop-import-drawer">
-                  <div class="inline-import-row">
-                    <input
-                      type="text"
-                      id="visit-coop-code-input"
-                      class="nametag-input inline-code-input"
-                      placeholder="粘贴联机技能码（如 KCS-COOP-GOMOKU）…"
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                    <button
-                      type="button"
-                      class="inline-import-submit-btn"
-                      id="btn-visit-coop-import"
-                    >下载</button>
-                  </div>
-                </div>
-                <div class="wardrobe-status-msg hidden" id="visit-coop-status" role="status"></div>
-
-                <div class="inline-wardrobe-bar" id="visit-coop-bar">
-                  <button
-                    type="button"
-                    class="inline-studio-link-btn"
-                    id="btn-visit-open-coop-plaza"
-                    title="打开技能广场浏览联机游戏"
-                  >联机广场 ↗</button>
-                  <button
-                    class="inline-wardrobe-mini-btn"
-                    id="btn-visit-coop-import-toggle"
-                    type="button"
-                    title="粘贴联机技能码或本地开发目录"
-                  >+ 添加游戏</button>
-                </div>
-              </div>
             </div>
           </section>
+
+          <!-- Installed Co-op Skills (auto-hidden when 0 installed; matches Interact skills section) -->
+          <section class="inline-skills-section hidden" id="visit-coop-section">
+            <div class="inline-skills-head">
+              <span class="card-title-group">
+                <span class="inline-skills-label">🎮 联机游戏</span>
+                <span class="breed-count-badge" id="visit-coop-count">0</span>
+              </span>
+            </div>
+            <div class="interact-mode-grid inline-skills-grid" id="visit-coop-skills-list"></div>
+          </section>
+
+          <!-- Permanent Bottom Sticky Dock (matches Appearance & Interact tabs 1:1) -->
+          <div class="inline-wardrobe-strip inline-skills-strip" id="visit-coop-strip">
+            <div class="inline-import-drawer hidden" id="visit-coop-import-drawer">
+              <div class="inline-import-row">
+                <input
+                  type="text"
+                  id="visit-coop-code-input"
+                  class="nametag-input inline-code-input"
+                  placeholder="粘贴联机技能码（如 KCS-COOP-GOMOKU）…"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button
+                  type="button"
+                  class="inline-import-submit-btn"
+                  id="btn-visit-coop-import"
+                >下载</button>
+              </div>
+            </div>
+            <div class="wardrobe-status-msg hidden" id="visit-coop-status" role="status"></div>
+
+            <div class="inline-wardrobe-bar" id="visit-coop-bar">
+              <button
+                type="button"
+                class="inline-studio-link-btn"
+                id="btn-visit-open-coop-plaza"
+                title="打开联机技能广场"
+              >联机广场 ↗</button>
+              <button
+                class="inline-wardrobe-mini-btn"
+                id="btn-visit-coop-import-toggle"
+                type="button"
+                title="粘贴联机技能码或本地开发目录"
+              >+ 添加游戏</button>
+            </div>
+          </div>
         </div>
 
         <!-- Tab 4: System (Plan A — 3 Clean Groups + Unified Mutually-Exclusive Accordion) -->

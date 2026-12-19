@@ -52,7 +52,6 @@ import {
 import {
   checkInlineSkillUpdates,
   clearSkillWorkflowActive,
-  getInstalledCoopSkillsCount,
   initInlineSkills,
   isSkillTextInputFocused,
   notifyInlineSkillsCafeState,
@@ -402,7 +401,7 @@ const LAST_MENU_SCROLL_STORAGE_KEY = 'kurocat_menu_last_scroll_v1';
 
 type BreedSubtabId = 'builtin' | 'adopted';
 type AccSubtabId = 'base' | 'plaza';
-type VisitMenuSubTab = 'friends' | 'match' | 'games';
+type VisitMenuSubTab = 'friends' | 'match';
 
 function loadLastMenuTab(): MenuTabId {
   try {
@@ -467,7 +466,7 @@ function saveLastAccSubtab(sub: AccSubtabId): void {
 function loadLastVisitSubtab(): VisitMenuSubTab | null {
   try {
     const raw = window.localStorage.getItem(LAST_VISIT_SUBTAB_STORAGE_KEY);
-    if (raw === 'friends' || raw === 'match' || raw === 'games') {
+    if (raw === 'friends' || raw === 'match') {
       return raw;
     }
   } catch {
@@ -3550,7 +3549,7 @@ async function bootstrap(): Promise<void> {
         }
         case 'visit-switch-subtab': {
           const rawTab = target.dataset.subtab;
-          if (rawTab === 'friends' || rawTab === 'match' || rawTab === 'games') {
+          if (rawTab === 'friends' || rawTab === 'match') {
             visitSubTab = rawTab;
             saveLastVisitSubtab(rawTab);
             syncVisitSubtabDom(lastMenuVisitSnap);
@@ -4435,10 +4434,7 @@ async function bootstrap(): Promise<void> {
     },
     onSwitchToVisitGamesTab: () => {
       userTabClickEpoch += 1;
-      visitSubTab = 'games';
-      saveLastVisitSubtab('games');
       switchTab('visit');
-      syncVisitSubtabDom(lastMenuVisitSnap);
     },
     onInviteCoopSkill: (skill) => {
       const loc = getActiveLocale();
@@ -5008,7 +5004,7 @@ async function bootstrap(): Promise<void> {
       userTabClickEpoch += 1;
       if (target.drawer === 'visit' || target.tab === 'visit') {
         switchTab('visit', true);
-        if (target.subtab === 'friends' || target.subtab === 'match' || target.subtab === 'games') {
+        if (target.subtab === 'friends' || target.subtab === 'match') {
           visitSubTab = target.subtab;
           saveLastVisitSubtab(target.subtab);
         }
@@ -5226,19 +5222,12 @@ function syncVisitSubtabDom(snap: VisitPublicSnapshot | null): void {
   const subtabsBar = document.getElementById('visit-subtabs');
   const friendsBtn = document.getElementById('btn-visit-subtab-friends');
   const matchBtn = document.getElementById('btn-visit-subtab-match');
-  const gamesBtn = document.getElementById('btn-visit-subtab-games');
   const paneFriends = document.getElementById('visit-pane-friends');
   const paneMatch = document.getElementById('visit-pane-match');
-  const paneGames = document.getElementById('visit-pane-games');
   const friendsCount = (snap?.savedFriends ?? getSavedFriends()).length;
   const reqCount = snap?.incomingFriendRequests?.length ?? 0;
-  const coopCount = getInstalledCoopSkillsCount();
   const hasGuest = Boolean(snap && (snap.phase === 'visiting' || snap.phase === 'peeking'));
   const isMatching = Boolean(snap?.matching);
-
-  if (hasGuest && visitSubTab === 'match') {
-    visitSubTab = 'friends';
-  }
 
   if (friendsBtn) {
     friendsBtn.textContent =
@@ -5254,18 +5243,12 @@ function syncVisitSubtabDom(snap: VisitPublicSnapshot | null): void {
     matchBtn.textContent = isMatching ? '🎲 匹配中…' : '🎲 盲盒';
     matchBtn.classList.toggle('active', visitSubTab === 'match');
     matchBtn.classList.toggle('is-matching', isMatching);
-    matchBtn.classList.toggle('hidden', hasGuest);
-  }
-  if (gamesBtn) {
-    gamesBtn.textContent = coopCount > 0 ? `🎮 游戏 ${coopCount}` : '🎮 游戏';
-    gamesBtn.classList.toggle('active', visitSubTab === 'games');
   }
 
-  subtabsBar?.classList.remove('hidden');
-  subtabsBar?.classList.toggle('is-visiting', hasGuest);
-  paneFriends?.classList.toggle('hidden', visitSubTab !== 'friends');
+  subtabsBar?.classList.toggle('hidden', hasGuest);
+  // Keep Friends list visible even during active visiting so users can see online friends, accept requests, or switch peers!
+  paneFriends?.classList.toggle('hidden', !hasGuest && visitSubTab !== 'friends');
   paneMatch?.classList.toggle('hidden', hasGuest || visitSubTab !== 'match');
-  paneGames?.classList.toggle('hidden', visitSubTab !== 'games');
   syncVisitTopRow(snap);
 }
 

@@ -222,8 +222,9 @@ let codeInputEl: HTMLInputElement | null = null;
 let importSubmitBtn: HTMLButtonElement | null = null;
 let statusEl: HTMLElement | null = null;
 
-// Visit tab -> Co-op Games subtab elements
-let coopEmptyEl: HTMLElement | null = null;
+// Visit tab -> Permanent Co-op Games section & bottom sticky dock elements
+let coopSectionEl: HTMLElement | null = null;
+let coopCountEl: HTMLElement | null = null;
 let coopListEl: HTMLElement | null = null;
 let coopOpenPlazaBtn: HTMLButtonElement | null = null;
 let coopImportToggleBtn: HTMLButtonElement | null = null;
@@ -378,11 +379,14 @@ function renderSkillsList(force = false): void {
     sectionEl.classList.remove('hidden');
     listEl.innerHTML = '';
   }
+  if (coopCountEl) {
+    coopCountEl.textContent = String(coopSkills.length);
+  }
+  if (coopSectionEl) {
+    coopSectionEl.classList.toggle('hidden', coopSkills.length === 0);
+  }
   if (coopListEl) {
     coopListEl.innerHTML = '';
-  }
-  if (coopEmptyEl) {
-    coopEmptyEl.classList.toggle('hidden', coopSkills.length > 0);
   }
 
   if (allVisibleSkills.length === 0) {
@@ -1142,7 +1146,8 @@ export function initInlineSkills(nextHost: InlineSkillsHost): void {
   importSubmitBtn = document.getElementById('btn-inline-skill-import') as HTMLButtonElement | null;
   statusEl = document.getElementById('inline-skill-status');
 
-  coopEmptyEl = document.getElementById('visit-coop-empty');
+  coopSectionEl = document.getElementById('visit-coop-section');
+  coopCountEl = document.getElementById('visit-coop-count');
   coopListEl = document.getElementById('visit-coop-skills-list');
   coopOpenPlazaBtn = document.getElementById('btn-visit-open-coop-plaza') as HTMLButtonElement | null;
   coopImportToggleBtn = document.getElementById('btn-visit-coop-import-toggle') as HTMLButtonElement | null;
