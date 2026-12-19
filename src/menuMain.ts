@@ -5432,7 +5432,7 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
       options
         .map((o) => {
           const c = getMenuMatchVibeCounts(o.vibe, snap);
-          return `${o.vibe}:${o.pillLabel}:${c.playing}:${c.waiting}`;
+          return `${o.vibe}:${o.pillLabel}:${c.playing}`;
         })
         .join(',');
 
@@ -5441,7 +5441,7 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
       gridEl.textContent = '';
       for (const opt of options) {
         const isActive = opt.vibe === selectedMenuMatchVibe;
-        const { playing, waiting } = getMenuMatchVibeCounts(opt.vibe, snap);
+        const { playing } = getMenuMatchVibeCounts(opt.vibe, snap);
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'visit-vibe-pill';
@@ -5454,13 +5454,8 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
 
         if (isMatching && !isActive) {
           btn.title = '正在匹配中，点上方取消后再切换玩法';
-        } else if (waiting >= 1) {
-          btn.title =
-            playing > 0
-              ? `${opt.fullLabel} · ${playing}人在玩，${waiting}人排队中（点此秒开）`
-              : `${opt.fullLabel} · ${waiting}人排队中（点此秒开）`;
         } else if (playing > 0) {
-          btn.title = `${opt.fullLabel} · 当前 ${playing} 人正在玩`;
+          btn.title = `${opt.fullLabel} · 当前 ${playing} 人在线同玩`;
         } else {
           btn.title = opt.fullLabel;
         }
@@ -5476,16 +5471,7 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         main.append(emojiEl, labelEl);
         btn.appendChild(main);
 
-        if (waiting >= 1) {
-          const badge = document.createElement('span');
-          badge.className = 'visit-vibe-badge is-waiting';
-          const dot = document.createElement('span');
-          dot.className = 'visit-match-live-dot';
-          const num = document.createElement('span');
-          num.textContent = `⚡${formatCompactMatchCount(waiting)}等`;
-          badge.append(dot, num);
-          btn.appendChild(badge);
-        } else if (playing > 0) {
+        if (playing > 0) {
           const badge = document.createElement('span');
           badge.className = 'visit-vibe-badge is-playing';
           badge.textContent = `${formatCompactMatchCount(playing)}人`;

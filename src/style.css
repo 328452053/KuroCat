@@ -6259,12 +6259,6 @@ html.win7-ulw-mode .inline-wardrobe-strip {
   white-space: nowrap;
 }
 
-.visit-vibe-badge.is-waiting {
-  background: rgba(16, 185, 129, 0.22);
-  border: 1px solid rgba(52, 211, 153, 0.48);
-  color: #6ee7b7;
-}
-
 .visit-vibe-badge.is-playing {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.1);
