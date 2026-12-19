@@ -4444,6 +4444,7 @@ function dispatchPianoKeyDown(
   domKey?: string,
 ): void {
   if (!pianoModeActive || repeat) return;
+  if (desktopVisit?.isChatInputFocused()) return;
   if (vk !== 27 && domCode !== 'Escape' && privacyActive) return;
   const dedupKey = resolvePianoDedupCode(vk, domCode);
   const now = performance.now();
@@ -4508,6 +4509,7 @@ function syncPianoRhythmKeyboardCapture(forceRefocus = false): void {
   if (!forceRefocus && active === lastMainKeyboardCaptureActive) return;
   lastMainKeyboardCaptureActive = active;
   void invoke('set_main_keyboard_capture', { active }).catch(() => {});
+  desktopVisit?.onStageLayoutUpdated();
 }
 
 if (pianoRhythmCanvasEl) {
@@ -9945,7 +9947,7 @@ async function bootstrap(): Promise<void> {
         Boolean(
           target instanceof HTMLElement &&
             target.closest(
-              '#overhead-stack, #update-toast, #cafe-top-bar, #piano-top-bar, #skill-dock, #companion-lamp-close, #companion-localhost-bar, #visit-coop-desktop-layer, #visit-knock-card, #visit-outgoing-invite-bar, #kc-coop-transition-overlay, .df-mode-consent-bar, .kcd-consent-bar, .kc-piano-consent-bar',
+              '#overhead-stack, #update-toast, #cafe-top-bar, #piano-top-bar, #skill-dock, #companion-lamp-close, #companion-localhost-bar, #visit-coop-desktop-layer, #visit-coop-social-dock, #visit-knock-card, #visit-outgoing-invite-bar, #kc-coop-transition-overlay, .df-mode-consent-bar, .kcd-consent-bar, .kc-piano-consent-bar',
             ),
         );
       window.addEventListener('pointermove', (e) => {
@@ -10891,6 +10893,10 @@ async function bootstrap(): Promise<void> {
           break;
         }
         if (pianoModeActive) {
+          if (desktopVisit?.isChatInputFocused()) {
+            if (p.vk === 27) desktopVisit.closeCoopChatPopover();
+            break;
+          }
           if (p.vk === 27) {
             if (document.hasFocus()) {
               dispatchPianoKeyDown('hook', p.vk, p.repeat, 'Escape', 'Escape');
@@ -10911,6 +10917,10 @@ async function bootstrap(): Promise<void> {
           break;
         }
         if (activeVisitCoopGame || visitCoopLoadingGame) {
+          if (desktopVisit?.isChatInputFocused()) {
+            if (p.vk === 27) desktopVisit.closeCoopChatPopover();
+            break;
+          }
           if (p.vk === 27 && document.hasFocus()) {
             stopVisitCoopDesktop();
           } else if (activeVisitCoopGame && visitCoopModule && !privacyActive) {
@@ -10971,7 +10981,7 @@ async function bootstrap(): Promise<void> {
       }
       case 'keyUp':
         if (activeVisitCoopGame || visitCoopLoadingGame) {
-          if (activeVisitCoopGame && visitCoopModule) {
+          if (activeVisitCoopGame && visitCoopModule && !desktopVisit?.isChatInputFocused()) {
             visitCoopModule.onGlobalKeyUp?.(p.vk);
           }
           break;
@@ -10980,7 +10990,9 @@ async function bootstrap(): Promise<void> {
           break;
         }
         if (pianoModeActive) {
-          pianoController?.onGlobalKeyUp(p.vk);
+          if (!desktopVisit?.isChatInputFocused()) {
+            pianoController?.onGlobalKeyUp(p.vk);
+          }
           break;
         }
         if (!tailPickerOpen && settings.typingSoundEnabled) {
@@ -12384,7 +12396,9 @@ async function bootstrap(): Promise<void> {
       !nameTagComposing &&
       document.activeElement !== nameTagInputEl
     ) {
-      if (treatModeActive) {
+      if (desktopVisit?.isChatInputFocused()) {
+        desktopVisit.closeCoopChatPopover();
+      } else if (treatModeActive) {
         cleanupTreatModeDesktop(true);
       } else if (activeVisitCoopGame || visitCoopLoadingGame) {
         stopVisitCoopDesktop();
