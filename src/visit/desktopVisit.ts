@@ -3101,7 +3101,7 @@ export class DesktopVisitManager {
       document.documentElement.style.setProperty('--visit-host-shift-x', '0%');
       this.guestEngine3d?.stop();
 
-      if (this.pendingPianoInvite || this.pendingGameInvite) {
+      if (this.pendingPianoInvite || this.pendingGameInvite || this.pendingPluginInvite) {
         this.layerEl.classList.remove('hidden');
         this.knockCardEl.classList.remove('hidden');
         this.positionFloatingKnockCard(50, 0.12);
@@ -3139,7 +3139,12 @@ export class DesktopVisitManager {
       this.renderStickyNoteUI();
       this.repositionVisitFloatingControls();
       this.repositionVisitBubbles();
-      if (this.pendingPianoInvite || this.pendingGameInvite || this.pendingFriendReqCard) {
+      if (
+        this.pendingPianoInvite ||
+        this.pendingGameInvite ||
+        this.pendingPluginInvite ||
+        this.pendingFriendReqCard
+      ) {
         this.knockCardEl.classList.remove('hidden');
         this.positionFloatingKnockCard(50, 0.16);
       } else {
@@ -3219,7 +3224,7 @@ export class DesktopVisitManager {
       return;
     }
     if (pianoActive) {
-      if (this.pendingPianoInvite || this.pendingGameInvite) {
+      if (this.pendingPianoInvite || this.pendingGameInvite || this.pendingPluginInvite) {
         this.positionFloatingKnockCard(50, 0.12);
         this.scheduleHitRectSync();
       }
@@ -5770,8 +5775,8 @@ export class DesktopVisitManager {
   }
 
   private showIncomingFriendRequestCard(req: VisitIncomingFriendRequest): void {
-    // Do not interrupt an active knock, piano invite, or game invite card
-    if (this.pendingKnock || this.pendingPianoInvite || this.pendingGameInvite) {
+    // Do not interrupt an active knock, piano invite, game invite, or plugin invite card
+    if (this.pendingKnock || this.pendingPianoInvite || this.pendingGameInvite || this.pendingPluginInvite) {
       this.showHostBubble(`💌 ${req.fromNick} 申请加你为好友，可到联机面板查看`, 4200);
       return;
     }
@@ -5793,12 +5798,18 @@ export class DesktopVisitManager {
       (r) => r.reqId === this.pendingFriendReqCard?.reqId || r.fromUid === this.pendingFriendReqCard?.fromUid,
     );
     if (stillExists) return;
-    if (this.incomingFriendRequests.length > 0 && !this.pendingKnock && !this.pendingPianoInvite && !this.pendingGameInvite) {
+    if (
+      this.incomingFriendRequests.length > 0 &&
+      !this.pendingKnock &&
+      !this.pendingPianoInvite &&
+      !this.pendingGameInvite &&
+      !this.pendingPluginInvite
+    ) {
       this.showIncomingFriendRequestCard(this.incomingFriendRequests[0]);
       return;
     }
     this.pendingFriendReqCard = null;
-    if (!this.pendingKnock && !this.pendingPianoInvite && !this.pendingGameInvite) {
+    if (!this.pendingKnock && !this.pendingPianoInvite && !this.pendingGameInvite && !this.pendingPluginInvite) {
       this.knockCardEl.classList.add('hidden');
       this.syncMainPriorityOnTop();
       this.host.requestLayoutRefresh();
@@ -7663,7 +7674,7 @@ export class DesktopVisitManager {
       const gxPct = 50 + guestShift;
       this.repositionVisitBubbles();
       let overlapsOverhead = false;
-      if (this.pendingPianoInvite || this.pendingGameInvite) {
+      if (this.pendingPianoInvite || this.pendingGameInvite || this.pendingPluginInvite) {
         const stageRect = this.layerEl.getBoundingClientRect();
         const cardRect = this.knockCardEl.getBoundingClientRect();
         const cardW = Math.max(154, cardRect.width || 196);
