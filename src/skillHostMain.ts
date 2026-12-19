@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getSavedVisitNick } from './visit/visitTypes';
 import {
   normalizeSkillBubbleAccent,
   SKILL_COOP_LOOPBACK_CHANNEL,
@@ -75,10 +76,17 @@ interface HostBridgeRequest {
 interface SkillVisitRoomSnapshot {
   roomId: string;
   role: 'host' | 'guest';
+  self?: {
+    uid: string;
+    nick: string;
+    breed: string;
+    avatarDataUrl?: string;
+  };
   peer: {
     uid: string;
     nick: string;
     breed: string;
+    avatarDataUrl?: string;
   };
   freeChatUnlocked: boolean;
   anonymous: boolean;
@@ -189,9 +197,15 @@ let coopSessionActive = false;
 let loopbackFreeChatUnlocked = false;
 let liveVisitRoom: SkillVisitRoomSnapshot | null = null;
 let resolvedLocale = 'zh-CN';
-let currentPetMeta = {
+let currentPetMeta: {
+  breed: string;
+  name: string;
+  renderMode: string;
+  locale: string;
+  avatarDataUrl?: string;
+} = {
   breed: 'black',
-  name: 'KuroCat',
+  name: '小黑猫',
   renderMode: '3d',
   locale: 'zh-CN',
 };
@@ -298,9 +312,9 @@ function resolvePendingVisitRoomWaiters(room: SkillVisitRoomSnapshot | null): vo
   }
 }
 
-function requestLiveVisitRoom(timeoutMs = 380): Promise<SkillVisitRoomSnapshot | null> {
+function requestLiveVisitRoom(timeoutMs = 520): Promise<SkillVisitRoomSnapshot | null> {
   if (loopbackRole) return Promise.resolve(getEffectiveRoom());
-  if (!activePermissions.has('visit.coop') || !activeSkillId || !skillHudChannel) {
+  if ((!activePermissions.has('visit.coop') && !activePermissions.has('pet.meta')) || !activeSkillId || !skillHudChannel) {
     return Promise.resolve(liveVisitRoom);
   }
   return new Promise<SkillVisitRoomSnapshot | null>((resolve) => {
@@ -666,11 +680,14 @@ async function refreshPetMeta(): Promise<void> {
       resolvedLocale = loc;
     }
     if (settings && typeof settings === 'object') {
+      const collarTag = typeof settings.catNameText === 'string' ? settings.catNameText.trim() : '';
+      const resolvedName = getSavedVisitNick(collarTag) || collarTag || '小黑猫';
       currentPetMeta = {
         breed: String(settings.catBreed || 'black'),
-        name: String(settings.catNameText || 'KuroCat'),
+        name: resolvedName,
         renderMode: String(settings.renderMode || '3d'),
         locale: resolvedLocale,
+        ...(currentPetMeta.avatarDataUrl ? { avatarDataUrl: currentPetMeta.avatarDataUrl } : {}),
       };
     }
   } catch {
@@ -682,8 +699,8 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
   switch (method) {
     case 'ready':
       await refreshPetMeta();
-      if (activePermissions.has('visit.coop') && !loopbackRole && activeSkillId) {
-        await requestLiveVisitRoom(400);
+      if ((activePermissions.has('visit.coop') || activePermissions.has('pet.meta')) && !loopbackRole && activeSkillId) {
+        await requestLiveVisitRoom(520);
       }
       return {
         apiVersion: 3,
@@ -1475,14 +1492,43 @@ async function init(): Promise<void> {
         }
         return;
       }
-      if (msg.type === 'visit-state-push' && !loopbackRole && activePermissions.has('visit.coop')) {
+      if (msg.type === 'visit-state-push' && !loopbackRole && (activePermissions.has('visit.coop') || activePermissions.has('pet.meta'))) {
         if (msg.skillId && activeSkillId && msg.skillId !== activeSkillId) return;
-        liveVisitRoom = (msg.payload?.room as SkillVisitRoomSnapshot | null | undefined) ?? null;
+        const selfMeta = msg.payload?.selfMeta as
+          | { name?: unknown; breed?: unknown; avatarDataUrl?: unknown }
+          | undefined;
+        let petMetaChanged = false;
+        if (selfMeta && typeof selfMeta === 'object') {
+          if (typeof selfMeta.name === 'string' && selfMeta.name.trim() && selfMeta.name.trim() !== currentPetMeta.name) {
+            currentPetMeta.name = selfMeta.name.trim();
+            petMetaChanged = true;
+          }
+          if (typeof selfMeta.breed === 'string' && selfMeta.breed.trim() && selfMeta.breed.trim() !== currentPetMeta.breed) {
+            currentPetMeta.breed = selfMeta.breed.trim();
+            petMetaChanged = true;
+          }
+          if (
+            typeof selfMeta.avatarDataUrl === 'string' &&
+            selfMeta.avatarDataUrl.startsWith('data:image/') &&
+            selfMeta.avatarDataUrl !== currentPetMeta.avatarDataUrl
+          ) {
+            currentPetMeta.avatarDataUrl = selfMeta.avatarDataUrl;
+            petMetaChanged = true;
+          }
+        }
+        liveVisitRoom = activePermissions.has('visit.coop')
+          ? ((msg.payload?.room as SkillVisitRoomSnapshot | null | undefined) ?? null)
+          : null;
         if (!liveVisitRoom) {
           coopSessionActive = false;
         }
         resolvePendingVisitRoomWaiters(liveVisitRoom);
-        postToSkill({ type: 'event', event: 'visit:roomChanged', payload: liveVisitRoom });
+        if (petMetaChanged && activePermissions.has('pet.meta')) {
+          postToSkill({ type: 'event', event: 'pet-changed', payload: currentPetMeta });
+        }
+        if (activePermissions.has('visit.coop')) {
+          postToSkill({ type: 'event', event: 'visit:roomChanged', payload: liveVisitRoom });
+        }
         return;
       }
       if (msg.type === 'visit-plugin-recv' && !loopbackRole && activePermissions.has('visit.coop')) {
@@ -1555,7 +1601,10 @@ async function init(): Promise<void> {
     if (petChangeTimer !== null) window.clearTimeout(petChangeTimer);
     petChangeTimer = window.setTimeout(() => {
       petChangeTimer = null;
-      void refreshPetMeta().then(() => {
+      void refreshPetMeta().then(async () => {
+        if (!loopbackRole && activeSkillId) {
+          await requestLiveVisitRoom(420);
+        }
         postToSkill({ type: 'event', event: 'pet-changed', payload: currentPetMeta });
       });
     }, 320);
