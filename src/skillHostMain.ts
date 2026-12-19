@@ -83,6 +83,8 @@ interface SkillVisitRoomSnapshot {
   freeChatUnlocked: boolean;
   anonymous: boolean;
   loopback?: boolean;
+  autoJoined?: boolean;
+  inviting?: boolean;
 }
 
 interface LoopbackPacket {
@@ -280,6 +282,43 @@ function consumePluginToken(): boolean {
   }
   pluginTokens -= 1;
   return true;
+}
+
+const pendingVisitRoomResolvers: Array<(room: SkillVisitRoomSnapshot | null) => void> = [];
+
+function resolvePendingVisitRoomWaiters(room: SkillVisitRoomSnapshot | null): void {
+  if (pendingVisitRoomResolvers.length === 0) return;
+  const waiters = pendingVisitRoomResolvers.splice(0, pendingVisitRoomResolvers.length);
+  for (const fn of waiters) {
+    try {
+      fn(room);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function requestLiveVisitRoom(timeoutMs = 380): Promise<SkillVisitRoomSnapshot | null> {
+  if (loopbackRole) return Promise.resolve(getEffectiveRoom());
+  if (!activePermissions.has('visit.coop') || !activeSkillId || !skillHudChannel) {
+    return Promise.resolve(liveVisitRoom);
+  }
+  return new Promise<SkillVisitRoomSnapshot | null>((resolve) => {
+    let settled = false;
+    const finish = (room: SkillVisitRoomSnapshot | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(room);
+    };
+    const timer = window.setTimeout(() => {
+      const idx = pendingVisitRoomResolvers.indexOf(finish);
+      if (idx >= 0) pendingVisitRoomResolvers.splice(idx, 1);
+      finish(liveVisitRoom);
+    }, timeoutMs);
+    pendingVisitRoomResolvers.push(finish);
+    broadcastSkillHud({ type: 'visit-state-req', skillId: activeSkillId });
+  });
 }
 
 function getEffectiveRoom(): SkillVisitRoomSnapshot | null {
@@ -644,7 +683,7 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
     case 'ready':
       await refreshPetMeta();
       if (activePermissions.has('visit.coop') && !loopbackRole && activeSkillId) {
-        broadcastSkillHud({ type: 'visit-state-req', skillId: activeSkillId });
+        await requestLiveVisitRoom(400);
       }
       return {
         apiVersion: 3,
@@ -900,6 +939,9 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
 
     case 'visit.getRoom': {
       requirePerm('visit.coop');
+      if (!loopbackRole && activeSkillId) {
+        return await requestLiveVisitRoom(320);
+      }
       return getEffectiveRoom();
     }
 
@@ -1387,6 +1429,9 @@ async function loadSkill(skillId: string, onlyIfChanged = false): Promise<void> 
       activePkg.version === pkg.version &&
       activePkg.bundleHtml === pkg.bundleHtml
     ) {
+      if (activePermissions.has('visit.coop') && !loopbackRole) {
+        broadcastSkillHud({ type: 'visit-state-req', skillId: pkg.id });
+      }
       return;
     }
     if (activeSkillId && activeSkillId !== pkg.id) {
@@ -1399,6 +1444,79 @@ async function loadSkill(skillId: string, onlyIfChanged = false): Promise<void> 
 }
 
 async function init(): Promise<void> {
+  // Attach BroadcastChannel listeners BEFORE loading the skill so initial
+  // `visit-state-push` replies from the main window are never dropped.
+  if (skillHudChannel) {
+    skillHudChannel.onmessage = (ev: MessageEvent<SkillHudBroadcastMessage>) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'dock-action' && msg.skillId === activeSkillId) {
+        postToSkill({ type: 'event', event: 'dock-action', payload: msg.payload || {} });
+        return;
+      }
+      if (msg.type === 'stage-force-released' && (!msg.skillId || msg.skillId === activeSkillId)) {
+        stageAcquired = false;
+        if (overlayPropActive) {
+          overlayPropActive = false;
+          void invoke('skill_overlay_clear_prop').catch(() => {});
+        }
+        if (activePermissions.has('pet.stage')) {
+          postToSkill({ type: 'event', event: 'stageReleased', payload: msg.payload || {} });
+        }
+        if (activeInteractiveMode) {
+          void invoke('skills_close_window', { label: currentWindowLabel }).catch(() => {});
+        }
+        return;
+      }
+      if (msg.type === 'pet-event' && activePermissions.has('pet.events')) {
+        const eventName = typeof msg.payload?.event === 'string' ? msg.payload.event : '';
+        if (eventName) {
+          postToSkill({ type: 'event', event: eventName, payload: msg.payload?.data ?? {} });
+        }
+        return;
+      }
+      if (msg.type === 'visit-state-push' && !loopbackRole && activePermissions.has('visit.coop')) {
+        if (msg.skillId && activeSkillId && msg.skillId !== activeSkillId) return;
+        liveVisitRoom = (msg.payload?.room as SkillVisitRoomSnapshot | null | undefined) ?? null;
+        if (!liveVisitRoom) {
+          coopSessionActive = false;
+        }
+        resolvePendingVisitRoomWaiters(liveVisitRoom);
+        postToSkill({ type: 'event', event: 'visit:roomChanged', payload: liveVisitRoom });
+        return;
+      }
+      if (msg.type === 'visit-plugin-recv' && !loopbackRole && activePermissions.has('visit.coop')) {
+        if (msg.payload && typeof msg.payload === 'object') {
+          dispatchIncomingPluginPacket(msg.payload);
+        }
+        return;
+      }
+      if (msg.type === 'visit-plugin-error' && !loopbackRole && activePermissions.has('visit.coop')) {
+        if (!msg.skillId || msg.skillId === activeSkillId) {
+          postToSkill({ type: 'event', event: 'visit:error', payload: msg.payload || {} });
+        }
+      }
+    };
+  }
+
+  if (coopLoopbackChannel && loopbackRole) {
+    coopLoopbackChannel.onmessage = (ev: MessageEvent<LoopbackPacket>) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.fromRole === loopbackRole) return;
+      if (msg.skillId !== activeSkillId) return;
+      if (msg.kind === 'mode-sync' && typeof msg.freeChatUnlocked === 'boolean') {
+        loopbackFreeChatUnlocked = msg.freeChatUnlocked;
+        updateHostChrome();
+        postToSkill({ type: 'event', event: 'visit:roomChanged', payload: getEffectiveRoom() });
+        return;
+      }
+      if (msg.kind === 'plugin' && msg.packet) {
+        dispatchIncomingPluginPacket(msg.packet);
+      }
+    };
+  }
+
   const initialId = urlParams.get('skill') || '';
   await loadSkill(initialId);
 
@@ -1445,75 +1563,6 @@ async function init(): Promise<void> {
 
   await listen('kuro-settings', notifyPetChanged);
   await listen('kuro-wardrobe', notifyPetChanged);
-
-  if (skillHudChannel) {
-    skillHudChannel.onmessage = (ev: MessageEvent<SkillHudBroadcastMessage>) => {
-      const msg = ev.data;
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'dock-action' && msg.skillId === activeSkillId) {
-        postToSkill({ type: 'event', event: 'dock-action', payload: msg.payload || {} });
-        return;
-      }
-      if (msg.type === 'stage-force-released' && (!msg.skillId || msg.skillId === activeSkillId)) {
-        stageAcquired = false;
-        if (overlayPropActive) {
-          overlayPropActive = false;
-          void invoke('skill_overlay_clear_prop').catch(() => {});
-        }
-        if (activePermissions.has('pet.stage')) {
-          postToSkill({ type: 'event', event: 'stageReleased', payload: msg.payload || {} });
-        }
-        if (activeInteractiveMode) {
-          void invoke('skills_close_window', { label: currentWindowLabel }).catch(() => {});
-        }
-        return;
-      }
-      if (msg.type === 'pet-event' && activePermissions.has('pet.events')) {
-        const eventName = typeof msg.payload?.event === 'string' ? msg.payload.event : '';
-        if (eventName) {
-          postToSkill({ type: 'event', event: eventName, payload: msg.payload?.data ?? {} });
-        }
-        return;
-      }
-      if (msg.type === 'visit-state-push' && !loopbackRole && activePermissions.has('visit.coop')) {
-        liveVisitRoom = (msg.payload?.room as SkillVisitRoomSnapshot | null | undefined) ?? null;
-        if (!liveVisitRoom) {
-          coopSessionActive = false;
-        }
-        postToSkill({ type: 'event', event: 'visit:roomChanged', payload: liveVisitRoom });
-        return;
-      }
-      if (msg.type === 'visit-plugin-recv' && !loopbackRole && activePermissions.has('visit.coop')) {
-        if (msg.payload && typeof msg.payload === 'object') {
-          dispatchIncomingPluginPacket(msg.payload);
-        }
-        return;
-      }
-      if (msg.type === 'visit-plugin-error' && !loopbackRole && activePermissions.has('visit.coop')) {
-        if (!msg.skillId || msg.skillId === activeSkillId) {
-          postToSkill({ type: 'event', event: 'visit:error', payload: msg.payload || {} });
-        }
-      }
-    };
-  }
-
-  if (coopLoopbackChannel && loopbackRole) {
-    coopLoopbackChannel.onmessage = (ev: MessageEvent<LoopbackPacket>) => {
-      const msg = ev.data;
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.fromRole === loopbackRole) return;
-      if (msg.skillId !== activeSkillId) return;
-      if (msg.kind === 'mode-sync' && typeof msg.freeChatUnlocked === 'boolean') {
-        loopbackFreeChatUnlocked = msg.freeChatUnlocked;
-        updateHostChrome();
-        postToSkill({ type: 'event', event: 'visit:roomChanged', payload: getEffectiveRoom() });
-        return;
-      }
-      if (msg.kind === 'plugin' && msg.packet) {
-        dispatchIncomingPluginPacket(msg.packet);
-      }
-    };
-  }
 }
 
 void init();
