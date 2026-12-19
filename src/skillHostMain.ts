@@ -1,6 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getSavedVisitNick } from './visit/visitTypes';
+import {
+  getSavedVisitNick,
+  VISIT_STRANGER_PRESETS,
+  type VisitFriendExchangeState,
+} from './visit/visitTypes';
 import {
   normalizeSkillBubbleAccent,
   SKILL_COOP_LOOPBACK_CHANNEL,
@@ -92,6 +96,7 @@ interface SkillVisitRoomSnapshot {
   };
   freeChatUnlocked: boolean;
   anonymous: boolean;
+  friendState?: VisitFriendExchangeState;
   loopback?: boolean;
   autoJoined?: boolean;
   inviting?: boolean;
@@ -136,7 +141,8 @@ const ALLOWED_PET_SFX = new Set([
   'click',
 ]);
 
-const ALLOWED_OVERLAY_STYLES = new Set(['laser', 'feather', 'butterfly', 'yarn', 'fish']);
+const ALLOWED_OVERLAY_STYLES = new Set(['laser', 'feather', 'butterfly', 'yarn', 'fish', 'custom']);
+const MAX_CUSTOM_PROP_DATAURL_LEN = 96_000;
 const ALLOWED_VFX_KINDS = new Set([
   'spark',
   'sweat',
@@ -167,6 +173,7 @@ const PLUGIN_RATE_BURST = 40;
 let lastPetReactAt = 0;
 let lastPetSfxAt = 0;
 let lastVfxAt = 0;
+let lastSocialBubbleAt = 0;
 let pluginTokens = PLUGIN_RATE_BURST;
 let pluginTokenLastMs = performance.now();
 
@@ -193,8 +200,10 @@ let activePermissions = new Set<string>();
 let activeNonce = '';
 let activePkg: SkillPackage | null = null;
 let activeInteractiveMode = false;
+let activeStageOverlayMode = false;
 let stageAcquired = false;
 let overlayPropActive = false;
+let rhythmActive = false;
 let coopSessionActive = false;
 let loopbackFreeChatUnlocked = false;
 let liveVisitRoom: SkillVisitRoomSnapshot | null = null;
@@ -349,6 +358,7 @@ function getEffectiveRoom(): SkillVisitRoomSnapshot | null {
           : { uid: 'DEV-HOST', nick: '小黑猫房主 (Host)', breed: 'black' },
       freeChatUnlocked: loopbackFreeChatUnlocked,
       anonymous: !loopbackFreeChatUnlocked,
+      friendState: loopbackFreeChatUnlocked ? 'friends' : 'none',
       loopback: true,
     };
   }
@@ -356,7 +366,7 @@ function getEffectiveRoom(): SkillVisitRoomSnapshot | null {
 }
 
 function showError(message: string): void {
-  document.body.classList.remove('is-interactive');
+  document.body.classList.remove('is-interactive', 'is-stage-overlay');
   frameEl.style.display = 'none';
   errorEl.classList.add('visible');
   errorMsgEl.textContent = message;
@@ -373,7 +383,8 @@ function updateHostChrome(): void {
   const title = getLocalizedSkillName(activePkg);
 
   document.body.classList.toggle('is-interactive', activeInteractiveMode);
-  document.body.classList.toggle('show-dev-bar', isDev || Boolean(loopbackRole));
+  document.body.classList.toggle('is-stage-overlay', activeStageOverlayMode);
+  document.body.classList.toggle('show-dev-bar', (isDev || Boolean(loopbackRole)) && !activeStageOverlayMode);
 
   if (interactiveTitleEl) {
     interactiveTitleEl.textContent = isDev ? `[DEV] ${title}` : title;
@@ -421,6 +432,24 @@ function releaseActiveRuntimeResources(reason = 'closed'): void {
       skillId: activeSkillId,
       payload: { reason },
     });
+    if (activePermissions.has('visit.coop')) {
+      broadcastSkillHud({
+        type: 'peer-pose-clear',
+        skillId: activeSkillId,
+        payload: { reason },
+      });
+    }
+  }
+  if (rhythmActive && activeSkillId) {
+    rhythmActive = false;
+    broadcastSkillHud({
+      type: 'rhythm-stop',
+      skillId: activeSkillId,
+      payload: { reason },
+    });
+  }
+  if (activeStageOverlayMode) {
+    void invoke('skill_stage_set_click_through', { ignore: false }).catch(() => {});
   }
   if (overlayPropActive) {
     overlayPropActive = false;
@@ -534,12 +563,19 @@ function buildInjectedBridgeScript(nonce: string): string {
       acquire: function (opts) { return callHost('stage.acquire', opts || {}); },
       release: function () { return callHost('stage.release'); },
       getScreenState: function () { return callHost('stage.getScreenState'); },
-      moveTo: function (x, y) { return callHost('stage.moveTo', { x: x, y: y }); }
+      moveTo: function (x, y) { return callHost('stage.moveTo', { x: x, y: y }); },
+      setOverlayBounds: function (bounds) { return callHost('stage.setOverlayBounds', bounds || {}); },
+      setClickThrough: function (ignore) { return callHost('stage.setClickThrough', { ignore: Boolean(ignore) }); }
     }),
     overlay: Object.freeze({
       setCursorProp: function (opts) { return callHost('overlay.setCursorProp', opts || {}); },
       clearCursorProp: function () { return callHost('overlay.clearCursorProp'); },
       spawnVfx: function (opts) { return callHost('overlay.spawnVfx', opts || {}); }
+    }),
+    rhythm: Object.freeze({
+      start: function (opts) { return callHost('rhythm.start', opts || {}); },
+      stop: function () { return callHost('rhythm.stop'); },
+      onLane: function (fn) { return addListener('rhythm:lane', fn); }
     }),
     visit: Object.freeze({
       getRoom: function () { return callHost('visit.getRoom'); },
@@ -549,6 +585,14 @@ function buildInjectedBridgeScript(nonce: string): string {
       cancelInvite: function () { return callHost('visit.cancelInvite'); },
       send: function (payload) { return callHost('visit.send', { payload: payload }); },
       exit: function (reason) { return callHost('visit.exit', { reason: reason || 'exit' }); },
+      getPresets: function () { return callHost('visit.getPresets'); },
+      sendBubble: function (opts) { return callHost('visit.sendBubble', opts || {}); },
+      requestFriend: function () { return callHost('visit.requestFriend'); },
+      acceptFriend: function () { return callHost('visit.acceptFriend'); },
+      declineFriend: function () { return callHost('visit.declineFriend'); },
+      setPeerPose: function (channels) { return callHost('visit.setPeerPose', { channels: channels || null }); },
+      playPeerMotion: function (preset, opts) { return callHost('visit.playPeerMotion', Object.assign({ preset: preset }, opts || {})); },
+      clearPeerPose: function () { return callHost('visit.clearPeerPose'); },
       on: function (event, fn) { return addListener('visit:' + event, fn); }
     }),
     system: Object.freeze({
@@ -620,6 +664,76 @@ function postToSkill(payload: Record<string, unknown>): void {
     },
     '*',
   );
+}
+
+function sanitizeCustomPropDataUrl(raw: unknown): string {
+  if (typeof raw !== 'string') throw new Error('custom 光标挂件需要 imageDataUrl');
+  const s = raw.trim();
+  if (s.length === 0 || s.length > MAX_CUSTOM_PROP_DATAURL_LEN) {
+    throw new Error('custom 光标挂件 imageDataUrl 超过 64KB 限制');
+  }
+  const lower = s.toLowerCase();
+  const isPng = lower.startsWith('data:image/png;base64,');
+  const isWebp = lower.startsWith('data:image/webp;base64,');
+  const isSvg = lower.startsWith('data:image/svg+xml');
+  if (!isPng && !isWebp && !isSvg) {
+    throw new Error('custom 光标挂件仅支持 PNG / WebP / SVG data URL');
+  }
+  if (isSvg) {
+    let decoded = s;
+    const commaIdx = s.indexOf(',');
+    if (commaIdx > 0) {
+      const body = s.slice(commaIdx + 1);
+      try {
+        decoded = lower.slice(0, commaIdx).includes(';base64') ? atob(body) : decodeURIComponent(body);
+      } catch {
+        throw new Error('custom SVG 编码无效');
+      }
+    }
+    if (
+      /<script\b/i.test(decoded) ||
+      /<foreignObject\b/i.test(decoded) ||
+      /\bon[a-z]+\s*=/i.test(decoded) ||
+      /(?:href|src)\s*=\s*["']\s*(?:https?:|javascript:)/i.test(decoded) ||
+      /url\(\s*["']?\s*https?:/i.test(decoded)
+    ) {
+      throw new Error('custom SVG 包含不安全元素或外链');
+    }
+  }
+  return s;
+}
+
+async function rasterizeCustomPropRgba(
+  dataUrl: string,
+  maxSide = 96,
+): Promise<{ base64: string; width: number; height: number }> {
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('无法解码自定义光标贴图'));
+    el.src = dataUrl;
+  });
+  const natW = Math.max(1, img.naturalWidth || maxSide);
+  const natH = Math.max(1, img.naturalHeight || maxSide);
+  const ratio = Math.min(1, maxSide / Math.max(natW, natH));
+  const w = Math.max(8, Math.min(128, Math.round(natW * ratio)));
+  const h = Math.max(8, Math.min(128, Math.round(natH * ratio)));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('无法创建贴图光栅画布');
+  ctx.clearRect(0, 0, w, h);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, w, h);
+  const rgba = ctx.getImageData(0, 0, w, h).data;
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < rgba.length; i += chunk) {
+    bin += String.fromCharCode(...rgba.subarray(i, Math.min(i + chunk, rgba.length)));
+  }
+  return { base64: btoa(bin), width: w, height: h };
 }
 
 function sanitizePoseChannels(raw: unknown): Record<string, number | boolean> {
@@ -709,7 +823,7 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
       return {
         apiVersion: 3,
         locale: resolvedLocale,
-        mode: activeInteractiveMode ? 'interactive' : 'panel',
+        mode: activeStageOverlayMode ? 'stage-overlay' : activeInteractiveMode ? 'interactive' : 'panel',
         loopbackRole,
         skill: activePkg
           ? {
@@ -841,6 +955,28 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
       return { ok: true };
     }
 
+    case 'stage.setOverlayBounds': {
+      requirePerm('pet.stage');
+      if (!activeStageOverlayMode) {
+        throw new Error('stage.setOverlayBounds is only available in window.mode="stage-overlay".');
+      }
+      const x = Math.round(finiteOr(params.x, 0));
+      const y = Math.round(finiteOr(params.y, 0));
+      const width = clamp(finiteOr(params.width, 520), 200, 1280);
+      const height = clamp(finiteOr(params.height, 420), 140, 900);
+      await invoke('skill_stage_set_overlay_bounds', { x, y, width, height });
+      return { ok: true };
+    }
+
+    case 'stage.setClickThrough': {
+      requirePerm('pet.stage');
+      if (!activeStageOverlayMode) {
+        throw new Error('stage.setClickThrough is only available in window.mode="stage-overlay".');
+      }
+      await invoke('skill_stage_set_click_through', { ignore: Boolean(params.ignore) });
+      return { ok: true };
+    }
+
     case 'pet.setLookAt': {
       requirePerm('pet.pose');
       if (!activeSkillId) throw new Error('No active skill');
@@ -919,8 +1055,38 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
       }
       const rawColor = typeof params.color === 'string' ? params.color.trim() : '#ff2e63';
       const color = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : '#ff2e63';
-      const size = Math.round(clamp(finiteOr(params.size, 26), 10, 96));
-      await invoke('skill_overlay_set_prop', { style, color, size });
+      const rawSize = finiteOr(params.size, style === 'custom' ? 1.0 : 26);
+      const size = style === 'custom'
+        ? clamp(rawSize > 4 ? rawSize / 48 : rawSize, 0.4, 2.2)
+        : clamp(rawSize > 4 ? rawSize / 24 : rawSize, 0.5, 2.0);
+      const physics =
+        typeof params.physics === 'string' && (params.physics === 'rope' || params.physics === 'fixed')
+          ? params.physics
+          : undefined;
+      const rod = typeof params.rod === 'boolean' ? params.rod : undefined;
+      const rawTether = typeof params.tetherColor === 'string' ? params.tetherColor.trim() : '';
+      const tetherColor = /^#[0-9a-fA-F]{6}$/.test(rawTether) ? rawTether : undefined;
+      let spriteRgbaBase64: string | undefined;
+      let spriteW: number | undefined;
+      let spriteH: number | undefined;
+      if (style === 'custom') {
+        const cleanUrl = sanitizeCustomPropDataUrl(params.imageDataUrl);
+        const raster = await rasterizeCustomPropRgba(cleanUrl, 96);
+        spriteRgbaBase64 = raster.base64;
+        spriteW = raster.width;
+        spriteH = raster.height;
+      }
+      await invoke('skill_overlay_set_prop', {
+        style,
+        color,
+        size,
+        physics,
+        rod,
+        tetherColor,
+        spriteRgbaBase64,
+        spriteW,
+        spriteH,
+      });
       overlayPropActive = true;
       return { ok: true };
     }
@@ -955,6 +1121,190 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
         skillId: activeSkillId,
         payload: { kind, x, y, color },
       });
+      return { ok: true };
+    }
+
+    case 'rhythm.start': {
+      requirePerm('pet.rhythm');
+      if (!activeSkillId) throw new Error('No active skill');
+      const lanes = params.lanes === 6 ? 6 : 4;
+      const layout =
+        lanes === 6
+          ? 'sdfjkl'
+          : params.layout === 'arrows'
+            ? 'arrows'
+            : 'dfjk';
+      rhythmActive = true;
+      broadcastSkillHud({
+        type: 'rhythm-start',
+        skillId: activeSkillId,
+        payload: { lanes, layout },
+      });
+      return { ok: true, lanes, layout };
+    }
+
+    case 'rhythm.stop': {
+      requirePerm('pet.rhythm');
+      if (!activeSkillId) return { ok: true };
+      rhythmActive = false;
+      broadcastSkillHud({
+        type: 'rhythm-stop',
+        skillId: activeSkillId,
+        payload: { reason: 'manual' },
+      });
+      return { ok: true };
+    }
+
+    case 'visit.getPresets': {
+      requirePerm('visit.coop');
+      return VISIT_STRANGER_PRESETS.map((p) => ({
+        id: p.id,
+        emoji: p.emoji,
+        shortLabel: p.shortLabel,
+        text: p.text,
+      }));
+    }
+
+    case 'visit.sendBubble': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      const now = performance.now();
+      if (now - lastSocialBubbleAt < 1200) {
+        return { ok: false, throttled: true };
+      }
+      const presetId = typeof params.presetId === 'string' ? params.presetId.trim() : '';
+      const text = typeof params.text === 'string' ? params.text.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+      if (presetId) {
+        const valid = VISIT_STRANGER_PRESETS.some((p) => p.id === presetId);
+        if (!valid) throw new Error(`Unsupported preset bubble id: ${presetId}`);
+        lastSocialBubbleAt = now;
+        if (!loopbackRole) {
+          broadcastSkillHud({
+            type: 'visit-social-action',
+            skillId: activeSkillId,
+            payload: { action: 'send-preset-bubble', presetId },
+          });
+        }
+        return { ok: true };
+      }
+      if (!text) throw new Error('visit.sendBubble requires presetId or text');
+      if (!room.freeChatUnlocked) {
+        throw new Error('PLUGIN_STRANGER_TEXT_BLOCKED');
+      }
+      lastSocialBubbleAt = now;
+      if (!loopbackRole) {
+        broadcastSkillHud({
+          type: 'visit-social-action',
+          skillId: activeSkillId,
+          payload: { action: 'send-bubble', text },
+        });
+      }
+      return { ok: true };
+    }
+
+    case 'visit.requestFriend': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      if (!loopbackRole) {
+        broadcastSkillHud({
+          type: 'visit-social-action',
+          skillId: activeSkillId,
+          payload: { action: 'request-friend' },
+        });
+      }
+      return { ok: true };
+    }
+
+    case 'visit.acceptFriend': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      if (!loopbackRole) {
+        broadcastSkillHud({
+          type: 'visit-social-action',
+          skillId: activeSkillId,
+          payload: { action: 'accept-friend' },
+        });
+      }
+      return { ok: true };
+    }
+
+    case 'visit.declineFriend': {
+      requirePerm('visit.coop');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) throw new Error('NOT_IN_ROOM');
+      if (!loopbackRole) {
+        broadcastSkillHud({
+          type: 'visit-social-action',
+          skillId: activeSkillId,
+          payload: { action: 'decline-friend' },
+        });
+      }
+      return { ok: true };
+    }
+
+    case 'visit.setPeerPose': {
+      requirePerm('visit.coop');
+      requirePerm('pet.pose');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) return { ok: false, reason: 'NOT_IN_ROOM' };
+      const channels = params.channels ? sanitizePoseChannels(params.channels) : null;
+      if (!loopbackRole) {
+        broadcastSkillHud({
+          type: 'peer-pose-set',
+          skillId: activeSkillId,
+          payload: { channels },
+        });
+      }
+      return { ok: true };
+    }
+
+    case 'visit.playPeerMotion': {
+      requirePerm('visit.coop');
+      requirePerm('pet.pose');
+      if (!activeSkillId) throw new Error('No active skill');
+      const room = getEffectiveRoom();
+      if (!room) return { ok: false, reason: 'NOT_IN_ROOM' };
+      const preset = typeof params.preset === 'string' ? params.preset.trim().toLowerCase() : 'watch';
+      if (!ALLOWED_MOTION_PRESETS.has(preset)) {
+        throw new Error(`Unsupported motion preset: ${preset}`);
+      }
+      if (!loopbackRole) {
+        broadcastSkillHud({
+          type: 'peer-pose-motion',
+          skillId: activeSkillId,
+          payload: {
+            preset,
+            facing: finiteOr(params.facing, 1) < 0 ? -1 : 1,
+            progress: clamp(finiteOr(params.progress, 0.5), 0, 1),
+            velX: clamp(finiteOr(params.velX, 0), -1, 1),
+            velY: clamp(finiteOr(params.velY, 0), -1, 1),
+            gazeX: clamp(finiteOr(params.gazeX, 0), -1, 1),
+            gazeYUp: clamp(finiteOr(params.gazeYUp, 0), -1, 1),
+          },
+        });
+      }
+      return { ok: true };
+    }
+
+    case 'visit.clearPeerPose': {
+      requirePerm('visit.coop');
+      requirePerm('pet.pose');
+      if (!activeSkillId) return { ok: true };
+      if (!loopbackRole) {
+        broadcastSkillHud({
+          type: 'peer-pose-clear',
+          skillId: activeSkillId,
+          payload: { reason: 'manual' },
+        });
+      }
       return { ok: true };
     }
 
@@ -1361,7 +1711,7 @@ window.addEventListener('message', (ev: MessageEvent) => {
 });
 
 window.addEventListener('keydown', (ev: KeyboardEvent) => {
-  if (ev.key === 'Escape' && (activeInteractiveMode || stageAcquired)) {
+  if (ev.key === 'Escape' && (activeInteractiveMode || activeStageOverlayMode || stageAcquired)) {
     ev.preventDefault();
     void stopInteractiveSkill('escape');
   }
@@ -1424,6 +1774,9 @@ function applyLoadedPackage(pkg: SkillPackage): void {
   activeInteractiveMode =
     !loopbackRole &&
     (pkg.manifest?.window?.mode === 'interactive' || urlParams.get('mode') === 'interactive');
+  activeStageOverlayMode =
+    !loopbackRole &&
+    (pkg.manifest?.window?.mode === 'stage-overlay' || urlParams.get('mode') === 'stage-overlay');
   activeNonce = generateNonce();
   clearError();
   updateHostChrome();
@@ -1484,8 +1837,14 @@ async function init(): Promise<void> {
         if (activePermissions.has('pet.stage')) {
           postToSkill({ type: 'event', event: 'stageReleased', payload: msg.payload || {} });
         }
-        if (activeInteractiveMode) {
+        if (activeInteractiveMode || activeStageOverlayMode) {
           void invoke('skills_close_window', { label: currentWindowLabel }).catch(() => {});
+        }
+        return;
+      }
+      if (msg.type === 'rhythm-lane' && activePermissions.has('pet.rhythm')) {
+        if (!msg.skillId || msg.skillId === activeSkillId) {
+          postToSkill({ type: 'event', event: 'rhythm:lane', payload: msg.payload || {} });
         }
         return;
       }

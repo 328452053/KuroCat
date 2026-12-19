@@ -2387,6 +2387,17 @@ export class KuroCatEngine {
   private teaserWandEyeCrossAmt = 0;
   private teaserWandGrumpyTarget = 0;
   private teaserWandGrumpyAmt = 0;
+  private skillPoseOverride: Record<string, number | boolean> | null = null;
+  private skillPoseBlend = {
+    weight: 0,
+    ox: 0,
+    oy: 0,
+    roll: 0,
+    scale: 1,
+    squash: 0,
+    stretchY: 0,
+    happy: 0,
+  };
   private fishing2dPose: Fishing2DPose | null = null;
   private gpTarget: GamepadInputState = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0, buttons: 0 };
   private gpSmLx = 0;
@@ -3221,6 +3232,14 @@ export class KuroCatEngine {
     }
   }
 
+  public setSkillPoseOverride(pose: Record<string, number | boolean> | null): void {
+    this.skillPoseOverride = pose ? { ...pose } : null;
+    if (pose) {
+      this.wakeCat(performance.now(), 'gentle');
+      this.wakeAction();
+    }
+  }
+
   public setFishing2DHook(hook: Fishing2DHook | null): void {
     this.fishing2dHook = hook;
     this.fishing2dPose = null;
@@ -3350,6 +3369,8 @@ export class KuroCatEngine {
       this.tailYowlAmount > 0.02 ||
       this.teaserWandVisualActive ||
       this.teaserWandEyeCrossAmt > 0.01 ||
+      this.skillPoseOverride !== null ||
+      this.skillPoseBlend.weight > 0.01 ||
       this.treatActive ||
       Boolean(this.fishing2dHook) ||
       this.treatPopScale > 0.01 ||
@@ -5349,6 +5370,44 @@ export class KuroCatEngine {
       (teaserGrumpyGoal - this.teaserWandGrumpyAmt) * (1 - Math.exp(-10 * dt));
     if (this.teaserWandGrumpyAmt < 0.004 && teaserGrumpyGoal === 0) this.teaserWandGrumpyAmt = 0;
 
+    // Smoothly blend API v3 skill pose overrides in 2D mode (body lean/hop/roll/stretch/happy + paw reach)
+    {
+      const sp = this.skillPoseBlend;
+      const ov = this.skillPoseOverride;
+      const k = 1 - Math.exp(-14 * dt);
+      const num = (key: string, fb: number) =>
+        ov && typeof ov[key] === 'number' && Number.isFinite(ov[key] as number) ? (ov[key] as number) : fb;
+      const targetW = ov ? Math.max(0, Math.min(1, num('weight', 1))) : 0;
+      sp.weight += (targetW - sp.weight) * k;
+      if (sp.weight < 0.003 && targetW === 0) sp.weight = 0;
+      sp.ox += (num('rootOffsetX', 0) * 62 - sp.ox) * k;
+      sp.oy += (-num('rootOffsetY', 0) * 62 - sp.oy) * k;
+      sp.roll += (num('rootRoll', 0) * 0.55 - sp.roll) * k;
+      sp.scale += (num('rootScale', 1) - sp.scale) * k;
+      sp.squash += (num('squash', 0) - sp.squash) * k;
+      sp.stretchY += (num('torsoStretchY', 0) - sp.stretchY) * k;
+      sp.happy += (num('catchHappy', 0) - sp.happy) * k;
+      if (ov && sp.weight > 0.05) {
+        if (sp.happy > 0.35) {
+          this.squintAmount = Math.max(this.squintAmount, sp.happy * 0.85);
+        }
+        if (ov.pawActive === true) {
+          const lX = this.catCenterX + num('pawLX', -0.26) * 145;
+          const lY = this.catBaseY - 12 - num('pawLY', 0.15) * 125;
+          const rX = this.catCenterX + num('pawRX', 0.26) * 145;
+          const rY = this.catBaseY - 12 - num('pawRY', 0.15) * 125;
+          this.leftPaw.mode = 'poke';
+          this.leftPaw.target.x = lX;
+          this.leftPaw.target.y = lY;
+          this.leftPaw.lastActiveAt = now;
+          this.rightPaw.mode = 'poke';
+          this.rightPaw.target.x = rX;
+          this.rightPaw.target.y = rY;
+          this.rightPaw.lastActiveAt = now;
+        }
+      }
+    }
+
     // Track hearty petting end -> naturally rewards user with cozy biscuit kneading!
     if (this.hadHeartyPet && this.petEnergy < 0.14 && this.petEndedAt < now - 8000) {
       this.petEndedAt = now;
@@ -6965,6 +7024,16 @@ export class KuroCatEngine {
     ctx.save();
     if (fishingRc && fishingRc.catShiftY !== 0) {
       ctx.translate(0, fishingRc.catShiftY);
+    }
+    if (this.skillPoseBlend.weight > 0.004 && !fishingRc) {
+      const sp = this.skillPoseBlend;
+      const w = sp.weight;
+      const sx = (1 + (sp.scale - 1) * w) * (1 + sp.squash * 0.24 * w - sp.stretchY * 0.12 * w);
+      const sy = (1 + (sp.scale - 1) * w) * (1 - sp.squash * 0.22 * w + sp.stretchY * 0.28 * w);
+      ctx.translate(this.catCenterX + sp.ox * w, this.catBaseY + sp.oy * w);
+      ctx.rotate(sp.roll * w);
+      ctx.scale(sx, sy);
+      ctx.translate(-this.catCenterX, -this.catBaseY);
     }
     if (peekP > 0.004 && !fishingRc) {
       const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;

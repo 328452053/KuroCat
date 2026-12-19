@@ -14,6 +14,9 @@ export interface SkillStageBridgeHost {
   onStopConflictingModes: () => void;
   onStageClaimChanged: (active: boolean) => void;
   onSetPeripheralsHidden: (hidden: boolean) => void;
+  onPeerSkillPose?: (channels: Record<string, number | boolean> | null) => void;
+  onPeerSkillMotion?: (payload: Record<string, unknown>) => void;
+  onClearPeerSkillPose?: () => void;
   broadcastToSkills: (msg: SkillHudBroadcastMessage) => void;
 }
 
@@ -32,6 +35,13 @@ const MOTION_PRESET_MAP: Record<string, { btState: TeaserWandBTState; aloof?: bo
 
 const POSE_WATCHDOG_MS = 520;
 const KEY_PULSE_MIN_INTERVAL_MS = 50;
+
+// Fixed privacy-safe VK -> lane index maps for `pet.rhythm` (zero raw keycodes/characters ever emitted!)
+const RHYTHM_LAYOUT_VKS: Record<string, readonly number[]> = {
+  dfjk: [0x44, 0x46, 0x4a, 0x4b], // D F J K (4K)
+  arrows: [0x25, 0x28, 0x26, 0x27], // Left Down Up Right (4K)
+  sdfjkl: [0x53, 0x44, 0x46, 0x4a, 0x4b, 0x4c], // S D F J K L (6K)
+};
 
 /**
  * Main-window coordinator for Skills API v3 (`pet.stage`, `pet.pose`, `pet.overlay`, `pet.events`).
@@ -63,6 +73,9 @@ export class SkillStageBridge {
   private vfxLastTs = 0;
 
   private lastKeyPulseAt = 0;
+  private rhythmSkillId: string | null = null;
+  private rhythmLaneVks: readonly number[] = [];
+  private rhythmDownLanes = new Set<number>();
 
   constructor(host: SkillStageBridgeHost) {
     this.host = host;
@@ -99,6 +112,29 @@ export class SkillStageBridge {
       case 'pose-clear':
         this.clearPose(msg.skillId);
         return true;
+      case 'peer-pose-set':
+        if (!this.host.isPrivacyActive()) {
+          const ch =
+            msg.payload?.channels && typeof msg.payload.channels === 'object'
+              ? (msg.payload.channels as Record<string, number | boolean>)
+              : null;
+          this.host.onPeerSkillPose?.(ch);
+        }
+        return true;
+      case 'peer-pose-motion':
+        if (!this.host.isPrivacyActive()) {
+          this.host.onPeerSkillMotion?.(msg.payload || {});
+        }
+        return true;
+      case 'peer-pose-clear':
+        this.host.onClearPeerSkillPose?.();
+        return true;
+      case 'rhythm-start':
+        this.startRhythm(msg.skillId, msg.payload || {});
+        return true;
+      case 'rhythm-stop':
+        this.stopRhythm(msg.skillId);
+        return true;
       case 'overlay-vfx':
         this.handleSpawnVfx(msg.payload || {});
         return true;
@@ -109,12 +145,16 @@ export class SkillStageBridge {
 
   public handleHostWindowClosed(label?: string): void {
     if (label && label !== 'skill-host') return;
+    this.stopRhythm();
+    this.host.onClearPeerSkillPose?.();
     if (this.activeStageSkillId || this.activePoseSkillId) {
       this.forceRelease('window_closed');
     }
   }
 
   public forceRelease(reason: string): void {
+    this.stopRhythm();
+    this.host.onClearPeerSkillPose?.();
     const prevStageSkill = this.activeStageSkillId;
     const prevPoseSkill = this.activePoseSkillId;
     if (!prevStageSkill && !prevPoseSkill) return;
@@ -124,11 +164,52 @@ export class SkillStageBridge {
     this.clearPose(notifyId);
     if (this.host.isTauri()) {
       void invoke('skill_overlay_clear_prop').catch(() => {});
+      void invoke('skill_stage_set_click_through', { ignore: false }).catch(() => {});
     }
     this.host.broadcastToSkills({
       type: 'stage-force-released',
       skillId: notifyId,
       payload: { reason },
+    });
+  }
+
+  private startRhythm(skillId: string, payload: Record<string, unknown>): void {
+    if (!skillId || this.host.isPrivacyActive()) return;
+    const lanes = payload.lanes === 6 ? 6 : 4;
+    const rawLayout = typeof payload.layout === 'string' ? payload.layout.trim().toLowerCase() : '';
+    const layoutKey =
+      lanes === 6
+        ? 'sdfjkl'
+        : rawLayout === 'arrows'
+          ? 'arrows'
+          : 'dfjk';
+    this.rhythmSkillId = skillId;
+    this.rhythmLaneVks = RHYTHM_LAYOUT_VKS[layoutKey] || RHYTHM_LAYOUT_VKS.dfjk;
+    this.rhythmDownLanes.clear();
+  }
+
+  private stopRhythm(skillId?: string): void {
+    if (skillId && this.rhythmSkillId && this.rhythmSkillId !== skillId) return;
+    this.rhythmSkillId = null;
+    this.rhythmLaneVks = [];
+    this.rhythmDownLanes.clear();
+  }
+
+  public emitRhythmKey(vk: number, down: boolean): void {
+    if (!this.rhythmSkillId || this.rhythmLaneVks.length === 0) return;
+    if (this.host.isPrivacyActive()) return;
+    const lane = this.rhythmLaneVks.indexOf(vk);
+    if (lane < 0) return;
+    if (down) {
+      if (this.rhythmDownLanes.has(lane)) return;
+      this.rhythmDownLanes.add(lane);
+    } else {
+      if (!this.rhythmDownLanes.delete(lane)) return;
+    }
+    this.host.broadcastToSkills({
+      type: 'rhythm-lane',
+      skillId: this.rhythmSkillId,
+      payload: { lane, down, ts: Date.now() },
     });
   }
 
@@ -288,7 +369,9 @@ export class SkillStageBridge {
     const e3d = this.host.getEngine3D();
     e3d?.setSkillPoseOverride(null);
     e3d?.setTeaserWandVisuals(this.currentMotionState);
-    this.host.getEngine2D()?.setTeaserWandVisuals(this.currentMotionState);
+    const e2d = this.host.getEngine2D();
+    e2d?.setSkillPoseOverride(null);
+    e2d?.setTeaserWandVisuals(this.currentMotionState);
     this.bumpWatchdog();
   }
 
@@ -302,6 +385,7 @@ export class SkillStageBridge {
       this.applyVisualState();
     }
     this.host.getEngine3D()?.setSkillPoseOverride({ weight: 1, ...channels });
+    this.host.getEngine2D()?.setSkillPoseOverride({ weight: 1, ...(channels as Record<string, number | boolean>) });
     this.bumpWatchdog();
   }
 
@@ -367,7 +451,9 @@ export class SkillStageBridge {
     const e3d = this.host.getEngine3D();
     e3d?.setSkillPoseOverride(null);
     e3d?.setTeaserWandVisuals(inactive);
-    this.host.getEngine2D()?.setTeaserWandVisuals(inactive);
+    const e2d = this.host.getEngine2D();
+    e2d?.setSkillPoseOverride(null);
+    e2d?.setTeaserWandVisuals(inactive);
   }
 
   private bumpWatchdog(): void {

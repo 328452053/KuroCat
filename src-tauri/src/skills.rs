@@ -36,6 +36,7 @@ const ALLOWED_PERMISSIONS: &[&str] = &[
     "pet.pose",
     "pet.overlay",
     "pet.events",
+    "pet.rhythm",
     "visit.coop",
     "storage.local",
     "image.export",
@@ -2814,6 +2815,7 @@ mod tests {
         for perm in ["pet.stage", "pet.pose", "pet.overlay", "pet.events", "visit.coop"] {
             assert!(ALLOWED_PERMISSIONS.contains(&perm), "missing v3 perm {perm}");
         }
+        assert!(ALLOWED_PERMISSIONS.contains(&"pet.rhythm"), "missing v3 perm pet.rhythm");
         assert_eq!(SUPPORTED_SKILL_API_VERSION, 3);
         assert_eq!(sanitize_skill_id_allow_dev("dev:Laser-Toy_1"), "dev:laser-toy_1");
         assert!(storage_file_path("dev:laser-toy").to_string_lossy().ends_with("dev_laser-toy.json"));

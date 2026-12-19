@@ -789,6 +789,52 @@ function applySyncPayload(sync: ExtendedVisitGuestSyncPayload): void {
 }
 
 const activeCoKeys = new Set<number>();
+let guestSkillPoseWatchdog: number | null = null;
+const GUEST_MOTION_MAP: Record<string, { btState: 'watch' | 'stalk' | 'pounce' | 'chase' | 'bonk' | 'catch'; aloof?: boolean; stalkMode?: 'crouch_wiggle' | 'creep_ambush'; isSkidding?: boolean }> = {
+  watch: { btState: 'watch' },
+  stalk: { btState: 'stalk', stalkMode: 'crouch_wiggle' },
+  creep: { btState: 'stalk', stalkMode: 'creep_ambush' },
+  pounce: { btState: 'pounce' },
+  chase: { btState: 'chase' },
+  skid: { btState: 'pounce', isSkidding: true },
+  bonk: { btState: 'bonk' },
+  catch: { btState: 'catch' },
+  celebrate: { btState: 'catch' },
+  idle: { btState: 'watch', aloof: true },
+};
+function clearGuestSkillPose(): void {
+  if (guestSkillPoseWatchdog !== null) {
+    window.clearTimeout(guestSkillPoseWatchdog);
+    guestSkillPoseWatchdog = null;
+  }
+  engine.setSkillPoseOverride(null);
+  engine.setTeaserWandVisuals({
+    active: false,
+    btState: 'watch',
+    moodTier: 'calm',
+    aloof: false,
+    stalkMode: 'crouch_wiggle',
+    stalkProgress: 0,
+    creepStep: 0,
+    maxCreepSteps: 0,
+    trajectory: 'parabola',
+    pounceProgress: 0,
+    facing: 1,
+    velX: 0,
+    velY: 0,
+    isDrifting: false,
+    isSkidding: false,
+    gazeX: 0,
+    gazeYUp: 0,
+  });
+}
+function bumpGuestSkillPoseWatchdog(): void {
+  if (guestSkillPoseWatchdog !== null) window.clearTimeout(guestSkillPoseWatchdog);
+  guestSkillPoseWatchdog = window.setTimeout(() => {
+    guestSkillPoseWatchdog = null;
+    clearGuestSkillPose();
+  }, 560);
+}
 
 function handleFx(fx: VisitGuestFxPayload): void {
   if (fx.kind === 'co-key-down') {
@@ -874,6 +920,43 @@ function handleFx(fx: VisitGuestFxPayload): void {
     engine.applyRemoteTap('body');
     catAudio.playSoftLand();
     spawnHearts(3);
+    return;
+  }
+  if (fx.kind === 'skill-pose') {
+    if (!fx.channels) {
+      clearGuestSkillPose();
+    } else {
+      engine.setSkillPoseOverride({ weight: 1, ...fx.channels });
+      bumpGuestSkillPoseWatchdog();
+    }
+    return;
+  }
+  if (fx.kind === 'skill-motion') {
+    const mapped = GUEST_MOTION_MAP[fx.preset] || GUEST_MOTION_MAP.watch;
+    const progress = typeof fx.progress === 'number' ? Math.max(0, Math.min(1, fx.progress)) : 0.5;
+    const velX = typeof fx.velX === 'number' ? Math.max(-1, Math.min(1, fx.velX)) : 0;
+    const velY = typeof fx.velY === 'number' ? Math.max(-1, Math.min(1, fx.velY)) : 0;
+    engine.setSkillPoseOverride(null);
+    engine.setTeaserWandVisuals({
+      active: true,
+      btState: mapped.btState,
+      moodTier: fx.preset === 'bonk' ? 'grumpy' : fx.preset === 'pounce' || fx.preset === 'chase' ? 'heated' : 'calm',
+      aloof: Boolean(mapped.aloof),
+      stalkMode: mapped.stalkMode || 'crouch_wiggle',
+      stalkProgress: progress,
+      creepStep: Math.floor(progress * 3),
+      maxCreepSteps: 3,
+      trajectory: 'parabola',
+      pounceProgress: progress,
+      facing: typeof fx.facing === 'number' && fx.facing < 0 ? -1 : 1,
+      velX,
+      velY,
+      isDrifting: Math.abs(velX) > 0.72,
+      isSkidding: Boolean(mapped.isSkidding),
+      gazeX: typeof fx.gazeX === 'number' ? Math.max(-1, Math.min(1, fx.gazeX)) : 0,
+      gazeYUp: typeof fx.gazeYUp === 'number' ? Math.max(-1, Math.min(1, fx.gazeYUp)) : 0,
+    });
+    bumpGuestSkillPoseWatchdog();
     return;
   }
   if (fx.kind === 'capture-request') {

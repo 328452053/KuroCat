@@ -345,6 +345,17 @@ export type VisitGuestFxPayload =
   | { kind: 'boop' }
   | { kind: 'pet'; zone: 'head' | 'chin'; petX?: number }
   | { kind: 'pat' }
+  | { kind: 'skill-pose'; channels: Record<string, number | boolean> | null }
+  | {
+      kind: 'skill-motion';
+      preset: string;
+      facing?: number;
+      gazeX?: number;
+      gazeYUp?: number;
+      progress?: number;
+      velX?: number;
+      velY?: number;
+    }
   | { kind: 'capture-request'; reqId: string; purpose?: 'polaroid' | 'skill-avatars' };
 
 export type VisitGuestActionPayload =

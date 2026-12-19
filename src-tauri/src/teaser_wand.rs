@@ -12,6 +12,33 @@ pub struct SkillOverlayProp {
     pub color: (f32, f32, f32),
     pub size: f32,
     pub rope: bool,
+    pub rod: bool,
+    pub tether_color: (f32, f32, f32),
+    pub sprite: Option<std::sync::Arc<(u32, u32, Vec<u8>)>>,
+}
+
+fn decode_base64_bytes(raw: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(raw.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in raw.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' | b'\t' => continue,
+            _ => return Err("自定义光标贴图 Base64 格式无效".to_string()),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
 }
 
 static SKILL_OVERLAY_PROP: OnceLock<Mutex<Option<SkillOverlayProp>>> = OnceLock::new();
@@ -294,6 +321,79 @@ mod win_wand_overlay {
                     let t = 1.0 - dist / radius;
                     let cov = (t * t * (3.0 - 2.0 * t)) * alpha;
                     self.blend(x, y, r, g, b, cov);
+                }
+            }
+        }
+
+        /// Draws a bilinear-sampled rotated RGBA sprite onto the software overlay canvas.
+        fn draw_rgba_sprite(
+            &mut self,
+            cx: f32,
+            cy: f32,
+            angle: f32,
+            src_w: u32,
+            src_h: u32,
+            rgba: &[u8],
+            scale: f32,
+        ) {
+            if src_w == 0 || src_h == 0 || rgba.len() < (src_w as usize * src_h as usize * 4) {
+                return;
+            }
+            let sw = src_w as f32;
+            let sh = src_h as f32;
+            let hw = sw * 0.5 * scale;
+            let hh = sh * 0.5 * scale;
+            let rad = (hw * hw + hh * hh).sqrt() + 2.0;
+            let x0 = (cx - rad).floor().max(0.0) as i32;
+            let x1 = (cx + rad).ceil().min((self.w - 1) as f32) as i32;
+            let y0 = (cy - rad).floor().max(0.0) as i32;
+            let y1 = (cy + rad).ceil().min((self.h - 1) as f32) as i32;
+            let cos_a = (-angle).cos();
+            let sin_a = (-angle).sin();
+            let inv_scale = 1.0 / scale.max(0.05);
+
+            for y in y0..=y1 {
+                let dy = (y as f32 + 0.5) - cy;
+                for x in x0..=x1 {
+                    let dx = (x as f32 + 0.5) - cx;
+                    let lx = (dx * cos_a - dy * sin_a) * inv_scale + sw * 0.5 - 0.5;
+                    let ly = (dx * sin_a + dy * cos_a) * inv_scale + sh * 0.5 - 0.5;
+                    if lx < -0.5 || ly < -0.5 || lx > sw - 0.5 || ly > sh - 0.5 {
+                        continue;
+                    }
+                    let ix = lx.floor() as i32;
+                    let iy = ly.floor() as i32;
+                    let fx = (lx - ix as f32).clamp(0.0, 1.0);
+                    let fy = (ly - iy as f32).clamp(0.0, 1.0);
+
+                    let sample = |sx: i32, sy: i32| -> (f32, f32, f32, f32) {
+                        let px = sx.clamp(0, src_w as i32 - 1) as usize;
+                        let py = sy.clamp(0, src_h as i32 - 1) as usize;
+                        let idx = (py * src_w as usize + px) * 4;
+                        let a = rgba[idx + 3] as f32 / 255.0;
+                        (
+                            rgba[idx] as f32 / 255.0 * a,
+                            rgba[idx + 1] as f32 / 255.0 * a,
+                            rgba[idx + 2] as f32 / 255.0 * a,
+                            a,
+                        )
+                    };
+                    let p00 = sample(ix, iy);
+                    let p10 = sample(ix + 1, iy);
+                    let p01 = sample(ix, iy + 1);
+                    let p11 = sample(ix + 1, iy + 1);
+                    let w00 = (1.0 - fx) * (1.0 - fy);
+                    let w10 = fx * (1.0 - fy);
+                    let w01 = (1.0 - fx) * fy;
+                    let w11 = fx * fy;
+                    let a = p00.3 * w00 + p10.3 * w10 + p01.3 * w01 + p11.3 * w11;
+                    if a <= 0.008 {
+                        continue;
+                    }
+                    let r = ((p00.0 * w00 + p10.0 * w10 + p01.0 * w01 + p11.0 * w11) / a).clamp(0.0, 1.0);
+                    let g = ((p00.1 * w00 + p10.1 * w10 + p01.1 * w01 + p11.1 * w11) / a).clamp(0.0, 1.0);
+                    let b = ((p00.2 * w00 + p10.2 * w10 + p01.2 * w01 + p11.2 * w11) / a).clamp(0.0, 1.0);
+                    self.blend(x, y, r, g, b, a);
                 }
             }
         }
@@ -597,6 +697,9 @@ mod win_wand_overlay {
                         color: (1.0, 0.18, 0.24),
                         size: 1.0,
                         rope: false,
+                        rod: false,
+                        tether_color: (0.96, 0.94, 0.88),
+                        sprite: None,
                     });
 
                 // Update Verlet rope for rope-based props
@@ -650,7 +753,58 @@ mod win_wand_overlay {
                 );
                 let lo = (cr * 0.55, cg * 0.55, cb * 0.55);
 
+                if prop.rod {
+                    let stick_tip_x = HALF_W + 1.0;
+                    let stick_tip_y = HALF_H - 3.0;
+                    let stick_mid_x = HALF_W + 17.0;
+                    let stick_mid_y = HALF_H + 18.0;
+                    let stick_end_x = HALF_W + 32.0;
+                    let stick_end_y = HALF_H + 39.0;
+                    canvas.draw_capsule(
+                        stick_tip_x, stick_tip_y, stick_mid_x, stick_mid_y, 2.8,
+                        (0.851, 0.659, 0.463), (1.0, 0.961, 0.863), (0.580, 0.400, 0.220),
+                    );
+                    canvas.draw_capsule(
+                        stick_mid_x, stick_mid_y, stick_end_x, stick_end_y, 4.4,
+                        (0.486, 0.302, 0.169), (0.996, 0.843, 0.667), (0.280, 0.155, 0.080),
+                    );
+                    canvas.draw_sphere(
+                        stick_tip_x, stick_tip_y, 3.6,
+                        (0.980, 0.800, 0.082), (0.996, 0.976, 0.765), (0.680, 0.470, 0.030), 0.90,
+                    );
+                }
+
                 match prop.style.as_str() {
+                    "custom" => {
+                        let (tr, tg, tb) = prop.tether_color;
+                        let thi = ((tr + 0.35).min(1.0), (tg + 0.35).min(1.0), (tb + 0.35).min(1.0));
+                        let tlo = (tr * 0.62, tg * 0.62, tb * 0.62);
+                        if prop.rope {
+                            for i in 0..(NODE_COUNT - 1) {
+                                let x0 = HALF_W + (nodes[i].x - cx);
+                                let y0 = HALF_H + (nodes[i].y - cy);
+                                let x1 = HALF_W + (nodes[i + 1].x - cx);
+                                let y1 = HALF_H + (nodes[i + 1].y - cy);
+                                canvas.draw_capsule(x0, y0, x1, y1, 1.65, (tr, tg, tb), thi, tlo);
+                            }
+                        }
+                        let (tip_x, tip_y, ang) = if prop.rope {
+                            let tx = HALF_W + (nodes[NODE_COUNT - 1].x - cx);
+                            let ty = HALF_H + (nodes[NODE_COUNT - 1].y - cy);
+                            let px = HALF_W + (nodes[NODE_COUNT - 2].x - cx);
+                            let py = HALF_H + (nodes[NODE_COUNT - 2].y - cy);
+                            let a = ((ty - py).atan2(tx - px) - std::f32::consts::FRAC_PI_2).clamp(-0.95, 0.95);
+                            (tx, ty, a * 0.65)
+                        } else {
+                            (HALF_W, HALF_H, 0.0)
+                        };
+                        if let Some(ref sprite) = prop.sprite {
+                            let (sw, sh, ref rgba) = **sprite;
+                            canvas.draw_rgba_sprite(tip_x, tip_y, ang, sw, sh, rgba, sc);
+                        } else {
+                            canvas.draw_soft_disc(tip_x, tip_y, 12.0 * sc, cr, cg, cb, 0.85);
+                        }
+                    }
                     "laser" => {
                         let pulse = 1.0 + 0.14 * anim_phase.sin();
                         // Motion trail dots
@@ -1200,6 +1354,11 @@ pub fn set_skill_overlay_prop(
     color_hex: Option<&str>,
     size: Option<f32>,
     physics: Option<&str>,
+    rod: Option<bool>,
+    tether_color_hex: Option<&str>,
+    sprite_rgba_base64: Option<&str>,
+    sprite_w: Option<u32>,
+    sprite_h: Option<u32>,
 ) -> Result<(), String> {
     let clean_style = match style.trim().to_ascii_lowercase().as_str() {
         "laser" | "dot" => "laser",
@@ -1207,9 +1366,10 @@ pub fn set_skill_overlay_prop(
         "butterfly" => "butterfly",
         "yarn" | "ball" => "yarn",
         "fish" => "fish",
+        "custom" => "custom",
         other => {
             return Err(format!(
-                "不支持的光标挂件样式: {other}（支持 laser/feather/butterfly/yarn/fish）"
+                "不支持的光标挂件样式: {other}（支持 laser/feather/butterfly/yarn/fish/custom）"
             ));
         }
     };
@@ -1220,11 +1380,32 @@ pub fn set_skill_overlay_prop(
         "fish" => (0.28, 0.72, 0.98),
         _ => (0.98, 0.48, 0.24),
     };
+    let sprite = if clean_style == "custom" {
+        let b64 = sprite_rgba_base64.ok_or_else(|| "custom 光标挂件缺少 spriteRgbaBase64".to_string())?;
+        let sw = sprite_w.unwrap_or(0);
+        let sh = sprite_h.unwrap_or(0);
+        if sw == 0 || sh == 0 || sw > 128 || sh > 128 {
+            return Err("custom 光标挂件尺寸须在 1..=128 像素内".to_string());
+        }
+        let bytes = decode_base64_bytes(b64)?;
+        let expected = (sw as usize) * (sh as usize) * 4;
+        if bytes.len() != expected {
+            return Err(format!("custom 光标挂件像素长度不匹配: {} != {}", bytes.len(), expected));
+        }
+        Some(std::sync::Arc::new((sw, sh, bytes)))
+    } else {
+        None
+    };
     let cfg = SkillOverlayProp {
         style: clean_style.to_string(),
         color: parse_hex_color(color_hex, default_color),
-        size: size.unwrap_or(1.0).clamp(0.5, 2.0),
-        rope: physics.map(|p| p.eq_ignore_ascii_case("rope")).unwrap_or(clean_style != "laser" && clean_style != "butterfly"),
+        size: size.unwrap_or(1.0).clamp(0.4, 2.2),
+        rope: physics
+            .map(|p| p.eq_ignore_ascii_case("rope"))
+            .unwrap_or(clean_style != "laser" && clean_style != "butterfly" && clean_style != "custom"),
+        rod: rod.unwrap_or(false),
+        tether_color: parse_hex_color(tether_color_hex, (0.98, 0.95, 0.88)),
+        sprite,
     };
     if let Ok(mut guard) = skill_overlay_prop_lock().lock() {
         *guard = Some(cfg);
@@ -1268,8 +1449,23 @@ pub fn skill_overlay_set_prop(
     color: Option<String>,
     size: Option<f32>,
     physics: Option<String>,
+    rod: Option<bool>,
+    tether_color: Option<String>,
+    sprite_rgba_base64: Option<String>,
+    sprite_w: Option<u32>,
+    sprite_h: Option<u32>,
 ) -> Result<(), String> {
-    set_skill_overlay_prop(&style, color.as_deref(), size, physics.as_deref())
+    set_skill_overlay_prop(
+        &style,
+        color.as_deref(),
+        size,
+        physics.as_deref(),
+        rod,
+        tether_color.as_deref(),
+        sprite_rgba_base64.as_deref(),
+        sprite_w,
+        sprite_h,
+    )
 }
 
 #[tauri::command]

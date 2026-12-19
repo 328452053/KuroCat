@@ -1550,10 +1550,10 @@ export function initInlineSkills(nextHost: InlineSkillsHost): void {
   coopOpenPlazaBtn?.addEventListener('click', () => {
     markSkillWorkflowActive();
     if (!host?.isTauri()) {
-      window.open('https://kurocat.org/skills/', '_blank', 'noopener');
+      window.open('https://kurocat.org/skills/?cat=coop', '_blank', 'noopener');
       return;
     }
-    void invoke('skills_open_plaza_url').catch(() => {});
+    void invoke('skills_open_plaza_url', { cat: 'coop' }).catch(() => {});
   });
 
   importToggleBtn?.addEventListener('click', () => {
