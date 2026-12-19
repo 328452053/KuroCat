@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { Character3DAdapter, Character3DFrameState } from './customCharacterTypes';
+import type {
+  Character3DAdapter,
+  Character3DFrameState,
+  CharacterArmCaptureSpec,
+} from './customCharacterTypes';
 import {
   CharacterSpaceBoneRotator,
   createScopedAnimeLights,
@@ -625,6 +629,44 @@ export class PlazaProcedural3DAdapter implements Character3DAdapter {
     );
   }
 
+  public getHeadFocusBox(): THREE.Box3 | null {
+    if (this.disposed) return null;
+    this.root.updateMatrixWorld(true);
+    if (this.mounts.head.children.length > 0) {
+      const headBox = new THREE.Box3().setFromObject(this.mounts.head);
+      if (!headBox.isEmpty()) return headBox;
+    }
+    const fullBox = new THREE.Box3().setFromObject(this.root);
+    if (fullBox.isEmpty()) return null;
+    const h = Math.max(0.05, fullBox.max.y - fullBox.min.y);
+    return new THREE.Box3(
+      new THREE.Vector3(fullBox.min.x, fullBox.max.y - h * 0.42, fullBox.min.z),
+      fullBox.max.clone(),
+    );
+  }
+
+  public getArmCaptureSpec(side: 'left' | 'right'): CharacterArmCaptureSpec | null {
+    if (this.disposed) return null;
+    this.root.updateMatrixWorld(true);
+    let mount = side === 'left' ? this.mounts.leftArm : this.mounts.rightArm;
+    if (mount.children.length === 0) {
+      mount = side === 'left' ? this.mounts.rightArm : this.mounts.leftArm;
+    }
+    if (mount.children.length === 0) return null;
+    const box = new THREE.Box3().setFromObject(mount);
+    if (box.isEmpty()) return null;
+    return {
+      kind: 'objects',
+      objects: [mount],
+      shoulderWorld: mount.getWorldPosition(new THREE.Vector3()),
+      handWorld: new THREE.Vector3(
+        (box.min.x + box.max.x) * 0.5,
+        box.min.y,
+        (box.min.z + box.max.z) * 0.5,
+      ),
+    };
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -1060,6 +1102,54 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
         );
       }
     }
+  }
+
+  public getHeadFocusBox(): THREE.Box3 | null {
+    if (!this.ready || !this.loadedScene || this.disposed) return null;
+    this.root.updateMatrixWorld(true);
+    const fullBox = new THREE.Box3().setFromObject(this.loadedScene);
+    if (fullBox.isEmpty()) return null;
+    const headBone = this.humanoidRig?.bones.head;
+    if (headBone) {
+      const headPos = headBone.getWorldPosition(new THREE.Vector3());
+      const fullH = Math.max(0.4, fullBox.max.y - fullBox.min.y);
+      const topSpan = Math.max(0.16, fullBox.max.y - headPos.y);
+      const r = Math.max(0.18, Math.min(topSpan * 0.72, fullH * 0.24));
+      const cy = Math.min(fullBox.max.y - r * 0.85, headPos.y + r * 0.35);
+      return new THREE.Box3(
+        new THREE.Vector3(headPos.x - r, cy - r, headPos.z - r),
+        new THREE.Vector3(headPos.x + r, cy + r, headPos.z + r),
+      );
+    }
+    const fullH = Math.max(0.2, fullBox.max.y - fullBox.min.y);
+    const fullW = Math.max(0.2, fullBox.max.x - fullBox.min.x);
+    const headH = fullH * 0.36;
+    const halfW = Math.min(fullW * 0.5, headH * 0.62);
+    const cx = (fullBox.min.x + fullBox.max.x) * 0.5;
+    const cz = (fullBox.min.z + fullBox.max.z) * 0.5;
+    const halfZ = Math.max(0.15, (fullBox.max.z - fullBox.min.z) * 0.5);
+    return new THREE.Box3(
+      new THREE.Vector3(cx - halfW, fullBox.max.y - headH, cz - halfZ),
+      new THREE.Vector3(cx + halfW, fullBox.max.y, cz + halfZ),
+    );
+  }
+
+  public getArmCaptureSpec(side: 'left' | 'right'): CharacterArmCaptureSpec | null {
+    if (!this.ready || !this.humanoidRig || this.disposed) return null;
+    const rig = this.humanoidRig;
+    const arm =
+      side === 'left'
+        ? (rig.viewerLeftArm ?? rig.viewerRightArm)
+        : (rig.viewerRightArm ?? rig.viewerLeftArm);
+    if (!arm) return null;
+    return {
+      kind: 'skinned',
+      root: this.root,
+      upperArmBone: arm.upperArm,
+      lowerArmBone: arm.lowerArm,
+      handBone: arm.hand,
+      sideSign: arm.restSideSign,
+    };
   }
 
   public dispose(): void {

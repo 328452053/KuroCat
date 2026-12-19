@@ -150,6 +150,22 @@ export interface Character3DAccessoryFit {
   allowedSlots: ReadonlyArray<'headTop' | 'face' | 'neck' | 'headset'>;
 }
 
+export type CharacterArmCaptureSpec =
+  | {
+      kind: 'objects';
+      objects: THREE.Object3D[];
+      shoulderWorld: THREE.Vector3;
+      handWorld: THREE.Vector3;
+    }
+  | {
+      kind: 'skinned';
+      root: THREE.Object3D;
+      upperArmBone: THREE.Bone;
+      lowerArmBone: THREE.Bone;
+      handBone: THREE.Bone;
+      sideSign: -1 | 1;
+    };
+
 export interface Character3DAdapter {
   readonly id: string;
   readonly root: THREE.Group;
@@ -165,6 +181,8 @@ export interface Character3DAdapter {
   updateFishingPose?(fishing: Character3DFishingState): void;
   updateCafePose?(cafe: Character3DCafeState): void;
   getAccessoryFit?(): Character3DAccessoryFit | null;
+  getHeadFocusBox?(): THREE.Box3 | null;
+  getArmCaptureSpec?(side: 'left' | 'right'): CharacterArmCaptureSpec | null;
   setSkin?(skin: CatSkinConfig): void;
   dispose(): void;
 }

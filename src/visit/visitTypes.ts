@@ -370,7 +370,13 @@ export type VisitGuestActionPayload =
   | { action: 'toy-snap' }
   | { action: 'toy-note'; text: string; gift: string }
   | { action: 'leave' }
-  | { action: 'capture-response'; reqId: string; dataUrl: string | null; pawDataUrl?: string | null }
+  | {
+      action: 'capture-response';
+      reqId: string;
+      dataUrl: string | null;
+      headDataUrl?: string | null;
+      pawDataUrl?: string | null;
+    }
   | { action: 'request-skin-parts'; skinId: string; shortCode?: string };
 
 export const VISIT_UID_STORAGE_KEY = 'kurocat_visit_uid_v1';

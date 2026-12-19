@@ -6,7 +6,11 @@ import {
   type CatEarShape,
   type CatSkinConfig,
 } from './catSkins';
-import type { Character3DAdapter, Character3DFrameState } from './customCharacterTypes';
+import type {
+  Character3DAdapter,
+  Character3DFrameState,
+  CharacterArmCaptureSpec,
+} from './customCharacterTypes';
 import type { PlazaCharacter3DInput } from './plazaCharacter3d';
 import type { Sprite2DCharacter3DInput } from './sprite2dCharacter3d';
 
@@ -6171,11 +6175,366 @@ export class KuroCatEngine3D {
   }
 
   /**
+   * Captures a front-facing orthographic close-up portrait strictly centered on the active
+   * character's 3D head (using `Character3DAdapter.getHeadFocusBox()` for custom 3D GLB /
+   * procedural characters, or `headMount` + visible worn head accessories for built-in 3D cats),
+   * hiding desk/keyboard/shadows/floating overlays and immediately restoring live scene state
+   * with zero visible flicker.
+   */
+  public captureHeadPortraitDataUrl(): string | null {
+    if (this.disposed || this.isContextLost()) return null;
+    if (this.plazaCustomInput?.kind === 'sprite_2d') return null;
+
+    const customAdapter =
+      this.activeCustomAdapter && this.activeCustomAdapter.isReady?.() !== false
+        ? this.activeCustomAdapter
+        : null;
+    if (!customAdapter && !this.catRoot.visible) return null;
+
+    const savedSceneVis = this.scene.children.map((child) => ({ child, vis: child.visible }));
+    const prevDeskVis = this.desk.deskGroup.visible;
+    const prevShadowVis = this.catShadow.visible;
+    const prevBg = this.scene.background;
+
+    try {
+      const keepRoot = customAdapter ? customAdapter.root : this.catRoot;
+      for (const entry of savedSceneVis) {
+        if (entry.child === keepRoot || entry.child instanceof THREE.Light) {
+          entry.child.visible = true;
+        } else {
+          entry.child.visible = false;
+        }
+      }
+      this.desk.deskGroup.visible = false;
+      this.catShadow.visible = false;
+
+      let headBox: THREE.Box3 | null = null;
+      let halfScale = 0.62;
+
+      if (customAdapter) {
+        customAdapter.root.updateMatrixWorld(true);
+        headBox = customAdapter.getHeadFocusBox?.() ?? null;
+        if (!headBox || headBox.isEmpty()) {
+          const fullBox = new THREE.Box3().setFromObject(customAdapter.root);
+          if (fullBox.isEmpty()) return null;
+          const h = Math.max(0.1, fullBox.max.y - fullBox.min.y);
+          headBox = new THREE.Box3(
+            new THREE.Vector3(fullBox.min.x, fullBox.max.y - h * 0.4, fullBox.min.z),
+            fullBox.max.clone(),
+          );
+        }
+      } else {
+        halfScale = 0.58;
+        this.catRoot.updateMatrixWorld(true);
+        this.headMount.updateMatrixWorld(true);
+
+        const visibleHeadBox = new THREE.Box3();
+        const tmpMeshBox = new THREE.Box3();
+        const accumulateVisible = (node: THREE.Object3D): void => {
+          if (!node.visible) return;
+          const mesh = node as THREE.Mesh;
+          if (mesh.isMesh && mesh.geometry) {
+            if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+            if (mesh.geometry.boundingBox) {
+              tmpMeshBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+              visibleHeadBox.union(tmpMeshBox);
+            }
+          }
+          for (let i = 0; i < node.children.length; i++) {
+            accumulateVisible(node.children[i]);
+          }
+        };
+        accumulateVisible(this.headMount);
+
+        const headWorld = this.headMount.getWorldPosition(new THREE.Vector3());
+        const s = Math.max(0.2, this.catRoot.scale.x || 0.9);
+        const domeBox = new THREE.Box3(
+          new THREE.Vector3(headWorld.x - 0.48 * s, headWorld.y - 0.34 * s, headWorld.z - 0.44 * s),
+          new THREE.Vector3(headWorld.x + 0.48 * s, headWorld.y + 0.42 * s, headWorld.z + 0.50 * s),
+        );
+        headBox = visibleHeadBox.isEmpty() ? domeBox : visibleHeadBox.union(domeBox);
+        // Include collar lightly at the bottom and give ears/hats breathing room at the top
+        headBox.min.y = Math.min(headBox.min.y - 0.14 * s, headWorld.y - 0.38 * s);
+        headBox.max.y += 0.05 * s;
+      }
+
+      if (!headBox || headBox.isEmpty()) return null;
+      const center = headBox.getCenter(new THREE.Vector3());
+      const size = headBox.getSize(new THREE.Vector3());
+      const half = Math.max(0.14, Math.max(size.x, size.y) * halfScale);
+
+      const cw = Math.max(1, this.canvas.width);
+      const ch = Math.max(1, this.canvas.height);
+      const aspect = cw / ch;
+      const halfH = aspect >= 1 ? half : half / aspect;
+      const halfW = aspect >= 1 ? half * aspect : half;
+      const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 20);
+      orthoCam.position.set(center.x, center.y, center.z + 4.0);
+      orthoCam.lookAt(center);
+      orthoCam.updateProjectionMatrix();
+
+      this.scene.background = null;
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.render(this.scene, orthoCam);
+
+      // Extract the exact centered square corresponding to [-half, +half] x [-half, +half]
+      // so wide apron canvases never pull shoulders/wings/tails into the head portrait bounds.
+      const sq = Math.min(cw, ch);
+      if (Math.abs(cw - ch) <= 2) {
+        return this.canvas.toDataURL('image/png');
+      }
+      const scratch = document.createElement('canvas');
+      scratch.width = sq;
+      scratch.height = sq;
+      const ctx = scratch.getContext('2d');
+      if (!ctx) return this.canvas.toDataURL('image/png');
+      const sx = Math.floor((cw - sq) * 0.5);
+      const sy = Math.floor((ch - sq) * 0.5);
+      ctx.clearRect(0, 0, sq, sq);
+      ctx.drawImage(this.canvas, sx, sy, sq, sq, 0, 0, sq, sq);
+      return scratch.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      this.scene.background = prevBg;
+      if (this.chromaKeyBg) {
+        this.renderer.setClearColor(new THREE.Color(this.chromaKeyBg), 1);
+      } else {
+        this.renderer.setClearColor(0x000000, 0);
+      }
+      this.catShadow.visible = prevShadowVis;
+      this.desk.deskGroup.visible = prevDeskVis;
+      for (const entry of savedSceneVis) {
+        entry.child.visible = entry.vis;
+      }
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } catch {
+        // ignore restore render errors
+      }
+    }
+  }
+
+  private captureCustomArmObjectsDataUrl(
+    spec: Extract<CharacterArmCaptureSpec, { kind: 'objects' }>,
+  ): string | null {
+    if (!spec.objects.length) return null;
+    const savedNodeVis = new Map<THREE.Object3D, boolean>();
+    this.scene.traverse((obj) => {
+      savedNodeVis.set(obj, obj.visible);
+    });
+    const prevBg = this.scene.background;
+
+    try {
+      const keepVisible = new Set<THREE.Object3D>();
+      const markAncestors = (node: THREE.Object3D): void => {
+        let p: THREE.Object3D | null = node.parent;
+        while (p) {
+          keepVisible.add(p);
+          p = p.parent;
+        }
+      };
+
+      for (const target of spec.objects) {
+        target.traverse((d) => keepVisible.add(d));
+        markAncestors(target);
+      }
+      for (const [node, wasVis] of savedNodeVis) {
+        if (wasVis && node instanceof THREE.Light) {
+          keepVisible.add(node);
+          markAncestors(node);
+        }
+      }
+
+      this.scene.traverse((obj) => {
+        if (keepVisible.has(obj)) {
+          obj.visible = true;
+        } else if (
+          obj instanceof THREE.Mesh ||
+          obj instanceof THREE.Sprite ||
+          obj instanceof THREE.Line ||
+          obj instanceof THREE.Points
+        ) {
+          obj.visible = false;
+        }
+      });
+
+      this.scene.updateMatrixWorld(true);
+      const armBox = new THREE.Box3();
+      for (const obj of spec.objects) {
+        armBox.expandByObject(obj);
+      }
+      if (armBox.isEmpty()) return null;
+
+      const center = armBox.getCenter(new THREE.Vector3());
+      const size = armBox.getSize(new THREE.Vector3());
+      const half = Math.max(0.14, Math.max(size.x, size.y, size.z) * 0.68);
+      const cw = Math.max(1, this.canvas.width);
+      const ch = Math.max(1, this.canvas.height);
+      const aspect = cw / ch;
+      const halfH = aspect >= 1 ? half : half / aspect;
+      const halfW = aspect >= 1 ? half * aspect : half;
+
+      const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 20);
+      orthoCam.position.set(center.x, center.y + size.y * 0.28, center.z + 4.0);
+      orthoCam.lookAt(center);
+      orthoCam.updateProjectionMatrix();
+
+      this.scene.background = null;
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.render(this.scene, orthoCam);
+      return this.canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      this.scene.background = prevBg;
+      if (this.chromaKeyBg) {
+        this.renderer.setClearColor(new THREE.Color(this.chromaKeyBg), 1);
+      } else {
+        this.renderer.setClearColor(0x000000, 0);
+      }
+      for (const [node, vis] of savedNodeVis) {
+        node.visible = vis;
+      }
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } catch {
+        // ignore restore render errors
+      }
+    }
+  }
+
+  private captureCustomArmSkinnedDataUrl(
+    spec: Extract<CharacterArmCaptureSpec, { kind: 'skinned' }>,
+  ): string | null {
+    const savedSceneVis = this.scene.children.map((child) => ({ child, vis: child.visible }));
+    const prevBg = this.scene.background;
+    const prevLocalClip = this.renderer.localClippingEnabled;
+    const prevClipPlanes = this.renderer.clippingPlanes.slice();
+    const prevUpperQuat = spec.upperArmBone.quaternion.clone();
+    const prevLowerQuat = spec.lowerArmBone.quaternion.clone();
+    const prevUpperScale = spec.upperArmBone.scale.clone();
+    const prevLowerScale = spec.lowerArmBone.scale.clone();
+
+    try {
+      for (const entry of savedSceneVis) {
+        if (entry.child === spec.root || entry.child instanceof THREE.Light) {
+          entry.child.visible = true;
+        } else {
+          entry.child.visible = false;
+        }
+      }
+
+      spec.root.updateMatrixWorld(true);
+      const s0 = spec.upperArmBone.getWorldPosition(new THREE.Vector3());
+      const e0 = spec.lowerArmBone.getWorldPosition(new THREE.Vector3());
+      const h0 = spec.handBone.getWorldPosition(new THREE.Vector3());
+
+      // Gently swing upperArmBone outward-downward in world space so the arm clears the torso cleanly
+      const d0 = h0.clone().sub(s0);
+      if (d0.lengthSq() < 1e-6) d0.copy(e0).sub(s0);
+      const dTarget = new THREE.Vector3(spec.sideSign * 0.58, -0.78, 0.24).normalize();
+      if (d0.lengthSq() > 1e-6) {
+        d0.normalize();
+        const deltaWorldQ = new THREE.Quaternion().setFromUnitVectors(d0, dTarget);
+        const parentWorldQ = spec.upperArmBone.parent
+          ? spec.upperArmBone.parent.getWorldQuaternion(new THREE.Quaternion())
+          : new THREE.Quaternion();
+        const upperWorldQ = spec.upperArmBone.getWorldQuaternion(new THREE.Quaternion());
+        const nextLocalQ = parentWorldQ.clone().invert().multiply(deltaWorldQ).multiply(upperWorldQ);
+        spec.upperArmBone.quaternion.copy(nextLocalQ);
+        spec.root.updateMatrixWorld(true);
+      }
+
+      const s1 = spec.upperArmBone.getWorldPosition(new THREE.Vector3());
+      const e1 = spec.lowerArmBone.getWorldPosition(new THREE.Vector3());
+      const h1 = spec.handBone.getWorldPosition(new THREE.Vector3());
+
+      const armVec = h1.clone().sub(s1);
+      const armLen = Math.max(0.18, armVec.length());
+      const armDir = armVec.lengthSq() > 1e-6 ? armVec.clone().normalize() : dTarget.clone();
+
+      // Two hardware WebGL clipping planes isolate ONLY the extended arm & hand/gauntlet
+      const planes: THREE.Plane[] = [
+        new THREE.Plane().setFromNormalAndCoplanarPoint(
+          armDir.clone(),
+          s1.clone().addScaledVector(armDir, armLen * 0.14),
+        ),
+      ];
+      if (h1.x * spec.sideSign > s1.x * spec.sideSign + 0.06) {
+        planes.push(
+          new THREE.Plane().setFromNormalAndCoplanarPoint(
+            new THREE.Vector3(spec.sideSign, 0, 0).normalize(),
+            s1.clone().add(new THREE.Vector3(spec.sideSign * 0.04, 0, 0)),
+          ),
+        );
+      }
+      this.renderer.localClippingEnabled = true;
+      this.renderer.clippingPlanes = planes;
+
+      const mid = s1.clone().lerp(h1, 0.58);
+      const elbowProj = e1.clone().sub(s1);
+      const elbowAlong = elbowProj.dot(armDir);
+      const elbowPerp = elbowProj.addScaledVector(armDir, -elbowAlong).length();
+
+      const cw = Math.max(1, this.canvas.width);
+      const ch = Math.max(1, this.canvas.height);
+      const aspect = cw / ch;
+      let halfH = Math.max(armLen * 0.72, elbowPerp * 1.45);
+      let halfW = halfH * aspect;
+      const minHalfW = Math.max(armLen * 0.48, elbowPerp + armLen * 0.28);
+      if (halfW < minHalfW) {
+        halfW = minHalfW;
+        halfH = halfW / Math.max(0.2, aspect);
+      }
+
+      const orthoCam = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, 0.1, 20);
+      orthoCam.position.set(mid.x, mid.y, mid.z + 4.0);
+      if (armDir.x * armDir.x + armDir.y * armDir.y > 1e-4) {
+        orthoCam.up.copy(armDir).negate();
+      } else {
+        orthoCam.up.set(0, 1, 0);
+      }
+      orthoCam.lookAt(mid);
+      orthoCam.updateProjectionMatrix();
+
+      this.scene.background = null;
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.render(this.scene, orthoCam);
+      return this.canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      spec.upperArmBone.quaternion.copy(prevUpperQuat);
+      spec.lowerArmBone.quaternion.copy(prevLowerQuat);
+      spec.upperArmBone.scale.copy(prevUpperScale);
+      spec.lowerArmBone.scale.copy(prevLowerScale);
+      spec.root.updateMatrixWorld(true);
+      this.renderer.localClippingEnabled = prevLocalClip;
+      this.renderer.clippingPlanes = prevClipPlanes;
+      this.scene.background = prevBg;
+      if (this.chromaKeyBg) {
+        this.renderer.setClearColor(new THREE.Color(this.chromaKeyBg), 1);
+      } else {
+        this.renderer.setClearColor(0x000000, 0);
+      }
+      for (const entry of savedSceneVis) {
+        entry.child.visible = entry.vis;
+      }
+      try {
+        this.renderer.render(this.scene, this.camera);
+      } catch {
+        // ignore restore render errors
+      }
+    }
+  }
+
+  /**
    * Captures a standalone vertical transparent sprite (shoulder at top, paw + toes at bottom)
    * of the active character's REAL 3D arm & paw (including built-in fur shaders, tuxedo mittens,
-   * tabby stripes, and custom 3D wardrobe/Plaza sleeves such as hoodies), or the artist's
-   * original paw PNG for 2D sprite skins. Restores the live scene before returning so zero
-   * flicker is visible on screen.
+   * tabby stripes, custom 3D wardrobe/Plaza sleeves, procedural 3D mecha claws, and rigged GLB
+   * arms/gauntlets), or the artist's original paw PNG for 2D sprite skins. Restores the live
+   * scene before returning so zero flicker is visible on screen.
    */
   public captureArmPawDataUrl(side: 'left' | 'right' = 'right'): string | null {
     if (this.disposed || this.isContextLost()) return null;
@@ -6189,9 +6548,14 @@ export class KuroCatEngine3D {
       if (pick && pick.startsWith('data:image/')) return pick;
       return null;
     }
-    // Non-cat / external GLB / procedural characters hide `this.arms`
+    // Custom 3D characters (procedural 3D mecha/creatures, rigged GLB humanoids, Naiwa)
     if (this.activeCustomAdapter && this.activeCustomAdapter.isReady?.() !== false) {
-      return null;
+      const spec = this.activeCustomAdapter.getArmCaptureSpec?.(side) ?? null;
+      if (!spec) return null;
+      if (spec.kind === 'objects') {
+        return this.captureCustomArmObjectsDataUrl(spec);
+      }
+      return this.captureCustomArmSkinnedDataUrl(spec);
     }
     const wantSign = side === 'left' ? -1 : 1;
     const arm = this.arms.find((a) => a.s === wantSign) ?? this.arms[0];
