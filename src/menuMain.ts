@@ -5448,9 +5448,13 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         onlineBadgeEl.textContent = '';
         const dot = document.createElement('span');
         dot.className = 'visit-match-live-dot';
-        const txt = document.createElement('span');
-        txt.textContent = `${formatCompactMatchCount(totalPlaying)} 人正在联机`;
-        onlineBadgeEl.append(dot, txt);
+        const numEl = document.createElement('span');
+        numEl.className = 'visit-match-online-num';
+        numEl.textContent = formatCompactMatchCount(totalPlaying);
+        const unitEl = document.createElement('span');
+        unitEl.className = 'visit-match-online-unit';
+        unitEl.textContent = '猫正在联机';
+        onlineBadgeEl.append(dot, numEl, unitEl);
       } else {
         onlineBadgeEl.classList.add('hidden');
         onlineBadgeEl.textContent = '';
@@ -5488,8 +5492,8 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         } else if (playing > 0) {
           btn.title =
             opt.vibe === 'chill'
-              ? `${opt.fullLabel} · 当前 ${playing} 人正在桌面陪坐`
-              : `${opt.fullLabel} · 当前 ${playing} 人正在同玩`;
+              ? `${opt.fullLabel} · 当前 ${playing} 猫正在桌面陪坐`
+              : `${opt.fullLabel} · 当前 ${playing} 猫正在同玩`;
         } else {
           btn.title = opt.fullLabel;
         }
@@ -5508,7 +5512,13 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         if (playing > 0) {
           const badge = document.createElement('span');
           badge.className = 'visit-vibe-badge is-playing';
-          badge.textContent = `${formatCompactMatchCount(playing)}人`;
+          const num = document.createElement('span');
+          num.className = 'visit-vibe-badge-num';
+          num.textContent = formatCompactMatchCount(playing);
+          const unit = document.createElement('span');
+          unit.className = 'visit-vibe-badge-unit';
+          unit.textContent = '猫';
+          badge.append(num, unit);
           btn.appendChild(badge);
         }
 
