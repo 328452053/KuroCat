@@ -121,6 +121,134 @@ let lastRenderedSkillsSignature = '';
 let pointerPressedInSkillsList = false;
 let deferredSkillsRender = false;
 let pointerGuardFallbackTimer: number | null = null;
+let coopSectionExpanded = false;
+let coopSectionVisitOverride: boolean | null = null;
+
+const COOP_BLINDBOX_PREFS_KEY = 'kurocat_coop_blindbox_prefs_v1';
+
+interface CoopBlindboxPrefs {
+  hiddenIds: string[];
+  order: string[];
+}
+
+function loadCoopBlindboxPrefs(): CoopBlindboxPrefs {
+  try {
+    const raw = window.localStorage.getItem(COOP_BLINDBOX_PREFS_KEY);
+    if (!raw) return { hiddenIds: [], order: [] };
+    const parsed = JSON.parse(raw) as Partial<CoopBlindboxPrefs> | null;
+    const hiddenIds = Array.isArray(parsed?.hiddenIds)
+      ? Array.from(new Set(parsed.hiddenIds.filter((x): x is string => typeof x === 'string' && x.length > 0)))
+      : [];
+    const order = Array.isArray(parsed?.order)
+      ? Array.from(new Set(parsed.order.filter((x): x is string => typeof x === 'string' && x.length > 0)))
+      : [];
+    return { hiddenIds, order };
+  } catch {
+    return { hiddenIds: [], order: [] };
+  }
+}
+
+let coopBlindboxPrefs: CoopBlindboxPrefs = loadCoopBlindboxPrefs();
+
+function saveCoopBlindboxPrefs(next: CoopBlindboxPrefs): void {
+  coopBlindboxPrefs = {
+    hiddenIds: Array.from(new Set(next.hiddenIds)),
+    order: Array.from(new Set(next.order)),
+  };
+  try {
+    window.localStorage.setItem(COOP_BLINDBOX_PREFS_KEY, JSON.stringify(coopBlindboxPrefs));
+  } catch {}
+}
+
+function isPublicMatchableCoopSkill(skill: Pick<InstalledSkillMeta, 'id' | 'permissions'>): boolean {
+  return (
+    skill.id !== CAT_PIANO_SKILL_ID &&
+    !skill.id.startsWith('dev:') &&
+    /^[a-z0-9][a-z0-9_-]{1,47}$/.test(skill.id) &&
+    isCoopSkillMeta(skill)
+  );
+}
+
+export function isCoopSkillShownInBlindbox(skillId: string): boolean {
+  return !coopBlindboxPrefs.hiddenIds.includes(skillId);
+}
+
+function setCoopSkillShownInBlindbox(skillId: string, shown: boolean): void {
+  const hiddenSet = new Set(coopBlindboxPrefs.hiddenIds);
+  const nextOrder = coopBlindboxPrefs.order.slice();
+  if (shown) {
+    hiddenSet.delete(skillId);
+    if (!nextOrder.includes(skillId)) nextOrder.push(skillId);
+  } else {
+    hiddenSet.add(skillId);
+  }
+  saveCoopBlindboxPrefs({ hiddenIds: Array.from(hiddenSet), order: nextOrder });
+  renderSkillsList(true);
+}
+
+function getOrderedPinnedPublicCoopSkills(): InstalledSkillMeta[] {
+  const pinned = installedSkills.filter(
+    (s) => s.enabled && isPublicMatchableCoopSkill(s) && isCoopSkillShownInBlindbox(s.id),
+  );
+  const orderMap = new Map<string, number>();
+  coopBlindboxPrefs.order.forEach((id, idx) => orderMap.set(id, idx));
+  return pinned
+    .map((skill, origIdx) => ({ skill, origIdx }))
+    .sort((a, b) => {
+      const oa = orderMap.has(a.skill.id) ? (orderMap.get(a.skill.id) as number) : Number.MAX_SAFE_INTEGER;
+      const ob = orderMap.has(b.skill.id) ? (orderMap.get(b.skill.id) as number) : Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return a.origIdx - b.origIdx;
+    })
+    .map((item) => item.skill);
+}
+
+function sortCoopSkillsForList(coopSkills: InstalledSkillMeta[]): InstalledSkillMeta[] {
+  const orderMap = new Map<string, number>();
+  coopBlindboxPrefs.order.forEach((id, idx) => orderMap.set(id, idx));
+  return coopSkills
+    .map((skill, origIdx) => {
+      const pinned = skill.enabled && isPublicMatchableCoopSkill(skill) && isCoopSkillShownInBlindbox(skill.id);
+      const rank = pinned
+        ? (orderMap.has(skill.id) ? (orderMap.get(skill.id) as number) : 10000 + origIdx)
+        : 20000 + origIdx;
+      return { skill, rank, origIdx };
+    })
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.origIdx - b.origIdx))
+    .map((item) => item.skill);
+}
+
+function moveCoopSkillBlindboxOrder(skillId: string, delta: -1 | 1): void {
+  const orderedIds = getOrderedPinnedPublicCoopSkills().map((s) => s.id);
+  const curIdx = orderedIds.indexOf(skillId);
+  if (curIdx < 0) return;
+  const targetIdx = curIdx + delta;
+  if (targetIdx < 0 || targetIdx >= orderedIds.length) return;
+  const swapped = orderedIds.slice();
+  const [moved] = swapped.splice(curIdx, 1);
+  swapped.splice(targetIdx, 0, moved);
+  const remainingOrder = coopBlindboxPrefs.order.filter((id) => !swapped.includes(id));
+  saveCoopBlindboxPrefs({
+    hiddenIds: coopBlindboxPrefs.hiddenIds,
+    order: [...swapped, ...remainingOrder],
+  });
+  renderSkillsList(true);
+}
+
+function pruneCoopBlindboxPrefs(removedId: string): void {
+  const nextHidden = coopBlindboxPrefs.hiddenIds.filter((id) => id !== removedId);
+  const nextOrder = coopBlindboxPrefs.order.filter((id) => id !== removedId);
+  if (
+    nextHidden.length !== coopBlindboxPrefs.hiddenIds.length ||
+    nextOrder.length !== coopBlindboxPrefs.order.length
+  ) {
+    saveCoopBlindboxPrefs({ hiddenIds: nextHidden, order: nextOrder });
+  }
+}
+
+function isCoopSectionExpanded(): boolean {
+  return visitMultiplayerActive ? (coopSectionVisitOverride ?? true) : coopSectionExpanded;
+}
 
 function computeSkillsRenderSignature(visibleSkills: InstalledSkillMeta[]): string {
   const loc = getActiveLocale();
@@ -133,6 +261,7 @@ function computeSkillsRenderSignature(visibleSkills: InstalledSkillMeta[]): stri
   const actKey = todayActivity
     ? `${todayActivity.totalKeys}:${todayActivity.totalClicks}:${todayActivity.clockOutAt ?? ''}`
     : '';
+  const bbKey = `${coopBlindboxPrefs.hiddenIds.join(';')}/${coopBlindboxPrefs.order.join(';')}`;
   const itemsKey = visibleSkills
     .map((s) => {
       const upd = skillUpdatesMap.get(s.id);
@@ -141,7 +270,7 @@ function computeSkillsRenderSignature(visibleSkills: InstalledSkillMeta[]): stri
       return `${s.id}@${s.version}:${s.enabled ? 1 : 0}:${isSkillPinnedToDock(s.id) ? 1 : 0}:${dockPlacement}:${updKey}:${busy}`;
     })
     .join(',');
-  return `${loc}|n:${nonCat ? 1 : 0}|v:${visitMultiplayerActive ? 1 : 0}|${itemsKey}|d:${openDrawerSkillId ?? ''}|x:${pendingDeleteSkillId ?? ''}|u:${checkingUpdates ? 1 : 0}:${updatingAll ? 1 : 0}|c:${cafeOn ? 1 : 0}:${cafeCups}|p:${pianoOn ? 1 : 0}:${pianoTitle}|a:${actKey}`;
+  return `${loc}|n:${nonCat ? 1 : 0}|v:${visitMultiplayerActive ? 1 : 0}|ce:${isCoopSectionExpanded() ? 1 : 0}|bb:${bbKey}|${itemsKey}|d:${openDrawerSkillId ?? ''}|x:${pendingDeleteSkillId ?? ''}|u:${checkingUpdates ? 1 : 0}:${updatingAll ? 1 : 0}|c:${cafeOn ? 1 : 0}:${cafeCups}|p:${pianoOn ? 1 : 0}:${pianoTitle}|a:${actKey}`;
 }
 
 function getVisitSoloLockSubText(): string {
@@ -174,6 +303,7 @@ export function notifyInlineSkillsVisitState(active: boolean): void {
   const next = Boolean(active);
   if (visitMultiplayerActive === next) return;
   visitMultiplayerActive = next;
+  coopSectionVisitOverride = null;
   renderSkillsList();
 }
 
@@ -225,7 +355,11 @@ let statusEl: HTMLElement | null = null;
 
 // Visit tab -> Permanent Co-op Games section & bottom sticky dock elements
 let coopSectionEl: HTMLElement | null = null;
+let coopAccordionBtn: HTMLButtonElement | null = null;
+let coopLabelEl: HTMLElement | null = null;
 let coopCountEl: HTMLElement | null = null;
+let coopUpdateDotEl: HTMLElement | null = null;
+let coopAccordionCueEl: HTMLElement | null = null;
 let coopListEl: HTMLElement | null = null;
 let coopOpenPlazaBtn: HTMLButtonElement | null = null;
 let coopImportToggleBtn: HTMLButtonElement | null = null;
@@ -253,20 +387,11 @@ export function hasLoadedInlineSkills(): boolean {
 }
 
 export function getEnabledPublicCoopSkills(): PublicCoopMatchSkill[] {
-  return installedSkills
-    .filter(
-      (s) =>
-        s.enabled &&
-        s.id !== CAT_PIANO_SKILL_ID &&
-        !s.id.startsWith('dev:') &&
-        /^[a-z0-9][a-z0-9_-]{1,47}$/.test(s.id) &&
-        isCoopSkillMeta(s),
-    )
-    .map((s) => ({
-      id: s.id,
-      name: pickLocalizedText(s.name, s.code || s.id),
-      code: s.code || '',
-    }));
+  return getOrderedPinnedPublicCoopSkills().map((s) => ({
+    id: s.id,
+    name: pickLocalizedText(s.name, s.code || s.id),
+    code: s.code || '',
+  }));
 }
 
 function applyUpdateCheckResult(res: SkillUpdateCheckResult | null | undefined): void {
@@ -386,7 +511,9 @@ function renderSkillsList(force = false): void {
   // Built-in default permanent skill `cat-piano` lives in the top Hero Interactive Grid and cannot be uninstalled.
   const allVisibleSkills = installedSkills.filter((s) => s.id !== CAT_PIANO_SKILL_ID);
   const interactSkills = allVisibleSkills.filter((s) => !isCoopSkillMeta(s));
-  const coopSkills = allVisibleSkills.filter((s) => isCoopSkillMeta(s));
+  const coopSkills = sortCoopSkillsForList(allVisibleSkills.filter((s) => isCoopSkillMeta(s)));
+  const pinnedPublicCoopSkills = getOrderedPinnedPublicCoopSkills();
+  const coopExpandedNow = isCoopSectionExpanded();
   if (openDrawerSkillId && !allVisibleSkills.some((s) => s.id === openDrawerSkillId)) {
     openDrawerSkillId = null;
   }
@@ -407,14 +534,52 @@ function renderSkillsList(force = false): void {
     sectionEl.classList.remove('hidden');
     listEl.innerHTML = '';
   }
+  const isZhLocale = getActiveLocale().toLowerCase().startsWith('zh');
+  const hasCoopUpdate = coopSkills.some((s) => Boolean(skillUpdatesMap.get(s.id)?.hasUpdate));
+  if (coopLabelEl) {
+    coopLabelEl.textContent = isZhLocale ? '🎮 联机技能' : '🎮 Co-op Skills';
+  }
   if (coopCountEl) {
     coopCountEl.textContent = String(coopSkills.length);
+  }
+  if (coopUpdateDotEl) {
+    coopUpdateDotEl.classList.toggle('hidden', !hasCoopUpdate || coopExpandedNow);
+  }
+  if (coopAccordionBtn) {
+    coopAccordionBtn.classList.toggle('is-open', coopExpandedNow);
+    coopAccordionBtn.classList.toggle('is-visit-live', visitMultiplayerActive && !coopExpandedNow);
+    coopAccordionBtn.setAttribute('aria-expanded', coopExpandedNow ? 'true' : 'false');
+    coopAccordionBtn.title = coopExpandedNow
+      ? isZhLocale
+        ? '收起已安装的联机技能列表'
+        : 'Collapse installed co-op skills'
+      : visitMultiplayerActive
+        ? isZhLocale
+          ? '展开向当前串门猫友发起同玩邀请'
+          : 'Expand to invite your visitor'
+        : isZhLocale
+          ? '展开单人练手、盲盒显示设置与技能管理'
+          : 'Expand for solo practice, blind-box toggle & management';
+  }
+  if (coopAccordionCueEl) {
+    coopAccordionCueEl.textContent = coopExpandedNow
+      ? isZhLocale
+        ? '收起'
+        : 'Hide'
+      : visitMultiplayerActive
+        ? isZhLocale
+          ? '邀请同玩'
+          : 'Invite'
+        : isZhLocale
+          ? '练手 / 管理'
+          : 'Manage';
   }
   if (coopSectionEl) {
     coopSectionEl.classList.toggle('hidden', coopSkills.length === 0);
   }
   if (coopListEl) {
     coopListEl.innerHTML = '';
+    coopListEl.classList.toggle('hidden', !coopExpandedNow);
   }
 
   if (allVisibleSkills.length === 0) {
@@ -622,18 +787,124 @@ function renderSkillsList(force = false): void {
       }
     }
 
+    // Optional Blind-Box visibility & modular ordering controls for public co-op skills
+    let blindboxRow: HTMLDivElement | null = null;
+    let blindboxOrderRow: HTMLDivElement | null = null;
+    if (isPublicMatchableCoopSkill(skill)) {
+      const zh = getActiveLocale().toLowerCase().startsWith('zh');
+      const shownInBlindbox = isCoopSkillShownInBlindbox(skill.id);
+      blindboxRow = document.createElement('div');
+      blindboxRow.className = 'setting-row inline-skill-drawer-row inline-skill-dock-row';
+
+      const bbMeta = document.createElement('span');
+      bbMeta.className = 'inline-skill-drawer-meta';
+      const bbLabel = document.createElement('span');
+      bbLabel.className = 'setting-label';
+      bbLabel.textContent = zh ? '📌 显示在盲盒' : '📌 Show in Blind-Box';
+      const bbHint = document.createElement('span');
+      bbHint.className = 'inline-skill-code-tag';
+      if (!skill.enabled) {
+        bbHint.textContent = zh ? '启用后自动出现在上方盲盒匹配' : 'Enable skill to show in Match';
+      } else if (shownInBlindbox) {
+        bbHint.textContent = zh ? '已放入上方盲盒面板，支持一键匹配' : 'Shown in Blind-Box match grid';
+      } else {
+        bbHint.textContent = zh ? '已隐藏 · 仍可单人练手或邀好友玩' : 'Hidden · Solo & Friends still work';
+      }
+      bbMeta.append(bbLabel, bbHint);
+
+      const bbToggleBtn = document.createElement('button');
+      bbToggleBtn.type = 'button';
+      bbToggleBtn.className = 'inline-switch-btn inline-skill-toggle' + (shownInBlindbox ? ' is-on' : '');
+      bbToggleBtn.setAttribute('role', 'switch');
+      bbToggleBtn.setAttribute('aria-checked', shownInBlindbox ? 'true' : 'false');
+      bbToggleBtn.title = zh
+        ? shownInBlindbox
+          ? '从上方盲盒匹配面板隐藏'
+          : '显示在上方盲盒匹配面板'
+        : shownInBlindbox
+          ? 'Hide from Blind-Box match grid'
+          : 'Show in Blind-Box match grid';
+      bbToggleBtn.innerHTML =
+        '<span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>';
+      bbToggleBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        markSkillWorkflowActive();
+        setCoopSkillShownInBlindbox(skill.id, !isCoopSkillShownInBlindbox(skill.id));
+      });
+
+      blindboxRow.append(bbMeta, bbToggleBtn);
+
+      if (skill.enabled && shownInBlindbox && pinnedPublicCoopSkills.length >= 2) {
+        const slotIdx = pinnedPublicCoopSkills.findIndex((s) => s.id === skill.id);
+        if (slotIdx >= 0) {
+          blindboxOrderRow = document.createElement('div');
+          blindboxOrderRow.className = 'setting-row inline-skill-drawer-row inline-skill-dock-pos-row';
+
+          const orderLabel = document.createElement('span');
+          orderLabel.className = 'setting-label';
+          orderLabel.textContent = zh
+            ? `盲盒顺序 · 第 ${slotIdx + 1}/${pinnedPublicCoopSkills.length} 位`
+            : `Match Slot · #${slotIdx + 1}/${pinnedPublicCoopSkills.length}`;
+
+          const orderBtns = document.createElement('div');
+          orderBtns.className = 'visit-coop-order-btns';
+
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = 'visit-coop-order-btn';
+          upBtn.textContent = zh ? '↑ 前移' : '↑ Up';
+          upBtn.disabled = slotIdx === 0;
+          upBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            markSkillWorkflowActive();
+            moveCoopSkillBlindboxOrder(skill.id, -1);
+          });
+
+          const downBtn = document.createElement('button');
+          downBtn.type = 'button';
+          downBtn.className = 'visit-coop-order-btn';
+          downBtn.textContent = zh ? '↓ 后移' : '↓ Down';
+          downBtn.disabled = slotIdx >= pinnedPublicCoopSkills.length - 1;
+          downBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            markSkillWorkflowActive();
+            moveCoopSkillBlindboxOrder(skill.id, 1);
+          });
+
+          orderBtns.append(upBtn, downBtn);
+          blindboxOrderRow.append(orderLabel, orderBtns);
+        }
+      }
+    }
+
     // Bottom row: Open panel button + 2-tap Uninstall button
     const actionRow = document.createElement('div');
-    actionRow.className = 'inline-skill-drawer-actions';
+    actionRow.className =
+      'inline-skill-drawer-actions' + (skill.permissions.includes('visit.coop') ? ' has-dual' : '');
 
+    const isCoopDrawer = skill.permissions.includes('visit.coop');
+    const drawerZh = getActiveLocale().toLowerCase().startsWith('zh');
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'inline-skill-drawer-open-btn';
+    const openLabel = isCoopDrawer
+      ? visitMultiplayerActive && skill.enabled
+        ? drawerZh
+          ? '邀请同玩'
+          : 'Invite'
+        : drawerZh
+          ? '单人练手'
+          : 'Solo'
+      : t('menu.skill_open_btn');
     openBtn.innerHTML =
-      `<span>${t('menu.skill_open_btn')}</span>` +
+      `<span>${openLabel}</span>` +
       '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>';
     openBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
+      if (isCoopDrawer && visitMultiplayerActive && skill.enabled && host?.onInviteCoopSkill) {
+        host.onInviteCoopSkill(skill);
+        return;
+      }
       openSkillWindow();
     });
 
@@ -672,6 +943,7 @@ function renderSkillsList(force = false): void {
       void invoke<InstalledSkillMeta[]>(removeCmd, { id: skill.id })
         .then((nextList) => {
           installedSkills = Array.isArray(nextList) ? nextList : [];
+          pruneCoopBlindboxPrefs(skill.id);
           if (skill.id === 'cat-cafe') {
             host?.onStopCafeDesktop?.();
           }
@@ -709,6 +981,8 @@ function renderSkillsList(force = false): void {
     if (updateStrip) drawer.append(updateStrip);
     if (dockRow) drawer.append(dockRow);
     if (dockPosRow) drawer.append(dockPosRow);
+    if (blindboxRow) drawer.append(blindboxRow);
+    if (blindboxOrderRow) drawer.append(blindboxOrderRow);
     drawer.append(actionRow);
     return drawer;
   };
@@ -882,9 +1156,13 @@ function renderSkillsList(force = false): void {
               ? (zh ? '🛠️ 串门中 · 点此邀请' : '🛠️ Click to Invite')
               : (zh ? '🛠️ DEV 本地调试' : '🛠️ DEV Local');
           } else if (isCoopGrid) {
-            subEl.textContent = visitMultiplayerActive
-              ? (zh ? '🎮 串门中 · 点此邀请' : '🎮 Click to Invite')
-              : (zh ? '🤝 串门联机 / 单人练手' : '🤝 Co-op / Solo');
+            if (visitMultiplayerActive) {
+              subEl.textContent = zh ? '🎮 串门中 · 点此邀请' : '🎮 Click to Invite';
+            } else if (isCoopSkillShownInBlindbox(skill.id)) {
+              subEl.textContent = zh ? '📌 已在盲盒 · 点此练手' : '📌 In Blind-Box · Solo';
+            } else {
+              subEl.textContent = zh ? '未放盲盒 · 点此练手' : 'Hidden in Match · Solo';
+            }
           } else if (skill.permissions.includes('pet.stage') || skill.permissions.includes('pet.pose')) {
             subEl.textContent = zh ? '🎮 桌面互动玩具' : '🎮 Desktop Toy';
           } else {
@@ -935,7 +1213,7 @@ function renderSkillsList(force = false): void {
   };
 
   renderGridInto(listEl, interactSkills, false);
-  if (coopListEl) {
+  if (coopListEl && coopExpandedNow) {
     renderGridInto(coopListEl, coopSkills, true);
   }
 
@@ -1090,8 +1368,13 @@ export async function installSkillCodeFromInput(
       const meta = await invoke<InstalledSkillMeta>('skills_load_dev_dir', { dir: code });
       markSkillWorkflowActive();
       const isCoop = isCoopSkillMeta(meta);
-      if (isCoop) host?.onSwitchToVisitGamesTab?.();
-      else host?.onSwitchToInteractTab?.();
+      if (isCoop) {
+        coopSectionExpanded = true;
+        openDrawerSkillId = meta.id;
+        host?.onSwitchToVisitGamesTab?.();
+      } else {
+        host?.onSwitchToInteractTab?.();
+      }
       await refreshInlineSkills();
       if (codeInputEl) codeInputEl.value = '';
       if (coopCodeInputEl) coopCodeInputEl.value = '';
@@ -1103,6 +1386,12 @@ export async function installSkillCodeFromInput(
     const res = await invoke<SkillInstallResult>('skills_install', { code });
     markSkillWorkflowActive();
     const isCoop = Boolean(res.skill && isCoopSkillMeta(res.skill));
+    if (isCoop && res.skill && isPublicMatchableCoopSkill(res.skill)) {
+      const hiddenSet = new Set(coopBlindboxPrefs.hiddenIds);
+      if (hiddenSet.delete(res.skill.id)) {
+        saveCoopBlindboxPrefs({ hiddenIds: Array.from(hiddenSet), order: coopBlindboxPrefs.order });
+      }
+    }
     if (isCoop) host?.onSwitchToVisitGamesTab?.();
     else host?.onSwitchToInteractTab?.();
     installedSkills = Array.isArray(res.installed) ? res.installed : [];
@@ -1113,11 +1402,14 @@ export async function installSkillCodeFromInput(
     if (codeInputEl) codeInputEl.value = '';
     if (coopCodeInputEl) coopCodeInputEl.value = '';
     const skillName = pickLocalizedText(res.skill?.name, res.skill?.code || code);
+    const zhInstall = getActiveLocale().toLowerCase().startsWith('zh');
     setStatus(
-      t('menu.skill_install_ok', {
-        name: skillName,
-        source: res.mirrorUsed || 'kurocat.org',
-      }),
+      isCoop && zhInstall
+        ? `✅ 已安装「${skillName}」，已加入上方盲盒匹配`
+        : t('menu.skill_install_ok', {
+            name: skillName,
+            source: res.mirrorUsed || 'kurocat.org',
+          }),
       'ok',
       0,
       isCoop ? 'coop' : 'interact',
@@ -1176,7 +1468,11 @@ export function initInlineSkills(nextHost: InlineSkillsHost): void {
   statusEl = document.getElementById('inline-skill-status');
 
   coopSectionEl = document.getElementById('visit-coop-section');
+  coopAccordionBtn = document.getElementById('btn-visit-coop-accordion') as HTMLButtonElement | null;
+  coopLabelEl = document.getElementById('visit-coop-label');
   coopCountEl = document.getElementById('visit-coop-count');
+  coopUpdateDotEl = document.getElementById('visit-coop-update-dot');
+  coopAccordionCueEl = document.getElementById('visit-coop-accordion-cue');
   coopListEl = document.getElementById('visit-coop-skills-list');
   coopOpenPlazaBtn = document.getElementById('btn-visit-open-coop-plaza') as HTMLButtonElement | null;
   coopImportToggleBtn = document.getElementById('btn-visit-coop-import-toggle') as HTMLButtonElement | null;
@@ -1184,6 +1480,24 @@ export function initInlineSkills(nextHost: InlineSkillsHost): void {
   coopCodeInputEl = document.getElementById('visit-coop-code-input') as HTMLInputElement | null;
   coopImportSubmitBtn = document.getElementById('btn-visit-coop-import') as HTMLButtonElement | null;
   coopStatusEl = document.getElementById('visit-coop-status');
+
+  coopAccordionBtn?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const nextExpanded = !isCoopSectionExpanded();
+    if (visitMultiplayerActive) {
+      coopSectionVisitOverride = nextExpanded;
+    } else {
+      coopSectionExpanded = nextExpanded;
+    }
+    if (!nextExpanded && openDrawerSkillId) {
+      const openSkill = installedSkills.find((s) => s.id === openDrawerSkillId);
+      if (openSkill && isCoopSkillMeta(openSkill)) {
+        openDrawerSkillId = null;
+        pendingDeleteSkillId = null;
+      }
+    }
+    renderSkillsList(true);
+  });
 
   updateAllBtn?.addEventListener('click', (ev) => {
     ev.stopPropagation();

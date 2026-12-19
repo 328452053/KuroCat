@@ -1462,15 +1462,26 @@
             </div>
           </section>
 
-          <!-- Installed Co-op Skills (auto-hidden when 0 installed; matches Interact skills section) -->
-          <section class="inline-skills-section hidden" id="visit-coop-section">
-            <div class="inline-skills-head">
+          <!-- Installed Co-op Skills (auto-hidden when 0 installed; collapsed by default to avoid duplicating Blind-Box pills) -->
+          <section class="inline-skills-section visit-coop-section hidden" id="visit-coop-section">
+            <button
+              type="button"
+              class="inline-skills-head visit-coop-accordion-head"
+              id="btn-visit-coop-accordion"
+              aria-expanded="false"
+              aria-controls="visit-coop-skills-list"
+            >
               <span class="card-title-group">
-                <span class="inline-skills-label">🎮 联机技能</span>
+                <span class="inline-skills-label" id="visit-coop-label">🎮 联机技能</span>
                 <span class="breed-count-badge" id="visit-coop-count">0</span>
+                <span class="visit-coop-update-dot hidden" id="visit-coop-update-dot" aria-hidden="true"></span>
               </span>
-            </div>
-            <div class="interact-mode-grid inline-skills-grid" id="visit-coop-skills-list"></div>
+              <span class="visit-coop-accordion-right">
+                <span class="visit-coop-accordion-cue" id="visit-coop-accordion-cue">练手 / 管理</span>
+                <svg class="visit-coop-accordion-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+              </span>
+            </button>
+            <div class="interact-mode-grid inline-skills-grid hidden" id="visit-coop-skills-list"></div>
           </section>
 
           <!-- Permanent Bottom Sticky Dock (matches Appearance & Interact tabs 1:1) -->
@@ -1481,7 +1492,7 @@
                   type="text"
                   id="visit-coop-code-input"
                   class="nametag-input inline-code-input"
-                  placeholder="粘贴联机技能码（如 KCS-COOP-GOMOKU）…"
+                  placeholder="粘贴联机技能码（如 KCS-DUAL-GOMOKU）…"
                   autocomplete="off"
                   spellcheck="false"
                 />

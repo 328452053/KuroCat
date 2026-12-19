@@ -5298,11 +5298,23 @@ function getMenuMatchVibeOptions(): MenuMatchVibeOption[] {
       fullLabel: '双猫 4K 音游',
     },
   ];
+  const pickCoopSkillEmoji = (id: string): string => {
+    const low = id.toLowerCase();
+    if (low.includes('gomoku') || low.includes('gobang') || low.includes('reversi') || low.includes('othello')) return '⚫';
+    if (low.includes('chess') || low.includes('xiangqi')) return '♟️';
+    if (low.includes('mahjong')) return '🀄';
+    if (low.includes('poker') || low.includes('card') || low.includes('guandan')) return '🃏';
+    if (low.includes('draw') || low.includes('paint') || low.includes('canvas')) return '🎨';
+    if (low.includes('tetris') || low.includes('puzzle') || low.includes('block') || low.includes('2048')) return '🧩';
+    if (low.includes('rhythm') || low.includes('music') || low.includes('drum')) return '🎵';
+    if (low.includes('pong') || low.includes('tennis') || low.includes('hockey')) return '🏓';
+    if (low.includes('tank') || low.includes('battle') || low.includes('duel')) return '⚔️';
+    return '🎮';
+  };
   for (const skill of getEnabledPublicCoopSkills()) {
-    const emoji = skill.id.includes('gomoku') ? '⚫' : '🎮';
     list.push({
       vibe: `plugin:${skill.id}`,
-      emoji,
+      emoji: pickCoopSkillEmoji(skill.id),
       pillLabel: skill.name,
       ctaLabel: skill.name,
       fullLabel: skill.name,

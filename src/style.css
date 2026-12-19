@@ -4292,6 +4292,129 @@ html.win7-ulw-mode .interact-mode-tile {
   gap: 6px;
 }
 
+.inline-skill-drawer-actions.has-dual {
+  grid-template-columns: 1fr 1fr auto;
+  gap: 5px;
+}
+
+.inline-skill-drawer-actions.has-dual .inline-skill-drawer-open-btn,
+.inline-skill-drawer-actions.has-dual .inline-skill-drawer-del-btn {
+  padding: 0 7px;
+  font-size: 10.6px;
+  white-space: nowrap;
+}
+
+.visit-coop-section {
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.visit-coop-accordion-head {
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.038);
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.visit-coop-accordion-head:hover {
+  background: rgba(255, 255, 255, 0.072);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.visit-coop-accordion-head.is-open {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(198, 244, 50, 0.28);
+}
+
+.visit-coop-accordion-head.is-visit-live {
+  border-color: rgba(198, 244, 50, 0.36);
+  background: rgba(198, 244, 50, 0.075);
+}
+
+.visit-coop-accordion-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  color: rgba(203, 213, 225, 0.72);
+}
+
+.visit-coop-accordion-cue {
+  font-size: 10.2px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.visit-coop-accordion-head.is-visit-live .visit-coop-accordion-right {
+  color: #d9f99d;
+}
+
+.visit-coop-accordion-chevron {
+  display: block;
+  flex-shrink: 0;
+  opacity: 0.85;
+  transition: transform 0.16s ease, color 0.14s ease;
+}
+
+.visit-coop-accordion-head.is-open .visit-coop-accordion-chevron {
+  transform: rotate(180deg);
+  color: #c8f538;
+}
+
+.visit-coop-update-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: #c8f538;
+  box-shadow: 0 0 6px rgba(200, 245, 56, 0.85);
+  flex-shrink: 0;
+}
+
+.visit-coop-update-dot.hidden,
+#visit-coop-skills-list.hidden {
+  display: none !important;
+}
+
+.visit-coop-order-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.visit-coop-order-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e5e7eb;
+  font-family: inherit;
+  font-size: 10.2px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.visit-coop-order-btn:hover:not(:disabled) {
+  background: rgba(200, 245, 56, 0.16);
+  border-color: rgba(200, 245, 56, 0.45);
+  color: #ecfccb;
+}
+
+.visit-coop-order-btn:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
 .inline-skill-drawer-open-btn,
 .inline-skill-drawer-del-btn {
   height: 27px;
