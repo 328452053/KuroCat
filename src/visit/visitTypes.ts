@@ -345,7 +345,7 @@ export type VisitGuestFxPayload =
   | { kind: 'boop' }
   | { kind: 'pet'; zone: 'head' | 'chin'; petX?: number }
   | { kind: 'pat' }
-  | { kind: 'capture-request'; reqId: string };
+  | { kind: 'capture-request'; reqId: string; purpose?: 'polaroid' | 'skill-avatars' };
 
 export type VisitGuestActionPayload =
   | { action: 'ready' }
@@ -376,7 +376,9 @@ export type VisitGuestActionPayload =
       dataUrl: string | null;
       headDataUrl?: string | null;
       pawDataUrl?: string | null;
+      alreadyProcessed?: boolean;
     }
+  | { action: 'guest-skin-ready' }
   | { action: 'request-skin-parts'; skinId: string; shortCode?: string };
 
 export const VISIT_UID_STORAGE_KEY = 'kurocat_visit_uid_v1';

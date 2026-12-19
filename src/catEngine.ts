@@ -454,6 +454,11 @@ export class KuroCatEngine {
   private foundationKnobAngle = 0;
   private purrAllowed = true;
   private readonly nameTag2d = new CatNameTag2D();
+  private onCustomCharacterLoaded: (() => void) | null = null;
+
+  public setOnCustomCharacterLoaded(cb: (() => void) | null): void {
+    this.onCustomCharacterLoaded = cb;
+  }
 
   public setPurrAllowed(allowed: boolean): void {
     this.purrAllowed = allowed;
@@ -2755,8 +2760,14 @@ export class KuroCatEngine {
       smears: [],
     };
 
-    this.plazaSprite2d.setOnImageReady(() => this.wakeAction());
-    this.animeChibi.setOnImageReady(() => this.wakeAction());
+    this.plazaSprite2d.setOnImageReady(() => {
+      this.wakeAction();
+      this.onCustomCharacterLoaded?.();
+    });
+    this.animeChibi.setOnImageReady(() => {
+      this.wakeAction();
+      this.onCustomCharacterLoaded?.();
+    });
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -2921,7 +2932,14 @@ export class KuroCatEngine {
       ctx.fill();
       return;
     }
-    const grad = this.cachedLinearGradient(key, 0, 0, 1, 0, stops);
+    const grad =
+      ctx === this.ctx
+        ? this.cachedLinearGradient(key, 0, 0, 1, 0, stops)
+        : (() => {
+            const g = ctx.createLinearGradient(0, 0, 1, 0);
+            for (let i = 0; i < stops.length; i++) g.addColorStop(stops[i][0], stops[i][1]);
+            return g;
+          })();
     ctx.save();
     ctx.translate(x0, y0);
     ctx.rotate(Math.atan2(dy, dx));
@@ -2951,7 +2969,14 @@ export class KuroCatEngine {
       return;
     }
     const qLen = Math.max(bucketPx, Math.round(len / bucketPx) * bucketPx);
-    const grad = this.cachedLinearGradient(`${keyPrefix}:${qLen}`, 0, 0, qLen, 0, stops);
+    const grad =
+      ctx === this.ctx
+        ? this.cachedLinearGradient(`${keyPrefix}:${qLen}`, 0, 0, qLen, 0, stops)
+        : (() => {
+            const g = ctx.createLinearGradient(0, 0, qLen, 0);
+            for (let i = 0; i < stops.length; i++) g.addColorStop(stops[i][0], stops[i][1]);
+            return g;
+          })();
     ctx.save();
     ctx.translate(x0, y0);
     ctx.rotate(Math.atan2(dy, dx));
@@ -3099,6 +3124,75 @@ export class KuroCatEngine {
       this.isCross = false;
       this.annoy = 0;
       this.idleAct = null;
+    }
+  }
+
+  /**
+   * Captures a transparent PNG of the active 2D character (built-in cat, custom skin, 2D wardrobe
+   * hats/parts, DaFeiYu, AnimeChibi, or Plaza Sprite 2D) with keyboard/mouse/key-bubbles cleanly
+   * hidden for 1 synchronous render, then restores the live frame immediately with zero flicker.
+   */
+  public captureCharacterFrameNoDeskDataUrl(): string | null {
+    if (!this.canvas || this.canvas.width < 2 || this.canvas.height < 2) return null;
+    const prevDeskHidden = this.deskPeripheralsHidden;
+    const prevBubbles = this.showKeyBubbles;
+    const prevChroma = this.chromaKeyBg;
+    try {
+      this.deskPeripheralsHidden = true;
+      this.showKeyBubbles = false;
+      this.chromaKeyBg = null;
+      this.render();
+      this.onAfterRender?.();
+      return this.canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    } finally {
+      this.deskPeripheralsHidden = prevDeskHidden;
+      this.showKeyBubbles = prevBubbles;
+      this.chromaKeyBg = prevChroma;
+      try {
+        this.render();
+        this.onAfterRender?.();
+      } catch {
+        // ignore restore render errors
+      }
+    }
+  }
+
+  /**
+   * Captures a standalone vertical transparent sprite (shoulder at top, paw/hand at bottom) of the
+   * active 2D character's REAL arm & paw — covering Plaza Sprite 2D paw layers, DaFeiYu / AnimeChibi
+   * sleeves & hands, custom uploaded 2D wardrobe arm parts, custom 2D color/pattern skins, and
+   * built-in 2D cats (black / ragdoll).
+   */
+  public captureArmPawDataUrl(side: 'left' | 'right' = 'right'): string | null {
+    try {
+      if (this.plazaSprite2d.isActive()) {
+        return this.plazaSprite2d.getArmPawDataUrl(side);
+      }
+
+      const off = document.createElement('canvas');
+      off.width = 180;
+      off.height = 260;
+      const offCtx = off.getContext('2d');
+      if (!offCtx) return null;
+      offCtx.clearRect(0, 0, off.width, off.height);
+      offCtx.save();
+      offCtx.scale(2.25, 2.25);
+
+      if (this.isAnimeSprite2DBreed()) {
+        this.activeAnimeRenderer().drawStandaloneArm(offCtx, side, 40, 14, 40, 94);
+      } else {
+        const drewCustom = this.onDrawCustomFishingArm?.(offCtx, side, 40, 14, 40, 96, 0);
+        if (!drewCustom) {
+          this.drawPlumpCatArm(offCtx, side, 40, 14, 40, 96, 0, true, false);
+        }
+      }
+
+      offCtx.restore();
+      return off.toDataURL('image/png');
+    } catch {
+      return null;
     }
   }
 
@@ -6588,7 +6682,7 @@ export class KuroCatEngine {
       ctx.restore();
 
       // Layer 2: Pro Gamepad OR Mini mouse & mechanical keyboard (slide & fade cleanly away in Edge Peek Mode)
-      if (peekP < 0.78) {
+      if (!this.deskPeripheralsHidden && peekP < 0.78) {
         if (this.gamepadActive) {
           this.drawGamepad2D(ctx, peekP);
         } else {
@@ -6754,7 +6848,7 @@ export class KuroCatEngine {
       ctx.restore();
 
       // Layer 2: KuroCat's real 2D mechanical keyboard, mouse/tablet or gamepad
-      if (peekP < 0.78 && this.plazaSprite2d.shouldShowKeyboard()) {
+      if (!this.deskPeripheralsHidden && peekP < 0.78 && this.plazaSprite2d.shouldShowKeyboard()) {
         if (this.gamepadActive) {
           this.drawGamepad2D(ctx, peekP);
         } else {

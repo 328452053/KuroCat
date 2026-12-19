@@ -1,9 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
-import { emit, listen } from '@tauri-apps/api/event';
+import { emit, emitTo, listen } from '@tauri-apps/api/event';
 import { catAudio } from '../audio';
 import { BUILTIN_WEB_CATS } from '../builtinCats';
 import { KuroCatEngine3D } from '../catEngine3d';
 import { disposeCatDeskOccluderCache, setCatDeskRenderMode } from '../core/catRigPort';
+import {
+  centerSquareFromDirectHeadCapture,
+  cropHeadPortraitFromDataUrl,
+  trimVerticalArmSpriteFromDataUrl,
+} from './headPortrait';
 import {
   GuestCompanionStage,
   computeCatVisualBounds,
@@ -130,6 +135,19 @@ try {
 }
 engine.showKeyBubbles = false;
 engine.setKnittingSuppressed(true);
+let guestSkinReadyTimer: number | null = null;
+const scheduleGuestSkinReadyNotify = () => {
+  if (guestSkinReadyTimer !== null) window.clearTimeout(guestSkinReadyTimer);
+  guestSkinReadyTimer = window.setTimeout(() => {
+    guestSkinReadyTimer = null;
+    if (guestSyncActive) {
+      emitAction({ action: 'guest-skin-ready' });
+    }
+  }, 160);
+};
+engine.setOnCustomCharacterLoaded(() => {
+  scheduleGuestSkinReadyNotify();
+});
 engine.onInteractionSync = (ev) => {
   if (ev.kind === 'emotion' && ev.emotion === 'dizzy') {
     showBubble('🌀 呜哇晃晕啦…天旋地转喵~', 2800);
@@ -257,6 +275,12 @@ let tailPokeTimes: number[] = [];
 
 function emitAction(payload: VisitGuestActionPayload): void {
   void emit(VISIT_GUEST_EVENT_ACTION, payload).catch(() => {});
+}
+
+function emitActionToMain(payload: VisitGuestActionPayload): void {
+  void emitTo('main', VISIT_GUEST_EVENT_ACTION, payload).catch(() => {
+    void emit(VISIT_GUEST_EVENT_ACTION, payload).catch(() => {});
+  });
 }
 
 function isGuestPillSuppressed(): boolean {
@@ -736,6 +760,9 @@ function applySyncPayload(sync: ExtendedVisitGuestSyncPayload): void {
           setDeskAndShadowForMode(currentMode, currentDockSide);
         }
       },
+      onApplied: () => {
+        scheduleGuestSkinReadyNotify();
+      },
     });
   }
 
@@ -850,10 +877,40 @@ function handleFx(fx: VisitGuestFxPayload): void {
     return;
   }
   if (fx.kind === 'capture-request') {
+    if (fx.purpose === 'skill-avatars') {
+      // Compress head portrait (144px WebP) and arm sprite (<=280px WebP) LOCALLY inside
+      // the guest window (~10 KB total instead of 3× full-canvas PNGs ~2 MB over Tauri IPC),
+      // so high-detail GLB textures like Thanos never stall or overflow IPC!
+      const headRaw = engine.captureHeadPortraitDataUrl() ?? null;
+      const frameRaw = headRaw ? null : (engine.captureFrameDataUrl() ?? null);
+      const pawRaw = engine.captureArmPawDataUrl('right') ?? null;
+      void (async () => {
+        let headDataUrl: string | null = null;
+        if (headRaw) {
+          headDataUrl = await centerSquareFromDirectHeadCapture(headRaw, 144).catch(() => null);
+        }
+        if (!headDataUrl) {
+          const fallbackFrame = frameRaw ?? engine.captureFrameDataUrl() ?? null;
+          if (fallbackFrame) {
+            headDataUrl = await cropHeadPortraitFromDataUrl(fallbackFrame, 144).catch(() => null);
+          }
+        }
+        const pawDataUrl = pawRaw
+          ? await trimVerticalArmSpriteFromDataUrl(pawRaw, 280).catch(() => null)
+          : null;
+        emitActionToMain({
+          action: 'capture-response',
+          reqId: fx.reqId,
+          dataUrl: null,
+          headDataUrl,
+          pawDataUrl,
+          alreadyProcessed: true,
+        });
+      })();
+      return;
+    }
     const dataUrl = engine.captureFrameDataUrl() ?? null;
-    const headDataUrl = engine.captureHeadPortraitDataUrl() ?? null;
-    const pawDataUrl = engine.captureArmPawDataUrl('right') ?? null;
-    emitAction({ action: 'capture-response', reqId: fx.reqId, dataUrl, headDataUrl, pawDataUrl });
+    emitActionToMain({ action: 'capture-response', reqId: fx.reqId, dataUrl });
   }
 }
 

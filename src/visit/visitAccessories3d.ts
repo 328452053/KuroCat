@@ -165,6 +165,8 @@ export interface VisitAppearanceApplyOptions {
   overrideCustomParts3D?: CustomCatParts2D | null;
   /** Invoked when a cat expects custom 3D parts (via plazaShortCode or hasCustomParts3D) but none are available yet, so main can request P2P fallback chunks. */
   onPlazaPartsMissing?: (info: { skinId: string; shortCode?: string }) => void;
+  /** Invoked after async wardrobe parts & accessories finish applying onto the 3D engine. */
+  onApplied?: () => void;
 }
 
 /** Returns true if the synced appearance has any head-top headgear (wardrobe headTop, santaHat, or golden/diamond/twin crown). */
@@ -297,6 +299,7 @@ export class VisitAppearance3DController {
               : null;
         if (retryParts) {
           await this.parts3d?.apply(retryParts, app.skin);
+          opts.onApplied?.();
           return;
         }
         const stillExpected = Boolean(
@@ -648,6 +651,7 @@ export class VisitAppearance3DController {
       }
 
       this.acc3d?.apply(finalLoadout);
+      opts.onApplied?.();
     })();
   }
 

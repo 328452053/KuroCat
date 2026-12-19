@@ -2217,6 +2217,11 @@ export class KuroCatEngine3D {
   private purrAllowed = true;
   private plazaCustomAdapter: Character3DAdapter | null = null;
   private plazaCustomInput: CustomCharacter3DInput | null = null;
+  private onCustomCharacterLoaded: (() => void) | null = null;
+
+  public setOnCustomCharacterLoaded(cb: (() => void) | null): void {
+    this.onCustomCharacterLoaded = cb;
+  }
 
   public getActiveCustomAdapter(): Character3DAdapter | null {
     return this.activeCustomAdapter;
@@ -5131,6 +5136,7 @@ export class KuroCatEngine3D {
               this.syncDeskFloorShadows();
             }
             this.wakeRendering();
+            this.onCustomCharacterLoaded?.();
           }
         },
       });
@@ -5284,6 +5290,9 @@ export class KuroCatEngine3D {
         this.syncSantaHatMount();
         this.syncDeskFloorShadows();
         this.wakeRendering();
+        if (ready) {
+          this.onCustomCharacterLoaded?.();
+        }
       }
     };
 
@@ -5301,6 +5310,7 @@ export class KuroCatEngine3D {
               this.syncDeskFloorShadows();
             }
             this.wakeRendering();
+            this.onCustomCharacterLoaded?.();
           });
           mountCreated(created);
         })
@@ -5327,6 +5337,7 @@ export class KuroCatEngine3D {
               this.syncDeskFloorShadows();
             }
             this.wakeRendering();
+            this.onCustomCharacterLoaded?.();
           });
         }
         mountCreated(created);
@@ -6183,7 +6194,9 @@ export class KuroCatEngine3D {
    */
   public captureHeadPortraitDataUrl(): string | null {
     if (this.disposed || this.isContextLost()) return null;
-    if (this.plazaCustomInput?.kind === 'sprite_2d') return null;
+    if (this.plazaCustomInput?.kind === 'sprite_2d' || this.plazaCustomInput?.kind === 'dafeiyu_2d') {
+      return null;
+    }
 
     const customAdapter =
       this.activeCustomAdapter && this.activeCustomAdapter.isReady?.() !== false
@@ -6444,6 +6457,12 @@ export class KuroCatEngine3D {
         const nextLocalQ = parentWorldQ.clone().invert().multiply(deltaWorldQ).multiply(upperWorldQ);
         spec.upperArmBone.quaternion.copy(nextLocalQ);
         spec.root.updateMatrixWorld(true);
+        spec.root.traverse((obj) => {
+          const sm = obj as THREE.SkinnedMesh;
+          if (sm.isSkinnedMesh && sm.skeleton) {
+            sm.skeleton.update();
+          }
+        });
       }
 
       const s1 = spec.upperArmBone.getWorldPosition(new THREE.Vector3());
@@ -6510,6 +6529,12 @@ export class KuroCatEngine3D {
       spec.upperArmBone.scale.copy(prevUpperScale);
       spec.lowerArmBone.scale.copy(prevLowerScale);
       spec.root.updateMatrixWorld(true);
+      spec.root.traverse((obj) => {
+        const sm = obj as THREE.SkinnedMesh;
+        if (sm.isSkinnedMesh && sm.skeleton) {
+          sm.skeleton.update();
+        }
+      });
       this.renderer.localClippingEnabled = prevLocalClip;
       this.renderer.clippingPlanes = prevClipPlanes;
       this.scene.background = prevBg;
