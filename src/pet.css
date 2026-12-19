@@ -7588,8 +7588,9 @@ body.visit-outgoing-invite-priority #hud-mode-toast {
   word-break: break-word;
 }
 
-/* ─── Unified In-Game Co-op Social Dock (Fishing / Cafe / 4K Piano) ─── */
+/* ─── Unified In-Game Co-op Social Dock (Inline in Topbar Left of Volume + Anchored Popover/Bubbles) ─── */
 .visit-coop-social-dock.hidden,
+.vcsd-inline-slot.hidden,
 .vcsd-friend-req.hidden,
 .vcsd-chat-popover.hidden,
 .vcsd-preset-wrap.hidden,
@@ -7606,25 +7607,25 @@ html.visit-coop-social-active .visit-cat-bubble {
 
 .visit-coop-social-dock {
   position: fixed;
-  right: 10px;
-  bottom: 10px;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 10065;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 6px;
-  max-width: calc(100vw - 20px);
+  max-width: calc(100vw - 16px);
   pointer-events: none;
   font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
 html.piano-mode-active:not(.piano-rhythm-active):not(.visit-coop-desktop-active) .visit-coop-social-dock {
-  top: 10px;
-  bottom: auto;
+  top: auto;
+  bottom: calc(clamp(54px, 10% + 38px, 84px) + var(--piano-bottom-lift-y, 0px));
   flex-direction: column-reverse;
 }
 
-html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock .vcsd-pill,
 html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock .vcsd-chat-popover,
 html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock .vcsd-friend-req {
   opacity: 0 !important;
@@ -7634,9 +7635,9 @@ html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock 
 .vcsd-bubble-feed {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 4px;
-  max-width: min(256px, calc(100vw - 24px));
+  max-width: min(268px, calc(100vw - 20px));
   pointer-events: none;
 }
 
@@ -7645,7 +7646,7 @@ html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock 
   align-items: baseline;
   gap: 4px;
   max-width: 100%;
-  padding: 5px 9px;
+  padding: 5px 10px;
   border-radius: 12px;
   background: rgba(15, 20, 32, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.34);
@@ -7689,7 +7690,7 @@ html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock 
 @keyframes vcsdBubbleIn {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.96);
+    transform: translateY(-4px) scale(0.96);
   }
   to {
     opacity: 1;
@@ -7702,14 +7703,14 @@ html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock 
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 9px;
+  padding: 6px 10px;
   border-radius: 12px;
   background: rgba(26, 20, 12, 0.94);
   border: 1px solid rgba(251, 191, 36, 0.65);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52), 0 0 14px rgba(251, 191, 36, 0.16);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  max-width: min(272px, calc(100vw - 20px));
+  max-width: min(278px, calc(100vw - 16px));
   animation: vcsdBubbleIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -7756,7 +7757,7 @@ html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock 
 
 .vcsd-chat-popover {
   pointer-events: auto;
-  width: min(244px, calc(100vw - 20px));
+  width: min(246px, calc(100vw - 18px));
   padding: 8px;
   border-radius: 12px;
   background: rgba(15, 19, 28, 0.94);
@@ -7877,54 +7878,70 @@ html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock 
   filter: brightness(1.06);
 }
 
-.vcsd-pill {
-  pointer-events: auto;
+/* Inline slot mounted natively inside Fishing / Cafe / 4K Piano top menu bar */
+.vcsd-inline-slot {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 5px;
-  border-radius: 999px;
-  background: rgba(12, 18, 30, 0.82);
-  border: 1px solid rgba(198, 244, 50, 0.28);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  opacity: 0.78;
-  transition: opacity 0.18s ease, border-color 0.18s ease;
-}
-
-.vcsd-pill:hover,
-.vcsd-pill.is-awake {
-  opacity: 0.99;
-  border-color: rgba(198, 244, 50, 0.52);
+  flex: 0 0 auto;
+  pointer-events: auto;
 }
 
 .vcsd-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  justify-content: center;
+  gap: 2px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.13);
   background: rgba(255, 255, 255, 0.08);
   color: #f1f5f9;
-  font-size: 10.8px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
 }
 
 .vcsd-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.28);
 }
 
+.vcsd-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+/* Warm amber glass parity when mounted inside Cat Cafe Duo topbar */
+.kcd-desktop-pill .vcsd-btn {
+  border-color: rgba(255, 243, 220, 0.14);
+  background: rgba(255, 243, 220, 0.08);
+  color: #fef3c7;
+}
+
+.kcd-desktop-pill .vcsd-btn:hover:not(:disabled) {
+  background: rgba(255, 243, 220, 0.18);
+}
+
+/* Compact pill parity when mounted inside 4K Piano topbar */
+.kc-piano-topbar-inner .vcsd-inline-slot {
+  gap: 3px;
+}
+
+.kc-piano-topbar-inner .vcsd-btn {
+  height: auto;
+  padding: 2.5px 6px;
+  font-size: 10.5px;
+  line-height: 1.2;
+}
+
 .vcsd-btn.active {
-  background: rgba(198, 244, 50, 0.22);
-  border-color: rgba(198, 244, 50, 0.62);
-  color: #ecfccb;
+  background: rgba(198, 244, 50, 0.24) !important;
+  border-color: rgba(198, 244, 50, 0.66) !important;
+  color: #ecfccb !important;
 }
 
 .vcsd-btn.accent {
@@ -7939,10 +7956,10 @@ html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock 
 }
 
 .vcsd-btn.is-received {
-  background: linear-gradient(135deg, rgba(198, 244, 50, 0.92), rgba(163, 230, 53, 0.92));
-  border-color: #ecfccb;
-  color: #111317;
-  box-shadow: 0 0 12px rgba(198, 244, 50, 0.42);
+  background: linear-gradient(135deg, rgba(198, 244, 50, 0.92), rgba(163, 230, 53, 0.92)) !important;
+  border-color: #ecfccb !important;
+  color: #111317 !important;
+  box-shadow: 0 0 10px rgba(198, 244, 50, 0.42);
 }
 
 .vcsd-btn:disabled {
@@ -7950,19 +7967,27 @@ html.pet-click-through-locked:not(.piano-rhythm-active) .visit-coop-social-dock 
   cursor: default;
 }
 
-@media (max-width: 390px) {
-  .visit-coop-social-dock {
-    right: 6px;
-    bottom: 6px;
-  }
-  html.piano-mode-active:not(.piano-rhythm-active):not(.visit-coop-desktop-active) .visit-coop-social-dock {
-    top: 6px;
-    right: 6px;
-  }
-  .vcsd-btn {
-    height: 22px;
-    padding: 0 6px;
+@media (max-width: 520px) {
+  .kcd-desktop-pill .vcsd-btn,
+  .df-desktop-pill .vcsd-btn {
+    height: 21px;
+    padding: 0 5.5px;
     font-size: 10px;
+  }
+  .visit-coop-social-dock {
+    top: 34px;
+  }
+}
+
+@media (max-width: 390px) {
+  .kcd-desktop-pill .vcsd-btn,
+  .df-desktop-pill .vcsd-btn {
+    height: 19px;
+    padding: 0 4.5px;
+    font-size: 9.5px;
+  }
+  .visit-coop-social-dock {
+    top: 30px;
   }
 }
 

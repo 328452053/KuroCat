@@ -1879,7 +1879,8 @@ function getActiveKnittingUnlockBubbleKind(): 'hat' | 'scarf' | null {
     fishingSnapshot.active ||
     cafeModeActive ||
     pianoModeActive ||
-    tailPickerOpen
+    tailPickerOpen ||
+    isVisitSuppressingKnitting()
   ) {
     return null;
   }
@@ -4787,7 +4788,21 @@ function isMultiplayerVisitBlockingSolo(): boolean {
   return Boolean(desktopVisit?.isMultiplayerSessionActive?.());
 }
 
+function isVisitSuppressingKnitting(): boolean {
+  return Boolean(
+    desktopVisit?.isVisitKnittingSuppressed?.() ||
+      activeVisitCoopGame !== null ||
+      visitCoopLoadingGame !== null,
+  );
+}
+
+function syncHostKnittingSuppressionForVisit(): void {
+  engine3d?.setKnittingSuppressed(isVisitSuppressingKnitting());
+  syncSantaHatBubbleUI();
+}
+
 function exitAllSoloGamesForVisit(): void {
+  syncHostKnittingSuppressionForVisit();
   fishingPendingStart = false;
   fishingPendingTestCatch = null;
   cafePendingStart = false;
@@ -5164,12 +5179,13 @@ function stopVisitCoopDesktop(fromRemote = false): void {
     scheduleAgentBubbleLayout();
     restoreDeskVisibleIfIdle();
     agentCompanion.syncExternalActivityState();
-    syncSantaHatBubbleUI();
+    syncHostKnittingSuppressionForVisit();
   }
 }
 
 async function startVisitCoopDesktop(game: VisitCoopGameId): Promise<void> {
   if (privacyActive || !visitCoopDesktopLayerEl) return;
+  syncHostKnittingSuppressionForVisit();
   desktopVisit?.clearOutgoingInvite(false);
   if ((activeVisitCoopGame === game || visitCoopLoadingGame === game) && !privacyActive) {
     return;
@@ -5350,6 +5366,7 @@ async function startVisitCoopDesktop(game: VisitCoopGameId): Promise<void> {
       if (seq !== visitCoopLaunchSeq || !visitCoopModule) break;
       visitCoopModule.handleRemoteRelay?.(pendingMsg);
     }
+    desktopVisit?.onStageLayoutUpdated();
     agentCompanion.syncExternalActivityState();
     syncSantaHatBubbleUI();
   } catch (err) {
@@ -5650,6 +5667,7 @@ async function ensureDesktopVisitInitialized(): Promise<DesktopVisitManager> {
       void openAndStart();
     },
     onVisitRoomChanged: (_room: VisitRoomState | null) => {
+      syncHostKnittingSuppressionForVisit();
       syncPianoDuetPartnerFromVisit();
       syncActiveVisitCoopAppearances();
       broadcastSkillHudFromMain({
@@ -8128,6 +8146,7 @@ function activateRenderEngine(): void {
         engine3d.onNightLampReady = () => refreshNightLampOverlayAndHitRect();
         attachEngine3DAfterRender(engine3d);
         engine3d.setKnittingState(knittingPersisted);
+        engine3d.setKnittingSuppressed(isVisitSuppressingKnitting());
         engine3d.onKnittingChange = (snap, reason) => {
           knittingPersisted = {
             enabled: snap.enabled,
@@ -9947,7 +9966,7 @@ async function bootstrap(): Promise<void> {
         Boolean(
           target instanceof HTMLElement &&
             target.closest(
-              '#overhead-stack, #update-toast, #cafe-top-bar, #piano-top-bar, #skill-dock, #companion-lamp-close, #companion-localhost-bar, #visit-coop-desktop-layer, #visit-coop-social-dock, #visit-knock-card, #visit-outgoing-invite-bar, #kc-coop-transition-overlay, .df-mode-consent-bar, .kcd-consent-bar, .kc-piano-consent-bar',
+              '#overhead-stack, #update-toast, #cafe-top-bar, #piano-top-bar, #skill-dock, #companion-lamp-close, #companion-localhost-bar, #visit-coop-desktop-layer, #visit-coop-social-dock, #visit-coop-social-inline, #visit-knock-card, #visit-outgoing-invite-bar, #kc-coop-transition-overlay, .df-mode-consent-bar, .kcd-consent-bar, .kc-piano-consent-bar',
             ),
         );
       window.addEventListener('pointermove', (e) => {

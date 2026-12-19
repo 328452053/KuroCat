@@ -715,7 +715,7 @@ export class DesktopVisitManager {
   private coopChatOpen = false;
   private uidFriendReqSentRoomId: string | null = null;
   private coopSocialDockEl: HTMLElement | null = null;
-  private coopSocialPillEl: HTMLElement | null = null;
+  private coopSocialInlineSlotEl: HTMLElement | null = null;
   private coopBubbleFeedEl: HTMLElement | null = null;
   private coopFriendReqToastEl: HTMLElement | null = null;
   private coopFriendReqTextEl: HTMLElement | null = null;
@@ -729,7 +729,7 @@ export class DesktopVisitManager {
   private readonly handleCoopSocialOutsidePointerDown = (e: PointerEvent): void => {
     if (!this.coopChatOpen) return;
     const t = e.target as HTMLElement | null;
-    if (t && t.closest('#visit-coop-social-dock')) return;
+    if (t && (t.closest('#visit-coop-social-dock') || t.closest('#visit-coop-social-inline'))) return;
     this.toggleCoopChatPopover(false);
   };
   private toysOpen = false;
@@ -845,7 +845,7 @@ export class DesktopVisitManager {
     this.btnPoseBesideEl = document.getElementById('btn-visit-pose-beside') as HTMLButtonElement;
     this.btnPoseFreeEl = document.getElementById('btn-visit-pose-free') as HTMLButtonElement;
     this.coopSocialDockEl = document.getElementById('visit-coop-social-dock');
-    this.coopSocialPillEl = document.getElementById('visit-coop-social-pill');
+    this.coopSocialInlineSlotEl = document.getElementById('visit-coop-social-inline');
     this.coopBubbleFeedEl = document.getElementById('visit-coop-bubble-feed');
     this.coopFriendReqToastEl = document.getElementById('visit-coop-friend-req-toast');
     this.coopFriendReqTextEl = document.getElementById('visit-coop-friend-req-text');
@@ -1447,6 +1447,14 @@ export class DesktopVisitManager {
 
   public isMultiplayerSessionActive(): boolean {
     return Boolean(this.room && (this.phase === 'visiting' || this.phase === 'peeking'));
+  }
+
+  public isVisitKnittingSuppressed(): boolean {
+    return this.phase === 'visiting' || this.phase === 'peeking' || Boolean(this.room);
+  }
+
+  private syncHostKnittingSuppression(): void {
+    this.host.getHostEngine3D()?.setKnittingSuppressed(this.isVisitKnittingSuppressed());
   }
 
   public notifySoloBlockedInVisit(gameLabel?: string): void {
@@ -4430,7 +4438,9 @@ export class DesktopVisitManager {
       }, 150);
     });
 
-    // Unified In-Game Co-op Social Dock listeners (Fishing / Cafe / 4K Piano)
+    // Unified In-Game Co-op Social Dock listeners (Inline left of volume in Fishing / Cafe / 4K Piano)
+    this.coopSocialInlineSlotEl?.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.coopSocialInlineSlotEl?.addEventListener('mousedown', (e) => e.stopPropagation());
     this.btnCoopChatEl?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.toggleCoopChatPopover(!this.coopChatOpen);
@@ -4484,7 +4494,8 @@ export class DesktopVisitManager {
         if (
           this.coopChatOpen &&
           document.activeElement !== this.coopChatInputEl &&
-          !(document.activeElement as HTMLElement | null)?.closest('#visit-coop-social-dock')
+          !(document.activeElement as HTMLElement | null)?.closest('#visit-coop-social-dock') &&
+          !(document.activeElement as HTMLElement | null)?.closest('#visit-coop-social-inline')
         ) {
           this.toggleCoopChatPopover(false);
         }
@@ -5389,6 +5400,7 @@ export class DesktopVisitManager {
         });
         this.guestEngine3d.showKeyBubbles = false;
         this.guestEngine3d.setTailKeyConfig('off', []);
+        this.guestEngine3d.setKnittingSuppressed(true);
         this.guestAppearanceCtrl = new VisitAppearance3DController(this.guestEngine3d);
       } catch (err) {
         console.warn('[desktopVisit] WebGL guest engine init failed:', err);
@@ -5506,6 +5518,7 @@ export class DesktopVisitManager {
     this.phase = 'peeking';
     this.demoMode = isDemo;
     this.guestAside = false;
+    this.syncHostKnittingSuppression();
 
     if (this.guestEngine3d && this.guestEngine3d.isContextLost()) {
       this.disposeGuestEngine();
@@ -6171,6 +6184,7 @@ export class DesktopVisitManager {
     this.guestDockMode = 'beside';
     this.peerGuestProp = isDemo ? this.myGuestProp : 'cushion';
     this.guestTailPokeTimes = [];
+    this.syncHostKnittingSuppression();
     this.host.onVisitEnteredLive?.();
     if (!isDemo && !room.anonymous && UID_PATTERN.test(room.peer.uid)) {
       this.recentFriends = rememberRecentFriend(room.peer.uid, room.peer.nick);
@@ -6321,6 +6335,7 @@ export class DesktopVisitManager {
     this.clearPeerCustomPartsState();
     this.scoreAssembler.clear();
     this.room = null;
+    this.syncHostKnittingSuppression();
 
     this.layerEl.dataset.phase = 'idle';
     this.guestCanvasEl.classList.add('hidden');
@@ -6680,10 +6695,6 @@ export class DesktopVisitManager {
     this.coopChatOpen = open;
     this.coopChatPopoverEl?.classList.toggle('hidden', !open);
     this.btnCoopChatEl?.classList.toggle('active', open);
-    this.coopSocialPillEl?.classList.toggle(
-      'is-awake',
-      open || Boolean(this.room?.anonymous && this.room.friendState === 'received'),
-    );
     if (open) {
       this.syncCoopSocialDockUI();
       const freeUnlocked = !this.room || this.room.freeChatUnlocked !== false;
@@ -6728,10 +6739,44 @@ export class DesktopVisitManager {
     }, holdMs);
   }
 
+  private mountCoopSocialInlineButtons(active: boolean): void {
+    const slot = this.coopSocialInlineSlotEl;
+    const dock = this.coopSocialDockEl;
+    if (!slot || !dock) return;
+    if (!active) {
+      slot.classList.add('hidden');
+      if (slot.parentElement !== dock) {
+        dock.appendChild(slot);
+      }
+      return;
+    }
+
+    const activeCoop = this.host.getActiveCoopGame?.() ?? null;
+    let anchor: HTMLElement | null = null;
+    if (activeCoop === 'fishing' || activeCoop === 'cafe') {
+      anchor = document.querySelector<HTMLElement>('#visit-coop-desktop-layer [data-role="dp-mute"]');
+    } else if (this.host.isPianoActive()) {
+      anchor = document.querySelector<HTMLElement>('#piano-top-bar .kc-piano-exit-btn');
+    }
+
+    if (anchor && anchor.parentElement) {
+      if (slot.parentElement !== anchor.parentElement || slot.nextElementSibling !== anchor) {
+        anchor.parentElement.insertBefore(slot, anchor);
+      }
+      slot.classList.remove('hidden');
+    } else {
+      slot.classList.add('hidden');
+      if (slot.parentElement !== dock) {
+        dock.appendChild(slot);
+      }
+    }
+  }
+
   private syncCoopSocialDockUI(): void {
     if (!this.coopSocialDockEl) return;
     const active = this.isCoopSocialDockActive();
     document.documentElement.classList.toggle('visit-coop-social-active', active);
+    this.mountCoopSocialInlineButtons(active);
     if (!active) {
       if (this.coopChatOpen) {
         this.toggleCoopChatPopover(false);
@@ -6768,7 +6813,7 @@ export class DesktopVisitManager {
       this.coopFriendReqTextEl.textContent = `⭐ ${nick} 想和你互加好友`;
     }
 
-    // Sync Add Friend button on corner pill & inside stranger preset popover
+    // Sync compact inline Add Friend button inside topbar (left of volume) & inside stranger preset popover
     const showFriendBtn = !this.demoMode && (isAnon || (!alreadySaved && UID_PATTERN.test(room.peer.uid)));
     if (this.btnCoopFriendEl) {
       this.btnCoopFriendEl.classList.toggle('hidden', !showFriendBtn);
@@ -6776,29 +6821,29 @@ export class DesktopVisitManager {
       if (showFriendBtn) {
         if (isAnon) {
           if (fState === 'received') {
-            this.btnCoopFriendEl.innerHTML = '⭐<span class="vcsd-btn-lbl">同意互加</span>';
+            this.btnCoopFriendEl.textContent = '⭐同意';
             this.btnCoopFriendEl.disabled = false;
             this.btnCoopFriendEl.classList.add('is-received');
             this.btnCoopFriendEl.title = '对方发来好友申请，点击同意并解锁自由聊天';
           } else if (fState === 'sent') {
-            this.btnCoopFriendEl.innerHTML = '⏳<span class="vcsd-btn-lbl">待同意</span>';
+            this.btnCoopFriendEl.textContent = '⏳';
             this.btnCoopFriendEl.disabled = true;
             this.btnCoopFriendEl.title = '已发送好友申请，等待对方同意';
           } else if (fState === 'declined' || room.friendReqUsed) {
-            this.btnCoopFriendEl.innerHTML = '已申请';
+            this.btnCoopFriendEl.textContent = '✓';
             this.btnCoopFriendEl.disabled = true;
             this.btnCoopFriendEl.title = '本局已使用过 1 次好友申请';
           } else {
-            this.btnCoopFriendEl.innerHTML = '⭐<span class="vcsd-btn-lbl">加好友</span>';
+            this.btnCoopFriendEl.textContent = '⭐';
             this.btnCoopFriendEl.disabled = false;
             this.btnCoopFriendEl.title = '申请互加好友，解锁自由打字聊天';
           }
         } else if (uidReqSent) {
-          this.btnCoopFriendEl.innerHTML = '⏳<span class="vcsd-btn-lbl">待同意</span>';
+          this.btnCoopFriendEl.textContent = '⏳';
           this.btnCoopFriendEl.disabled = true;
           this.btnCoopFriendEl.title = '已发送好友申请，等待对方同意';
         } else {
-          this.btnCoopFriendEl.innerHTML = '⭐<span class="vcsd-btn-lbl">加好友</span>';
+          this.btnCoopFriendEl.textContent = '⭐';
           this.btnCoopFriendEl.disabled = false;
           this.btnCoopFriendEl.title = '发送好友申请，方便下次一键敲门';
         }
@@ -6825,7 +6870,6 @@ export class DesktopVisitManager {
       }
     }
 
-    this.coopSocialPillEl?.classList.toggle('is-awake', this.coopChatOpen || showIncomingToast);
     if (this.host.isPianoActive()) {
       this.scheduleHitRectSync();
     }
@@ -7692,7 +7736,7 @@ export class DesktopVisitManager {
     } else if (this.host.isPianoActive()) {
       els = [this.outgoingInviteBarEl, this.knockCardEl, this.polaroidToastEl];
       if (this.isCoopSocialDockActive()) {
-        if (this.coopSocialPillEl) els.push(this.coopSocialPillEl);
+        if (this.coopSocialInlineSlotEl) els.push(this.coopSocialInlineSlotEl);
         if (this.coopChatPopoverEl) els.push(this.coopChatPopoverEl);
         if (this.coopFriendReqToastEl) els.push(this.coopFriendReqToastEl);
       }
@@ -8008,6 +8052,7 @@ export class DesktopVisitManager {
   }
 
   private broadcastState(): void {
+    this.syncHostKnittingSuppression();
     this.syncHostHoverPillUI();
     this.syncCoopSocialDockUI();
     const snap = this.getPublicSnapshot();

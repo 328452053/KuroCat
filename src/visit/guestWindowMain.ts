@@ -129,6 +129,7 @@ try {
   return;
 }
 engine.showKeyBubbles = false;
+engine.setKnittingSuppressed(true);
 engine.onInteractionSync = (ev) => {
   if (ev.kind === 'emotion' && ev.emotion === 'dizzy') {
     showBubble('🌀 呜哇晃晕啦…天旋地转喵~', 2800);

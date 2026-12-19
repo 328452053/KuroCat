@@ -2186,6 +2186,7 @@ export class KuroCatEngine3D {
   private knittingPersisted: KnittingPersistedState = { ...DEFAULT_KNITTING_PERSISTED };
   private knittingProject: KnittingProject = 'hat';
   private knittingActive = false;
+  private knittingSuppressed = false;
   private knittingSessionSec = 0;
   private knittingFinishedThisIdle = false;
   private knittingTimeScale = 1;
@@ -8208,6 +8209,40 @@ export class KuroCatEngine3D {
     this.emitKnittingSnapshot('stop', true);
   }
 
+  /**
+   * Runtime-only suppression of idle knitting (Santa Hat / Christmas Scarf) without mutating or
+   * persisting `knittingPersisted.enabled`. Used during Visit multiplayer and on guest/stage engines
+   * so cats never spontaneously start knitting during co-op while preserving user settings and
+   * already-unlocked wearable accessories.
+   */
+  public setKnittingSuppressed(suppressed: boolean): void {
+    const next = Boolean(suppressed);
+    const wasSuppressed = this.knittingSuppressed;
+    this.knittingSuppressed = next;
+    if (next) {
+      if (this.knittingActive) {
+        this.stopKnittingInternal(false);
+      }
+      this.knitAmt = 0;
+      this.knitGlanceAmt = 0;
+      this.knitGlanceUntil = -100;
+      if (this.knittingProps3d) {
+        this.knittingProps3d.root.visible = false;
+      }
+      if (this.scarfKnittingProps3d) {
+        this.scarfKnittingProps3d.root.visible = false;
+      }
+      if (!wasSuppressed) {
+        this.wakeRendering();
+      }
+    } else if (wasSuppressed) {
+      if (!this.asleep) {
+        this.lastInput = this.elapsed;
+      }
+      this.wakeRendering();
+    }
+  }
+
   public setKnittingTimeScale(scale: number): void {
     this.knittingTimeScale = Number.isFinite(scale) && scale > 0 ? clamp(scale, 1, 7200) : 1;
   }
@@ -8312,7 +8347,7 @@ export class KuroCatEngine3D {
   }
 
   public startKnittingDemo(project?: KnittingProject): void {
-    if (!this.canActiveBreedKnit()) return;
+    if (this.knittingSuppressed || !this.canActiveBreedKnit()) return;
     this.asleep = false;
     this.knittingFinishedThisIdle = false;
     this.beginKnittingSession(project);
@@ -8324,7 +8359,7 @@ export class KuroCatEngine3D {
   }
 
   private beginKnittingSession(forcedProject?: KnittingProject): void {
-    if (!this.canActiveBreedKnit()) return;
+    if (this.knittingSuppressed || !this.canActiveBreedKnit()) return;
     const nextProject: KnittingProject =
       forcedProject ??
       (!this.knittingPersisted.santaHatUnlocked
@@ -9490,6 +9525,7 @@ export class KuroCatEngine3D {
       (this.desk.pad.enabled && this.desk.pad.points.length > 0) ||
       (this.idleAct !== null && ['doze', 'yawn', 'stretch', 'groom', 'knead'].includes(this.idleAct.kind));
     const blockingKnit =
+      this.knittingSuppressed ||
       blockingSleep ||
       this.privacyMode ||
       !this.canActiveBreedKnit() ||
