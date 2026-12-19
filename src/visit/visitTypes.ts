@@ -9,8 +9,27 @@ export type VisitRoomRole = 'host' | 'guest';
 export type VisitGuestDockMode = 'co-type' | 'beside' | 'stack' | 'stack-host-top' | 'free' | 'edge-left' | 'edge-right';
 export type VisitDoorPolicy = 'all' | 'friends' | 'dnd';
 export type VisitGuestProp = 'pure' | 'cushion' | 'scratcher' | 'cafe' | 'book';
-export type VisitMatchVibe = 'any' | 'chill' | 'piano' | 'fishing';
+export type VisitMatchVibe = 'any' | 'chill' | 'piano' | 'fishing' | 'cafe' | `plugin:${string}`;
 export type VisitFriendExchangeState = 'none' | 'sent' | 'received' | 'friends' | 'declined';
+
+export interface VisitMatchLobbyStats {
+  online: number;
+  playing: {
+    any: number;
+    fishing: number;
+    cafe: number;
+    piano: number;
+    plugins: Record<string, number>;
+  };
+  waiting: {
+    any: number;
+    fishing: number;
+    cafe: number;
+    piano: number;
+    plugins: Record<string, number>;
+  };
+  updatedAt: number;
+}
 
 export interface VisitStrangerPreset {
   id: string;
@@ -28,12 +47,23 @@ export const VISIT_STRANGER_PRESETS: readonly VisitStrangerPreset[] = [
   { id: 'bye', emoji: '👋', shortLabel: '先撤啦', text: '👋 今天很开心，先撤啦~' },
 ];
 
-export const VISIT_MATCH_VIBE_META: Record<VisitMatchVibe, { emoji: string; label: string }> = {
+export const VISIT_MATCH_VIBE_META: Record<string, { emoji: string; label: string }> = {
   any: { emoji: '🎲', label: '随便偶遇' },
-  chill: { emoji: '☕', label: '摸鱼陪坐' },
-  piano: { emoji: '🎹', label: '找人音游' },
-  fishing: { emoji: '🎣', label: '出海钓鱼' },
+  chill: { emoji: '🐾', label: '摸鱼陪坐' },
+  fishing: { emoji: '🎣', label: '双猫钓鱼' },
+  cafe: { emoji: '☕', label: '双猫咖啡厅' },
+  piano: { emoji: '🎹', label: '4K 音游' },
 };
+
+export function getVisitMatchVibeMeta(vibe: VisitMatchVibe, customLabel?: string): { emoji: string; label: string } {
+  if (vibe in VISIT_MATCH_VIBE_META) {
+    return VISIT_MATCH_VIBE_META[vibe];
+  }
+  if (vibe.startsWith('plugin:')) {
+    return { emoji: '🎮', label: customLabel || vibe.slice('plugin:'.length) };
+  }
+  return VISIT_MATCH_VIBE_META.any;
+}
 
 export interface VisitGuestPropMeta {
   id: VisitGuestProp;
@@ -178,6 +208,9 @@ export interface VisitRoomState {
   anonymous?: boolean;
   freeChatUnlocked?: boolean;
   matchVibe?: VisitMatchVibe;
+  autoStartVibe?: VisitMatchVibe;
+  suggestedVibe?: VisitMatchVibe;
+  suggestedBy?: VisitRoomRole;
   friendState?: VisitFriendExchangeState;
   friendReqUsed?: boolean;
   incomingFriendReqNick?: string;
@@ -224,6 +257,7 @@ export type VisitMenuCommand =
   | { action: 'cancel-knock' }
   | { action: 'match-join'; vibe?: VisitMatchVibe }
   | { action: 'match-cancel' }
+  | { action: 'request-match-stats' }
   | { action: 'friend-request' }
   | { action: 'friend-reply'; accept: boolean }
   | { action: 'send-preset-bubble'; presetId: string }
@@ -265,6 +299,7 @@ export interface VisitPublicSnapshot {
   matching?: boolean;
   matchVibe?: VisitMatchVibe;
   matchQueueSize?: number;
+  matchLobbyStats?: VisitMatchLobbyStats | null;
   pendingKnock: VisitIncomingKnock | null;
   outgoingKnock?: VisitOutgoingKnock | null;
   room: VisitRoomState | null;

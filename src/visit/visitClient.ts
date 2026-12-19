@@ -7,10 +7,32 @@ import {
   type VisitHubTab,
   type VisitIncomingFriendRequest,
   type VisitIncomingKnock,
+  type VisitMatchLobbyStats,
   type VisitMatchVibe,
   type VisitPeerProfile,
   type VisitRoomState,
 } from './visitTypes';
+
+function parseVisitMatchVibe(raw: unknown): VisitMatchVibe {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (s === 'chill' || s === 'study') return 'chill';
+  if (s === 'piano' || s === 'fishing' || s === 'cafe') return s;
+  if (s.startsWith('plugin:') && /^[a-z0-9][a-z0-9_-]{1,47}$/.test(s.slice(7))) {
+    return s as VisitMatchVibe;
+  }
+  return 'any';
+}
+
+function parseNumMap(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) out[k] = Math.floor(n);
+    }
+  }
+  return out;
+}
 
 export interface VisitClientCallbacks {
   onStatusChange?: (status: VisitConnectionStatus, info: { rttMs: number; onlineCount: number; clockOffsetMs: number }) => void;
@@ -21,6 +43,7 @@ export interface VisitClientCallbacks {
   onKnockCancelled?: (fromUid: string, fromNick: string) => void;
   onMatchWaiting?: (vibe: VisitMatchVibe, queueSize: number) => void;
   onMatchCancelled?: (reason?: string) => void;
+  onMatchStats?: (stats: VisitMatchLobbyStats) => void;
   onFriendReqSent?: () => void;
   onFriendReqReceived?: (fromNick: string, fromBreed: string) => void;
   onFriendReqDeclined?: () => void;
@@ -402,6 +425,12 @@ export class KuroVisitClient {
     this.sendRaw({ t: 'match_cancel' });
   }
 
+  public requestMatchStats(): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.sendRaw({ t: 'match_stats' });
+    }
+  }
+
   public sendFriendRequest(): void {
     this.sendRaw({ t: 'friend_req' });
   }
@@ -565,14 +594,34 @@ export class KuroVisitClient {
     }
 
     if (t === 'match_waiting') {
-      const rawVibe = String(msg.vibe || 'any');
-      const vibe: VisitMatchVibe =
-        rawVibe === 'chill' || rawVibe === 'study'
-          ? 'chill'
-          : rawVibe === 'piano' || rawVibe === 'fishing'
-            ? rawVibe
-            : 'any';
+      const vibe = parseVisitMatchVibe(msg.vibe);
       this.cb.onMatchWaiting?.(vibe, Number(msg.queueSize ?? 1));
+      return;
+    }
+
+    if (t === 'match_stats') {
+      const p = (msg.playing && typeof msg.playing === 'object' ? msg.playing : {}) as Record<string, unknown>;
+      const w = (msg.waiting && typeof msg.waiting === 'object' ? msg.waiting : {}) as Record<string, unknown>;
+      const stats: VisitMatchLobbyStats = {
+        online: Math.max(0, Math.floor(Number(msg.online ?? this.onlineCount) || 0)),
+        playing: {
+          any: Math.max(0, Math.floor(Number(p.any ?? 0) || 0)),
+          fishing: Math.max(0, Math.floor(Number(p.fishing ?? 0) || 0)),
+          cafe: Math.max(0, Math.floor(Number(p.cafe ?? 0) || 0)),
+          piano: Math.max(0, Math.floor(Number(p.piano ?? 0) || 0)),
+          plugins: parseNumMap(p.plugins),
+        },
+        waiting: {
+          any: Math.max(0, Math.floor(Number(w.any ?? 0) || 0)),
+          fishing: Math.max(0, Math.floor(Number(w.fishing ?? 0) || 0)),
+          cafe: Math.max(0, Math.floor(Number(w.cafe ?? 0) || 0)),
+          piano: Math.max(0, Math.floor(Number(w.piano ?? 0) || 0)),
+          plugins: parseNumMap(w.plugins),
+        },
+        updatedAt: Date.now(),
+      };
+      if (stats.online > 0) this.onlineCount = stats.online;
+      this.cb.onMatchStats?.(stats);
       return;
     }
 
@@ -631,13 +680,19 @@ export class KuroVisitClient {
       const peerRaw = (msg.peer || {}) as Record<string, unknown>;
       const anonymous = Boolean(msg.anonymous);
       const freeChatUnlocked = msg.freeChatUnlocked === undefined ? !anonymous : Boolean(msg.freeChatUnlocked);
-      const rawVibe = String(msg.matchVibe || 'any');
-      const matchVibe: VisitMatchVibe =
-        rawVibe === 'chill' || rawVibe === 'study'
-          ? 'chill'
-          : rawVibe === 'piano' || rawVibe === 'fishing'
-            ? rawVibe
-            : 'any';
+      const matchVibe = parseVisitMatchVibe(msg.matchVibe);
+      const autoStartVibe =
+        typeof msg.autoStartVibe === 'string' && msg.autoStartVibe
+          ? parseVisitMatchVibe(msg.autoStartVibe)
+          : undefined;
+      const suggestedVibe =
+        typeof msg.suggestedVibe === 'string' && msg.suggestedVibe
+          ? parseVisitMatchVibe(msg.suggestedVibe)
+          : undefined;
+      const suggestedBy =
+        msg.suggestedBy === 'host' || msg.suggestedBy === 'guest'
+          ? msg.suggestedBy
+          : undefined;
       const room: VisitRoomState = {
         roomId: String(msg.roomId || ''),
         role: msg.role === 'guest' ? 'guest' : 'host',
@@ -646,6 +701,8 @@ export class KuroVisitClient {
         anonymous,
         freeChatUnlocked,
         matchVibe,
+        ...(autoStartVibe && autoStartVibe !== 'any' ? { autoStartVibe } : {}),
+        ...(suggestedVibe && suggestedVibe !== 'any' ? { suggestedVibe, suggestedBy } : {}),
         friendState: anonymous ? 'none' : 'friends',
         friendReqUsed: false,
         peer: {

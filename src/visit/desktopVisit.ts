@@ -50,7 +50,9 @@ import {
   VISIT_GUEST_EVENT_SYNC,
   VISIT_GUEST_PROP_META,
   VISIT_MATCH_VIBE_META,
+  getVisitMatchVibeMeta,
   VISIT_STRANGER_PRESETS,
+  type VisitMatchLobbyStats,
   getOrCreateVisitToken,
   getOrCreateVisitUid,
   getRecentFriends,
@@ -755,6 +757,7 @@ export class DesktopVisitManager {
   private matching = false;
   private matchVibe: VisitMatchVibe = 'any';
   private matchQueueSize = 0;
+  private matchLobbyStats: VisitMatchLobbyStats | null = null;
 
   constructor(private readonly host: DesktopVisitHostApi) {
     this.myBreed = host.getHostBreed() || 'black';
@@ -853,6 +856,9 @@ export class DesktopVisitManager {
           this.onlineCount = info.onlineCount;
           if (status === 'online') {
             this.refreshSavedFriendsStatus();
+            if (this.visitMenuOpen) {
+              this.client.requestMatchStats();
+            }
           } else if ((status === 'offline' || status === 'reconnecting') && !this.demoMode) {
             // Clear stale cached friend online dots immediately when disconnected/offline
             this.savedFriends = this.savedFriends.map((f) => (f.online ? { ...f, online: false } : f));
@@ -964,9 +970,14 @@ export class DesktopVisitManager {
           this.matching = true;
           this.matchVibe = vibe;
           this.matchQueueSize = queueSize;
-          const meta = VISIT_MATCH_VIBE_META[vibe] ?? VISIT_MATCH_VIBE_META.any;
-          this.lastNotice = `🎲 正在匿名匹配（${meta.emoji} ${meta.label} · 全形态盲盒）…`;
+          const meta = getVisitMatchVibeMeta(vibe);
+          this.lastNotice = `🎲 正在匿名匹配（${meta.emoji} ${meta.label} · 优先同选直开）…`;
           this.lastNoticeKind = 'waiting';
+          this.broadcastState();
+        },
+        onMatchStats: (stats) => {
+          this.matchLobbyStats = stats;
+          if (stats.online > 0) this.onlineCount = stats.online;
           this.broadcastState();
         },
         onMatchCancelled: (reason) => {
@@ -1168,6 +1179,7 @@ export class DesktopVisitManager {
           this.demoMode = false;
           this.stopDemoTimers();
           this.enterVisitingRoom(room, false);
+          this.handleMatchedVibeAutoLaunch(room);
         },
         onPeerProfile: (peer) => {
           if (this.room && !this.demoMode) {
@@ -5034,6 +5046,13 @@ export class DesktopVisitManager {
         case 'match-cancel':
           this.cancelRandomMatch();
           break;
+        case 'request-match-stats':
+          if (this.status === 'online') {
+            this.client.requestMatchStats();
+          } else if (this.doorPolicy !== 'dnd') {
+            this.syncConnectionLifecycle();
+          }
+          break;
         case 'friend-request':
           this.ensureConnectedForInteraction();
           this.sendFriendRequest();
@@ -6313,6 +6332,106 @@ export class DesktopVisitManager {
     }
   }
 
+  private handleMatchedVibeAutoLaunch(room: VisitRoomState): void {
+    const roomId = room.roomId;
+    const autoVibe = room.autoStartVibe;
+    if (autoVibe) {
+      if (autoVibe === 'fishing' || autoVibe === 'cafe') {
+        const label = autoVibe === 'cafe' ? '☕ 双猫咖啡厅' : '🎣 双猫钓鱼';
+        this.showHostBubble(`🎉 双方同选 ${label}，直接开局！`, 2600);
+        window.setTimeout(() => {
+          if (this.room?.roomId === roomId) {
+            this.launchCoopGameWindow(autoVibe);
+          }
+        }, 450);
+        return;
+      }
+      if (autoVibe === 'piano') {
+        if (room.role === 'host') {
+          this.showHostBubble('🎹 双方同选 4K 音游！选首曲子立刻开弹~', 3200);
+          window.setTimeout(() => {
+            if (this.room?.roomId === roomId) {
+              this.togglePianoInvitePopover(true);
+            }
+          }, 450);
+        } else {
+          this.showHostBubble('🎹 双方同选 4K 音游！等待对方选曲，也可随时发起~', 3200);
+        }
+        return;
+      }
+      if (autoVibe.startsWith('plugin:')) {
+        const pid = autoVibe.slice('plugin:'.length);
+        window.setTimeout(() => {
+          if (this.room?.roomId !== roomId) return;
+          void this.autoLaunchOrInvitePluginById(pid, room.role === 'host', true);
+        }, 450);
+        return;
+      }
+    }
+
+    const sug = room.suggestedVibe;
+    if (sug && room.suggestedBy === room.role) {
+      if (sug === 'fishing' || sug === 'cafe') {
+        window.setTimeout(() => {
+          if (this.room?.roomId === roomId) {
+            this.inviteOrOpenCoopGame(sug);
+          }
+        }, 550);
+      } else if (sug === 'piano') {
+        this.showHostBubble('🎹 匹配成功！选首曲子邀请对方一起 4K 弹琴吧~', 3200);
+        window.setTimeout(() => {
+          if (this.room?.roomId === roomId) {
+            this.togglePianoInvitePopover(true);
+          }
+        }, 550);
+      } else if (sug.startsWith('plugin:')) {
+        const pid = sug.slice('plugin:'.length);
+        window.setTimeout(() => {
+          if (this.room?.roomId === roomId) {
+            void this.autoLaunchOrInvitePluginById(pid, true, false);
+          }
+        }, 550);
+      }
+    }
+  }
+
+  private async autoLaunchOrInvitePluginById(
+    pluginId: string,
+    sendInvite: boolean,
+    isAutoStart = false,
+  ): Promise<void> {
+    if (!this.host.isTauri || !this.room) return;
+    try {
+      const list = await invoke<
+        Array<{ id?: string; code?: string; version?: string; name?: Record<string, string> }>
+      >('skills_list');
+      const hit = Array.isArray(list) ? list.find((s) => s?.id === pluginId) : undefined;
+      if (!hit || !hit.id) return;
+      const title =
+        hit.name?.['zh-CN'] ||
+        hit.name?.['en-US'] ||
+        (hit.name ? Object.values(hit.name)[0] : '') ||
+        hit.code ||
+        hit.id;
+      if (isAutoStart) {
+        this.showHostBubble(`🎉 双方同选「${title}」，直接开局！`, 2600);
+      }
+      if (sendInvite) {
+        await this.inviteCoopPluginSkill({
+          pluginId: hit.id,
+          skillCode: hit.code || '',
+          skillName: title,
+          version: hit.version || '1.0.0',
+        });
+      } else {
+        this.autoJoinedPlugin = { id: hit.id, at: Date.now() };
+        await invoke('skills_open_window', { id: hit.id });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   public startRandomMatch(vibe: VisitMatchVibe = 'any'): void {
     this.ensureConnectedForInteraction();
     if (this.status !== 'online') {
@@ -7553,6 +7672,7 @@ export class DesktopVisitManager {
       matching: this.matching,
       matchVibe: this.matchVibe,
       matchQueueSize: this.matchQueueSize,
+      matchLobbyStats: this.matchLobbyStats,
       pendingKnock: this.pendingKnock,
       outgoingKnock: this.outgoingKnock,
       room: this.room,

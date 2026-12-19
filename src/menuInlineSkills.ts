@@ -104,6 +104,7 @@ export interface InlineSkillsHost {
 
 let host: InlineSkillsHost | null = null;
 let installedSkills: InstalledSkillMeta[] = [];
+let inlineSkillsLoadedOnce = false;
 let skillUpdatesMap: Map<string, SkillUpdateItem> = new Map();
 let todayActivity: DailyActivityMini | null = null;
 let visitMultiplayerActive = false;
@@ -233,12 +234,39 @@ let coopCodeInputEl: HTMLInputElement | null = null;
 let coopImportSubmitBtn: HTMLButtonElement | null = null;
 let coopStatusEl: HTMLElement | null = null;
 
+export interface PublicCoopMatchSkill {
+  id: string;
+  name: string;
+  code: string;
+}
+
 export function isCoopSkillMeta(skill: Pick<InstalledSkillMeta, 'permissions'>): boolean {
   return Array.isArray(skill.permissions) && skill.permissions.includes('visit.coop');
 }
 
 export function getInstalledCoopSkillsCount(): number {
   return installedSkills.filter((s) => s.id !== CAT_PIANO_SKILL_ID && isCoopSkillMeta(s)).length;
+}
+
+export function hasLoadedInlineSkills(): boolean {
+  return inlineSkillsLoadedOnce;
+}
+
+export function getEnabledPublicCoopSkills(): PublicCoopMatchSkill[] {
+  return installedSkills
+    .filter(
+      (s) =>
+        s.enabled &&
+        s.id !== CAT_PIANO_SKILL_ID &&
+        !s.id.startsWith('dev:') &&
+        /^[a-z0-9][a-z0-9_-]{1,47}$/.test(s.id) &&
+        isCoopSkillMeta(s),
+    )
+    .map((s) => ({
+      id: s.id,
+      name: pickLocalizedText(s.name, s.code || s.id),
+      code: s.code || '',
+    }));
 }
 
 function applyUpdateCheckResult(res: SkillUpdateCheckResult | null | undefined): void {
@@ -1013,6 +1041,7 @@ export async function refreshInlineSkills(): Promise<void> {
       invoke<SkillUpdateCheckResult | null>('skills_get_cached_updates').catch(() => null),
     ]);
     installedSkills = Array.isArray(list) ? list : [];
+    inlineSkillsLoadedOnce = true;
     if (cachedUpdates) {
       const nextMap = new Map<string, SkillUpdateItem>();
       for (const item of cachedUpdates.updates || []) {
@@ -1269,6 +1298,7 @@ export function initInlineSkills(nextHost: InlineSkillsHost): void {
     void listen<InstalledSkillMeta[]>('kuro-skills-updated', (ev) => {
       if (Array.isArray(ev.payload)) {
         installedSkills = ev.payload;
+        inlineSkillsLoadedOnce = true;
         syncUpdateMapWithInstalled();
         renderSkillsList();
       }

@@ -52,6 +52,8 @@ import {
 import {
   checkInlineSkillUpdates,
   clearSkillWorkflowActive,
+  getEnabledPublicCoopSkills,
+  hasLoadedInlineSkills,
   initInlineSkills,
   isSkillTextInputFocused,
   notifyInlineSkillsCafeState,
@@ -483,6 +485,38 @@ function saveLastVisitSubtab(sub: VisitMenuSubTab): void {
   }
 }
 
+const LAST_VISIT_MATCH_VIBE_STORAGE_KEY = 'kurocat_visit_match_vibe_v1';
+
+function normalizeMenuMatchVibe(raw: unknown): VisitMatchVibe {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (s === 'fishing' || s === 'cafe' || s === 'piano') {
+    return s;
+  }
+  if (s.startsWith('plugin:')) {
+    const pid = s.slice('plugin:'.length);
+    if (/^[a-z0-9][a-z0-9_-]{1,47}$/.test(pid)) {
+      return `plugin:${pid}`;
+    }
+  }
+  return 'any';
+}
+
+function loadLastVisitMatchVibe(): VisitMatchVibe {
+  try {
+    return normalizeMenuMatchVibe(window.localStorage.getItem(LAST_VISIT_MATCH_VIBE_STORAGE_KEY));
+  } catch {
+    return 'any';
+  }
+}
+
+function saveLastVisitMatchVibe(vibe: VisitMatchVibe): void {
+  try {
+    window.localStorage.setItem(LAST_VISIT_MATCH_VIBE_STORAGE_KEY, vibe);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function loadMenuTabScrollMap(): Partial<Record<MenuTabId, number>> {
   const out: Partial<Record<MenuTabId, number>> = {};
   try {
@@ -731,12 +765,57 @@ if (knittingChannel) {
 }
 let visitDrawerInitialized = false;
 let visitDrawerReportedOpen = false;
+let matchStatsPollTimer: number | null = null;
+let lastMatchStatsReqAt = 0;
+
+function shouldPollMatchStats(): boolean {
+  if (!visitDrawerInitialized || !visitDrawerReportedOpen) return false;
+  if (document.hidden || activeTab !== 'visit') return false;
+  const hasGuest = Boolean(
+    lastMenuVisitSnap &&
+      (lastMenuVisitSnap.phase === 'visiting' || lastMenuVisitSnap.phase === 'peeking'),
+  );
+  return !hasGuest && visitSubTab === 'match';
+}
+
+function stopMatchStatsPolling(): void {
+  if (matchStatsPollTimer !== null) {
+    window.clearInterval(matchStatsPollTimer);
+    matchStatsPollTimer = null;
+  }
+}
+
+function syncMatchStatsPolling(forceImmediate = false): void {
+  if (!shouldPollMatchStats()) {
+    stopMatchStatsPolling();
+    return;
+  }
+  const now = Date.now();
+  if (matchStatsPollTimer === null || (forceImmediate && now - lastMatchStatsReqAt >= 1500)) {
+    lastMatchStatsReqAt = now;
+    void sendVisitMenuCmd({ action: 'request-match-stats' });
+  }
+  if (matchStatsPollTimer === null) {
+    matchStatsPollTimer = window.setInterval(() => {
+      if (!shouldPollMatchStats()) {
+        stopMatchStatsPolling();
+        return;
+      }
+      lastMatchStatsReqAt = Date.now();
+      void sendVisitMenuCmd({ action: 'request-match-stats' });
+    }, 5000);
+  }
+}
 
 function syncVisitDrawerOpenState(open: boolean): void {
   if (!visitDrawerInitialized) return;
-  if (visitDrawerReportedOpen === open) return;
+  if (visitDrawerReportedOpen === open) {
+    syncMatchStatsPolling();
+    return;
+  }
   visitDrawerReportedOpen = open;
   void sendVisitMenuCmd({ action: open ? 'visit-drawer-open' : 'visit-drawer-close' });
+  syncMatchStatsPolling(open);
 }
 
 if (typeof window !== 'undefined') {
@@ -3604,24 +3683,31 @@ async function bootstrap(): Promise<void> {
           break;
         }
         case 'visit-pick-vibe': {
-          const rawVibe = target.dataset.vibe || 'any';
-          const vibe: VisitMatchVibe =
-            rawVibe === 'chill' || rawVibe === 'study'
-              ? 'chill'
-              : rawVibe === 'piano' || rawVibe === 'fishing'
-                ? rawVibe
-                : 'any';
+          const vibe = normalizeMenuMatchVibe(target.dataset.vibe);
+          if (lastMenuVisitSnap?.matching) {
+            if (vibe !== selectedMenuMatchVibe) {
+              const hintEl = document.getElementById('visit-match-vibe-hint');
+              if (hintEl) {
+                hintEl.textContent = '⏳ 正在匹配中，点上方取消后再切换玩法';
+              }
+            }
+            break;
+          }
           selectedMenuMatchVibe = vibe;
-          document.querySelectorAll<HTMLButtonElement>('#visit-match-vibes [data-vibe]').forEach((chip) => {
-            chip.classList.toggle('active', chip.dataset.vibe === vibe);
-          });
+          saveLastVisitMatchVibe(vibe);
+          renderMenuMatchVibeGrid(lastMenuVisitSnap);
           break;
         }
         case 'visit-match-toggle': {
           if (lastMenuVisitSnap?.matching) {
             void sendVisitMenuCmd({ action: 'match-cancel' });
           } else {
-            showMenuVisitBanner('🎲 正在加入全形态匿名盲盒匹配池…', 'waiting', false);
+            const picked = resolveMenuMatchVibeOption(selectedMenuMatchVibe);
+            const bannerText =
+              selectedMenuMatchVibe === 'any'
+                ? '🎲 正在加入全形态匿名盲盒匹配池…'
+                : `${picked.emoji} 正在匹配「${picked.ctaLabel}」，同选玩家将直接开局…`;
+            showMenuVisitBanner(bannerText, 'waiting', false);
             void sendVisitMenuCmd({ action: 'match-join', vibe: selectedMenuMatchVibe });
           }
           break;
@@ -4455,6 +4541,7 @@ async function bootstrap(): Promise<void> {
     },
     onCoopSkillsCountChanged: () => {
       syncVisitSubtabDom(lastMenuVisitSnap);
+      renderMenuMatchVibeGrid(lastMenuVisitSnap);
     },
     onCheckAppUpdate: () => {
       void triggerManualUpdateCheck();
@@ -5149,14 +5236,269 @@ async function sendVisitMenuCmd(cmd: VisitMenuCommand): Promise<void> {
 }
 
 let visitWasWaitingOutgoing = false;
+let visitWasMatching = false;
 let lastMenuVisitSnap: VisitPublicSnapshot | null = null;
 let expandedFriendUid: string | null = null;
 let editingFriendUid: string | null = null;
 let confirmDeleteFriendUid: string | null = null;
 let confirmDeleteFriendTimer: number | null = null;
 let visitFriendSearchQuery = '';
-let selectedMenuMatchVibe: VisitMatchVibe = 'any';
+let selectedMenuMatchVibe: VisitMatchVibe = loadLastVisitMatchVibe();
 let visitSubTab: VisitMenuSubTab = loadLastVisitSubtab() ?? 'friends';
+let lastMatchVibeGridSignature = '';
+let lastMatchOnlineBadgeKey = '';
+
+interface MenuMatchVibeOption {
+  vibe: VisitMatchVibe;
+  emoji: string;
+  pillLabel: string;
+  ctaLabel: string;
+  fullLabel: string;
+}
+
+function formatCompactMatchCount(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return '0';
+  if (count < 1000) return String(Math.floor(count));
+  if (count < 10000) return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  return `${(count / 10000).toFixed(1).replace(/\.0$/, '')}w`;
+}
+
+function getMenuMatchVibeOptions(): MenuMatchVibeOption[] {
+  const list: MenuMatchVibeOption[] = [
+    {
+      vibe: 'any',
+      emoji: '🎲',
+      pillLabel: '随便偶遇',
+      ctaLabel: '随机匹配',
+      fullLabel: '随便偶遇（全池秒配）',
+    },
+    {
+      vibe: 'fishing',
+      emoji: '🎣',
+      pillLabel: '钓鱼',
+      ctaLabel: '双猫钓鱼',
+      fullLabel: '双猫钓鱼',
+    },
+    {
+      vibe: 'cafe',
+      emoji: '☕',
+      pillLabel: '咖啡厅',
+      ctaLabel: '双猫咖啡厅',
+      fullLabel: '双猫咖啡厅',
+    },
+    {
+      vibe: 'piano',
+      emoji: '🎹',
+      pillLabel: '4K 音游',
+      ctaLabel: '4K 音游',
+      fullLabel: '双猫 4K 音游',
+    },
+  ];
+  for (const skill of getEnabledPublicCoopSkills()) {
+    const emoji = skill.id.includes('gomoku') ? '⚫' : '🎮';
+    list.push({
+      vibe: `plugin:${skill.id}`,
+      emoji,
+      pillLabel: skill.name,
+      ctaLabel: skill.name,
+      fullLabel: skill.name,
+    });
+  }
+  return list;
+}
+
+function resolveMenuMatchVibeOption(vibe: VisitMatchVibe): MenuMatchVibeOption {
+  const options = getMenuMatchVibeOptions();
+  const hit = options.find((o) => o.vibe === vibe);
+  if (hit) return hit;
+  if (vibe.startsWith('plugin:')) {
+    const pid = vibe.slice('plugin:'.length);
+    return {
+      vibe,
+      emoji: pid.includes('gomoku') ? '⚫' : '🎮',
+      pillLabel: pid,
+      ctaLabel: pid,
+      fullLabel: pid,
+    };
+  }
+  return options[0];
+}
+
+function getMenuMatchVibeCounts(
+  vibe: VisitMatchVibe,
+  snap: VisitPublicSnapshot | null,
+): { playing: number; waiting: number } {
+  const stats = snap?.matchLobbyStats;
+  if (!stats) return { playing: 0, waiting: 0 };
+  if (vibe === 'any' || vibe === 'chill') {
+    return { playing: stats.playing.any || 0, waiting: stats.waiting.any || 0 };
+  }
+  if (vibe === 'fishing') {
+    return { playing: stats.playing.fishing || 0, waiting: stats.waiting.fishing || 0 };
+  }
+  if (vibe === 'cafe') {
+    return { playing: stats.playing.cafe || 0, waiting: stats.waiting.cafe || 0 };
+  }
+  if (vibe === 'piano') {
+    return { playing: stats.playing.piano || 0, waiting: stats.waiting.piano || 0 };
+  }
+  if (vibe.startsWith('plugin:')) {
+    const pid = vibe.slice('plugin:'.length);
+    return {
+      playing: stats.playing.plugins[pid] || 0,
+      waiting: stats.waiting.plugins[pid] || 0,
+    };
+  }
+  return { playing: 0, waiting: 0 };
+}
+
+function syncMatchToggleButtonAndHint(snap: VisitPublicSnapshot | null): void {
+  const matchToggleBtn = document.getElementById('btn-visit-match-toggle') as HTMLButtonElement | null;
+  const hintEl = document.getElementById('visit-match-vibe-hint');
+  const isMatching = Boolean(snap?.matching);
+  const cur = resolveMenuMatchVibeOption(selectedMenuMatchVibe);
+
+  if (matchToggleBtn) {
+    if (isMatching) {
+      matchToggleBtn.textContent =
+        selectedMenuMatchVibe === 'any'
+          ? '⏳ 匹配中… 点此取消'
+          : `⏳ 匹配「${cur.pillLabel}」中… 点此取消`;
+    } else {
+      matchToggleBtn.textContent =
+        selectedMenuMatchVibe === 'any'
+          ? '🎲 随机匹配'
+          : `${cur.emoji} 匹配 · ${cur.ctaLabel}`;
+    }
+    matchToggleBtn.classList.toggle('is-waiting', isMatching);
+  }
+
+  if (hintEl) {
+    if (isMatching) {
+      hintEl.textContent =
+        selectedMenuMatchVibe === 'any'
+          ? '正在全池寻找有缘猫友，匹配成功立刻见面…'
+          : `优先匹配同选「${cur.pillLabel}」玩家，无同选自动全池偶遇…`;
+    } else if (selectedMenuMatchVibe === 'any') {
+      hintEl.textContent = '全池随机秒配 · 对方选了玩法也可一键开局';
+    } else if (selectedMenuMatchVibe.startsWith('plugin:')) {
+      hintEl.textContent = '优先同选直开 · 若对方未安装可先串门或邀请安装';
+    } else {
+      hintEl.textContent = `优先同选「${cur.pillLabel}」直开 · 无同选自动全池兜底`;
+    }
+  }
+}
+
+function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
+  const gridEl = document.getElementById('visit-match-vibe-grid');
+  const onlineBadgeEl = document.getElementById('visit-match-online-badge');
+  const options = getMenuMatchVibeOptions();
+  const isMatching = Boolean(snap?.matching);
+
+  if (
+    !isMatching &&
+    hasLoadedInlineSkills() &&
+    !options.some((o) => o.vibe === selectedMenuMatchVibe)
+  ) {
+    selectedMenuMatchVibe = 'any';
+    saveLastVisitMatchVibe('any');
+  }
+
+  if (onlineBadgeEl) {
+    const totalOnline =
+      snap?.matchLobbyStats?.online ??
+      (snap?.status === 'online' && snap.onlineCount > 0 ? snap.onlineCount : 0);
+    const badgeKey = totalOnline > 0 ? String(totalOnline) : '';
+    if (badgeKey !== lastMatchOnlineBadgeKey) {
+      lastMatchOnlineBadgeKey = badgeKey;
+      if (totalOnline > 0) {
+        onlineBadgeEl.classList.remove('hidden');
+        onlineBadgeEl.textContent = '';
+        const dot = document.createElement('span');
+        dot.className = 'visit-match-live-dot';
+        const txt = document.createElement('span');
+        txt.textContent = `${formatCompactMatchCount(totalOnline)} 人在线`;
+        onlineBadgeEl.append(dot, txt);
+      } else {
+        onlineBadgeEl.classList.add('hidden');
+        onlineBadgeEl.textContent = '';
+      }
+    }
+  }
+
+  if (gridEl) {
+    const sig =
+      `${selectedMenuMatchVibe}|m:${isMatching ? 1 : 0}|` +
+      options
+        .map((o) => {
+          const c = getMenuMatchVibeCounts(o.vibe, snap);
+          return `${o.vibe}:${o.pillLabel}:${c.playing}:${c.waiting}`;
+        })
+        .join(',');
+
+    if (sig !== lastMatchVibeGridSignature) {
+      lastMatchVibeGridSignature = sig;
+      gridEl.textContent = '';
+      for (const opt of options) {
+        const isActive = opt.vibe === selectedMenuMatchVibe;
+        const { playing, waiting } = getMenuMatchVibeCounts(opt.vibe, snap);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'visit-vibe-pill';
+        if (isActive) btn.classList.add('active');
+        if (isMatching && !isActive) btn.classList.add('is-locked');
+        btn.dataset.action = 'visit-pick-vibe';
+        btn.dataset.vibe = opt.vibe;
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+
+        if (isMatching && !isActive) {
+          btn.title = '正在匹配中，点上方取消后再切换玩法';
+        } else if (waiting >= 1) {
+          btn.title =
+            playing > 0
+              ? `${opt.fullLabel} · ${playing}人在玩，${waiting}人排队中（点此秒开）`
+              : `${opt.fullLabel} · ${waiting}人排队中（点此秒开）`;
+        } else if (playing > 0) {
+          btn.title = `${opt.fullLabel} · 当前 ${playing} 人正在玩`;
+        } else {
+          btn.title = opt.fullLabel;
+        }
+
+        const main = document.createElement('span');
+        main.className = 'visit-vibe-pill-main';
+        const emojiEl = document.createElement('span');
+        emojiEl.className = 'visit-vibe-pill-emoji';
+        emojiEl.textContent = opt.emoji;
+        const labelEl = document.createElement('span');
+        labelEl.className = 'visit-vibe-pill-label';
+        labelEl.textContent = opt.pillLabel;
+        main.append(emojiEl, labelEl);
+        btn.appendChild(main);
+
+        if (waiting >= 1) {
+          const badge = document.createElement('span');
+          badge.className = 'visit-vibe-badge is-waiting';
+          const dot = document.createElement('span');
+          dot.className = 'visit-match-live-dot';
+          const num = document.createElement('span');
+          num.textContent = `⚡${formatCompactMatchCount(waiting)}等`;
+          badge.append(dot, num);
+          btn.appendChild(badge);
+        } else if (playing > 0) {
+          const badge = document.createElement('span');
+          badge.className = 'visit-vibe-badge is-playing';
+          badge.textContent = `${formatCompactMatchCount(playing)}人`;
+          btn.appendChild(badge);
+        }
+
+        gridEl.appendChild(btn);
+      }
+    }
+  }
+
+  syncMatchToggleButtonAndHint(snap);
+}
 
 function isVisitMatchScopeHeader(snap: VisitPublicSnapshot | null): boolean {
   const hasGuest = Boolean(snap && (snap.phase === 'visiting' || snap.phase === 'peeking'));
@@ -5250,6 +5592,7 @@ function syncVisitSubtabDom(snap: VisitPublicSnapshot | null): void {
   paneFriends?.classList.toggle('hidden', !hasGuest && visitSubTab !== 'friends');
   paneMatch?.classList.toggle('hidden', hasGuest || visitSubTab !== 'match');
   syncVisitTopRow(snap);
+  syncMatchStatsPolling(!hasGuest && visitSubTab === 'match');
 }
 
 function renderMenuIncomingFriendRequests(snap: VisitPublicSnapshot): void {
@@ -5720,7 +6063,6 @@ function renderMenuVisitSnapshot(snap: VisitPublicSnapshot): void {
   const friendReqText = document.getElementById('visit-friend-req-text');
   const presetChatBox = document.getElementById('visit-preset-chat-box');
   const bubbleRow = document.getElementById('visit-bubble-row');
-  const matchToggleBtn = document.getElementById('btn-visit-match-toggle') as HTMLButtonElement | null;
   const peekActions = document.getElementById('visit-peeking-actions');
   const roomControls = document.getElementById('visit-room-controls');
   const playIdleBox = document.getElementById('visit-play-idle');
@@ -5728,8 +6070,10 @@ function renderMenuVisitSnapshot(snap: VisitPublicSnapshot): void {
   const savedFriends = snap.savedFriends ?? getSavedFriends();
 
   const hadWaiting = visitWasWaitingOutgoing;
+  const hadMatching = visitWasMatching;
   const isWaitingOutgoing = Boolean(snap.outgoingKnock) && snap.phase === 'idle';
   visitWasWaitingOutgoing = isWaitingOutgoing;
+  visitWasMatching = Boolean(snap.matching);
 
   if (uidEl) uidEl.textContent = snap.myUid;
   if (nickInput && document.activeElement !== nickInput) {
@@ -5757,11 +6101,11 @@ function renderMenuVisitSnapshot(snap: VisitPublicSnapshot): void {
   }
   setMenuKnockButtonWaiting(isWaitingOutgoing);
 
-  // Friend accepted our knock -> auto-close menu cleanly so user sees both desktop cats immediately!
-  if (hadWaiting && snap.phase === 'visiting' && snap.room) {
+  // Friend accepted our knock or blind-box matched -> auto-close menu cleanly so user sees both desktop cats immediately!
+  if ((hadWaiting || hadMatching) && snap.phase === 'visiting' && snap.room) {
     window.setTimeout(() => {
       closeMenu();
-    }, 520);
+    }, 480);
   }
 
   renderMenuIncomingFriendRequests(snap);
@@ -5780,17 +6124,10 @@ function renderMenuVisitSnapshot(snap: VisitPublicSnapshot): void {
   // Keep subtabs clean: hide Demo link while visiting; toggle Play idle box vs active box
   demoRow?.classList.toggle('hidden', snap.phase !== 'idle');
   playIdleBox?.classList.toggle('hidden', snap.phase !== 'idle');
-  if (matchToggleBtn) {
-    const isMatching = Boolean(snap.matching);
-    matchToggleBtn.textContent = isMatching ? '⏳ 匹配中… 点此取消' : '🎲 随机匹配';
-    matchToggleBtn.classList.toggle('is-waiting', isMatching);
+  if (snap.matching && snap.matchVibe) {
+    selectedMenuMatchVibe = normalizeMenuMatchVibe(snap.matchVibe);
   }
-  if (snap.matchVibe) {
-    selectedMenuMatchVibe = snap.matchVibe;
-    document.querySelectorAll<HTMLButtonElement>('#visit-match-vibes [data-vibe]').forEach((chip) => {
-      chip.classList.toggle('active', chip.dataset.vibe === selectedMenuMatchVibe);
-    });
-  }
+  renderMenuMatchVibeGrid(snap);
 
   if (activeBox && activeLabel && peekActions && roomControls) {
     if (snap.phase === 'peeking' && snap.pendingKnock) {
