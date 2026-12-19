@@ -240,7 +240,7 @@
 | **🐉 麒麟 V10 SP1** | GTK3 + WebKitGTK (GLIBC 2.28) | 5.75&nbsp;MB | [**☁️ 夸克**](https://pan.quark.cn/s/673684ea4103) · [**x64 .deb**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-kylin-v10-amd64.deb) · [**ARM64 .deb**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-kylin-v10-arm64.deb) |
 | **🖥️ Win7 x64** | 64 位元離線免安裝（含 WebView2） | 184.2&nbsp;MB | [**☁️ 夸克**](https://pan.quark.cn/s/673684ea4103) · [**官網直鏈**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-win7-x64-portable.zip) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-win7-x64-portable.zip) |
 | **🖥️ Win7 x86** | 32 位元離線免安裝（含 WebView2） | 164.4&nbsp;MB | [**☁️ 夸克**](https://pan.quark.cn/s/673684ea4103) · [**官網直鏈**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-win7-x86-portable.zip) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-win7-x86-portable.zip) |
-| **📱 Android** | Android 客戶端 APK | 8.29&nbsp;MB | [**☁️ 夸克**](https://pan.quark.cn/s/673684ea4103) · [**官網直鏈**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-android.apk) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-android.apk) |
+| **📱 Android** | Android 客戶端 APK | 9.81&nbsp;MB | [**☁️ 夸克**](https://pan.quark.cn/s/673684ea4103) · [**官網直鏈**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-android.apk) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-android.apk) |
 
 **🍺 macOS Homebrew 一鍵安裝**（推薦，自動清除隔離屬性、免手動 `xattr`）：
 

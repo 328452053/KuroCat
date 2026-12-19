@@ -223,7 +223,7 @@ JSON 設定不要、Windows / macOS / Linux 共通。KuroCat はローカル **S
 | **🐉 KylinOS V10** | GTK3 + WebKitGTK (GLIBC 2.28) | 5.75&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**x64 .deb**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-kylin-v10-amd64.deb) · [**ARM64 .deb**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-kylin-v10-arm64.deb) |
 | **🖥️ Win7 x64** | x64 ポータブル (WebView2 同梱) | 184.2&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-win7-x64-portable.zip) · [**kurocat.org**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-win7-x64-portable.zip) |
 | **🖥️ Win7 x86** | x86 ポータブル (WebView2 同梱) | 164.4&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-win7-x86-portable.zip) · [**kurocat.org**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-win7-x86-portable.zip) |
-| **📱 Android** | Android APK | 8.29&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-android.apk) · [**kurocat.org**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-android.apk) |
+| **📱 Android** | Android APK | 9.81&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-android.apk) · [**kurocat.org**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-android.apk) |
 
 **🍺 macOS Homebrew ワンライン導入**（推奨・隔離属性を自動解除するため手動 `xattr` 不要）：
 

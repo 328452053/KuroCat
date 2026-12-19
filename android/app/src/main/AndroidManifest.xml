@@ -28,6 +28,17 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".KuroSkillActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".KuroAquariumActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <service
             android:name=".KuroOverlayService"
             android:enabled="true"

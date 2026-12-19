@@ -1720,6 +1720,45 @@ object KuroPrefs {
         return next
     }
 
+    fun isEdgePeekEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("edge_peek_enabled", true)
+    fun setEdgePeekEnabled(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean("edge_peek_enabled", v).apply()
+
+    fun isTeaserWandHideHud(ctx: Context): Boolean = sp(ctx).getBoolean("teaser_wand_hide_hud", false)
+    fun setTeaserWandHideHud(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean("teaser_wand_hide_hud", v).apply()
+
+    fun getPianoMode(ctx: Context): String {
+        val raw = sp(ctx).getString("piano_mode", "auto") ?: "auto"
+        return if (raw == "typing") "typing" else "auto"
+    }
+    fun setPianoMode(ctx: Context, v: String) {
+        val norm = if (v == "typing") "typing" else "auto"
+        sp(ctx).edit().putString("piano_mode", norm).apply()
+    }
+
+    fun getPianoAttire(ctx: Context): String {
+        val raw = sp(ctx).getString("piano_attire", "white-tie") ?: "white-tie"
+        return if (raw in setOf("white-tie", "white-tux", "chopin-cravat", "none")) raw else "white-tie"
+    }
+    fun setPianoAttire(ctx: Context, v: String) {
+        val norm = if (v in setOf("white-tie", "white-tux", "chopin-cravat", "none")) v else "white-tie"
+        sp(ctx).edit().putString("piano_attire", norm).apply()
+    }
+
+    fun getPianoFinish(ctx: Context): String {
+        val raw = sp(ctx).getString("piano_finish", "ebony") ?: "ebony"
+        return if (raw == "walnut") "walnut" else "ebony"
+    }
+    fun setPianoFinish(ctx: Context, v: String) {
+        val norm = if (v == "walnut") "walnut" else "ebony"
+        sp(ctx).edit().putString("piano_finish", norm).apply()
+    }
+
+    fun isPianoPrivacyEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("piano_privacy_enabled", false)
+    fun setPianoPrivacyEnabled(ctx: Context, v: Boolean) =
+        sp(ctx).edit().putBoolean("piano_privacy_enabled", v).apply()
+
     fun nextBreed(ctx: Context): String {
         val cur = getBreed(ctx)
         val allIds = SKINS.map { it.id } + KuroWardrobeStore.listSkins(ctx).map { it.id }

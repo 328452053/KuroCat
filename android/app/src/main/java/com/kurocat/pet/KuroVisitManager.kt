@@ -529,6 +529,52 @@ object KuroVisitManager {
         }
     }
 
+    fun sendRelayJson(packetJson: String): Boolean {
+        val raw = packetJson.trim()
+        if (raw.isEmpty() || raw.toByteArray(Charsets.UTF_8).size > 8192) return false
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        val t = obj.optString("t", "")
+        if (!t.startsWith("v_plugin_") && !t.startsWith("p_") && !t.startsWith("v_")) return false
+        return synchronized(lock) {
+            if (status != "online" || activeRoom == null) return@synchronized false
+            sendJsonLocked(obj)
+        }
+    }
+
+    fun inviteCoopSkill(
+        pluginId: String,
+        skillCode: String,
+        skillName: String,
+        version: String = "1.0.0"
+    ): Boolean {
+        val pid = pluginId.trim()
+        if (pid.isEmpty()) return false
+        return synchronized(lock) {
+            if (status != "online" || activeRoom == null) return@synchronized false
+            sendJsonLocked(JSONObject().apply {
+                put("t", "v_plugin_invite")
+                put("pluginId", pid)
+                put("skillCode", skillCode.trim())
+                put("skillName", skillName.trim().take(48))
+                put("version", version.trim().ifEmpty { "1.0.0" })
+                put("meta", JSONObject())
+            })
+        }
+    }
+
+    fun replyPluginInvite(pluginId: String, accept: Boolean): Boolean {
+        val pid = pluginId.trim()
+        if (pid.isEmpty()) return false
+        return synchronized(lock) {
+            if (status != "online" || activeRoom == null) return@synchronized false
+            sendJsonLocked(JSONObject().apply {
+                put("t", "v_plugin_invite_reply")
+                put("pluginId", pid)
+                put("accept", accept)
+            })
+        }
+    }
+
     fun refreshFriendsAndStats() {
         synchronized(lock) {
             val ctx = appCtx ?: return
@@ -1141,6 +1187,12 @@ object KuroVisitManager {
                 val p = msg.optString("prop", "")
                 if (p in setOf("pure", "cushion", "scratcher", "cafe", "book")) {
                     peerGuestProp = p
+                }
+            }
+            if (t.startsWith("v_plugin_")) {
+                KuroEventBus.postVisitPluginPacket(rawText)
+                if (t == "v_plugin_invite") {
+                    KuroEventBus.postVisitPluginInviteIncoming(rawText)
                 }
             }
             KuroEventBus.postVisitRelayMessage(rawText)

@@ -223,7 +223,7 @@
 | **🐉 KylinOS V10** | GTK3 + WebKitGTK (GLIBC 2.28) | 5.75&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**x64 .deb**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-kylin-v10-amd64.deb) · [**ARM64 .deb**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-kylin-v10-arm64.deb) |
 | **🖥️ Win7 x64** | Портативная x64 (с WebView2) | 184.2&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-win7-x64-portable.zip) · [**kurocat.org**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-win7-x64-portable.zip) |
 | **🖥️ Win7 x86** | Портативная x86 (с WebView2) | 164.4&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-win7-x86-portable.zip) · [**kurocat.org**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-win7-x86-portable.zip) |
-| **📱 Android** | APK для Android | 8.29&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-android.apk) · [**kurocat.org**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-android.apk) |
+| **📱 Android** | APK для Android | 9.81&nbsp;MB | [**☁️ Quark**](https://pan.quark.cn/s/673684ea4103) · [**GitHub**](https://github.com/qianyiai/KuroCat/releases/download/v5.2.7/KuroCat-v5.2.7-android.apk) · [**kurocat.org**](https://kurocat.org/releases/v5.2.7/KuroCat-v5.2.7-android.apk) |
 
 **🍺 Установка в 1 строку на macOS через Homebrew** (рекомендуется — автоматически снимает карантин без `xattr`):
 

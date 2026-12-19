@@ -2,6 +2,8 @@ import { BUILTIN_WEB_CATS } from './builtinCats';
 import type { KuroCatEngine } from './catEngine';
 import type { KuroCatEngine3D } from './catEngine3d';
 import { disposeCatDeskOccluderCache, setCatDeskRenderMode } from './core/catRigPort';
+import type { TeaserWandPose3D } from './teaserWandPose';
+import type { TeaserWandBTState, TeaserWandVisualState } from './teaserWandTypes';
 import { GuestCompanionStage } from './visit/guestCompanionStage';
 import { VisitAppearance3DController, clearVisitPlazaSkinCache } from './visit/visitAccessories3d';
 import {
@@ -56,6 +58,7 @@ export class AndroidVisitGuestController {
   private peerBreed = 'orange-tabby';
   private guestBubbleTimer: number | null = null;
   private hostBubbleTimer: number | null = null;
+  private skillPoseWatchdog: number | null = null;
   private keyStep = 0;
 
   constructor(
@@ -343,6 +346,162 @@ export class AndroidVisitGuestController {
     }
   }
 
+  private clearSkillPoseWatchdog(): void {
+    if (this.skillPoseWatchdog !== null) {
+      window.clearTimeout(this.skillPoseWatchdog);
+      this.skillPoseWatchdog = null;
+    }
+  }
+
+  private bumpSkillPoseWatchdog(): void {
+    this.clearSkillPoseWatchdog();
+    this.skillPoseWatchdog = window.setTimeout(() => {
+      this.skillPoseWatchdog = null;
+      this.clearSkillPoseOverride();
+    }, 600);
+  }
+
+  public setSkillPoseOverride(channels: Record<string, number | boolean> | null): void {
+    if (this.disposed) return;
+    if (!channels) {
+      this.clearSkillPoseOverride();
+      return;
+    }
+    const merged = { weight: 1, ...channels };
+    if (this.engine3d) {
+      this.engine3d.setSkillPoseOverride(merged as Partial<TeaserWandPose3D>);
+    } else if (this.engine2d) {
+      this.engine2d.setSkillPoseOverride(merged);
+    }
+    this.bumpSkillPoseWatchdog();
+  }
+
+  public playSkillMotion(payload: Record<string, unknown>): void {
+    if (this.disposed) return;
+    const preset = typeof payload.preset === 'string' ? payload.preset : 'watch';
+    const facing: -1 | 1 = typeof payload.facing === 'number' && payload.facing < 0 ? -1 : 1;
+    const gazeX =
+      typeof payload.gazeX === 'number' ? Math.max(-1, Math.min(1, payload.gazeX)) : 0;
+    const gazeYUp =
+      typeof payload.gazeYUp === 'number' ? Math.max(-1, Math.min(1, payload.gazeYUp)) : 0;
+    const progress =
+      typeof payload.progress === 'number' ? Math.max(0, Math.min(1, payload.progress)) : 0.5;
+    const velX = typeof payload.velX === 'number' ? Math.max(-1, Math.min(1, payload.velX)) : 0;
+    const velY = typeof payload.velY === 'number' ? Math.max(-1, Math.min(1, payload.velY)) : 0;
+
+    const btState: TeaserWandBTState =
+      preset === 'bonk'
+        ? 'bonk'
+        : preset === 'catch' || preset === 'celebrate'
+          ? 'catch'
+          : preset === 'pounce' || preset === 'skid'
+            ? 'pounce'
+            : preset === 'chase'
+              ? 'chase'
+              : preset === 'stalk' || preset === 'creep'
+                ? 'stalk'
+                : 'watch';
+
+    const visuals: TeaserWandVisualState = {
+      active: true,
+      btState,
+      moodTier:
+        preset === 'bonk' ? 'grumpy' : preset === 'pounce' || preset === 'chase' ? 'heated' : 'calm',
+      aloof: preset === 'idle',
+      stalkMode: preset === 'creep' ? 'creep_ambush' : 'crouch_wiggle',
+      stalkProgress: progress,
+      creepStep: Math.floor(progress * 3),
+      maxCreepSteps: 3,
+      trajectory: 'parabola',
+      pounceProgress: progress,
+      facing,
+      velX,
+      velY,
+      isDrifting: Math.abs(velX) > 0.72,
+      isSkidding: preset === 'skid',
+      gazeX,
+      gazeYUp,
+    };
+
+    if (this.engine3d) {
+      this.engine3d.setSkillPoseOverride(null);
+      this.engine3d.setTeaserWandVisuals(visuals);
+    } else if (this.engine2d) {
+      this.engine2d.setSkillPoseOverride(null);
+      this.engine2d.setTeaserWandVisuals(visuals);
+    }
+    this.bumpSkillPoseWatchdog();
+  }
+
+  public clearSkillPoseOverride(): void {
+    this.clearSkillPoseWatchdog();
+    const inactive: TeaserWandVisualState = {
+      active: false,
+      btState: 'watch',
+      moodTier: 'calm',
+      aloof: false,
+      stalkMode: 'crouch_wiggle',
+      stalkProgress: 0,
+      creepStep: 0,
+      maxCreepSteps: 0,
+      trajectory: 'parabola',
+      pounceProgress: 0,
+      facing: 1,
+      velX: 0,
+      velY: 0,
+      isDrifting: false,
+      isSkidding: false,
+      gazeX: 0,
+      gazeYUp: 0,
+    };
+    if (this.engine3d) {
+      this.engine3d.setSkillPoseOverride(null);
+      this.engine3d.setTeaserWandVisuals(inactive);
+    }
+    if (this.engine2d) {
+      this.engine2d.setSkillPoseOverride(null);
+      this.engine2d.setTeaserWandVisuals(inactive);
+    }
+  }
+
+  public capturePeerHeadDataUrl(
+    pose: 'head' | 'current' | 'tired' | 'exhausted' | 'sleep' | 'happy' = 'head',
+  ): string {
+    if (this.disposed) return '';
+    try {
+      if (pose === 'head') {
+        if (this.engine3d) {
+          const direct = this.engine3d.captureHeadPortraitDataUrl();
+          if (direct) return direct;
+          return this.engine3d.capturePoseDataUrl('current', 480, 480) || '';
+        }
+        if (this.engine2d) {
+          return (
+            this.engine2d.captureCharacterFrameNoDeskDataUrl?.() ||
+            this.engine2d.capturePoseDataUrl('current') ||
+            ''
+          );
+        }
+        return '';
+      }
+      const mappedPose: 'exhausted' | 'sleep' | 'happy' | 'current' =
+        pose === 'tired' || pose === 'exhausted'
+          ? 'exhausted'
+          : pose === 'sleep' || pose === 'happy'
+            ? pose
+            : 'current';
+      if (this.engine3d) {
+        return this.engine3d.capturePoseDataUrl(mappedPose, 640, 480) || '';
+      }
+      if (this.engine2d) {
+        return this.engine2d.capturePoseDataUrl(mappedPose) || '';
+      }
+    } catch {
+      // ignore capture errors
+    }
+    return '';
+  }
+
   public resize(): void {
     this.engine3d?.resize();
     this.engine2d?.resize();
@@ -351,6 +510,7 @@ export class AndroidVisitGuestController {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearSkillPoseWatchdog();
     this.stopCompanionLoop();
     if (this.guestBubbleTimer !== null) {
       window.clearTimeout(this.guestBubbleTimer);
