@@ -19,6 +19,11 @@ import type {
 import { ScoreChunkAssembler, sendCustomPieceInChunks } from './scoreSync';
 import { SkinPartsChunkAssembler, sendCustomPartsInChunks } from './skinPartsSync';
 import {
+  centerSquareFromDirectHeadCapture,
+  cropHeadPortraitFromDataUrl,
+  trimVerticalArmSpriteFromDataUrl,
+} from './headPortrait';
+import {
   GuestCompanionStage,
   computeCatVisualBounds,
   computeHostStackCrownMetrics,
@@ -69,6 +74,7 @@ import {
   resolveFriendDisplayName,
   saveVisitBreed,
   saveVisitDoorPolicy,
+  isCanonicalOwnUid,
   saveVisitGuestProp,
   saveVisitNick,
   saveVisitUid,
@@ -81,6 +87,7 @@ import {
   type VisitConnectionStatus,
   type VisitCoopGameId,
   type VisitDoorPolicy,
+  type VisitFriendExchangeState,
   type VisitGameInvite,
   type VisitGuestActionPayload,
   type VisitGuestDockMode,
@@ -127,6 +134,8 @@ export interface DesktopVisitHostApi {
     applyRemoteTap: (zone: 'head' | 'body' | 'nose' | 'tail') => void;
     triggerTailPokeDemo: () => void;
     triggerBoopDemo: () => void;
+    captureCharacterFrameNoDeskDataUrl?: () => string | null;
+    captureArmPawDataUrl?: (side?: 'left' | 'right') => string | null;
   } | null;
   getKeyboardOrientation?: () => 'cat' | 'viewer';
   isPianoActive: () => boolean;
@@ -307,7 +316,7 @@ interface PianoPickerCatalogItem {
   sourceKind?: 'mcp' | 'local';
 }
 
-type OutgoingInviteKind = 'piano' | 'fishing' | 'cafe';
+type OutgoingInviteKind = 'piano' | 'fishing' | 'cafe' | 'plugin';
 type OutgoingBarKind = 'knock' | OutgoingInviteKind;
 
 interface OutgoingInviteState {
@@ -315,12 +324,14 @@ interface OutgoingInviteState {
   title: string;
   peerNick: string;
   songTitle?: string;
+  pluginId?: string;
   sentAt: number;
 }
 
 interface ActiveOutgoingBarState {
   kind: OutgoingBarKind;
   peerNick: string;
+  title?: string;
   songTitle?: string;
   targetUid?: string;
 }
@@ -458,7 +469,14 @@ function buildPianoPickerCatalog(backendPieces: readonly ImportedPianoPiece[] = 
 function sanitizeShortCode(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim().toUpperCase();
-  if (trimmed === 'KC-CUSTOM' || trimmed.length < 4 || trimmed.length > 24 || trimmed.startsWith('KCAT')) {
+  if (
+    trimmed === 'KC-CUSTOM' ||
+    trimmed === 'KC3D-CUSTOM' ||
+    trimmed === 'KC2D-CUSTOM' ||
+    trimmed.length < 4 ||
+    trimmed.length > 24 ||
+    trimmed.startsWith('KCAT')
+  ) {
     return undefined;
   }
   return /^[A-Z0-9-]+$/.test(trimmed) ? trimmed : undefined;
@@ -558,6 +576,7 @@ function sanitizeIncomingAppearance(raw: unknown): VisitCatAppearance | null {
     santaHat: Boolean(obj.santaHat),
     christmasScarf: Boolean(obj.christmasScarf),
     hasCustomParts3D: Boolean(obj.hasCustomParts3D),
+    ...(obj.hasOpen3D ? { hasOpen3D: true } : {}),
     ...(obj.hasSprite2D ? { hasSprite2D: true } : {}),
     ...(obj.renderMode === '2d' || obj.renderMode === '3d' ? { renderMode: obj.renderMode } : {}),
     ...(crown ? { crown } : {}),
@@ -596,7 +615,16 @@ export class DesktopVisitManager {
   private stackRideResyncTimer: number | null = null;
   private stackRideLastSent: VisitGuestRidePayload = { active: false, dx: 0, dy: 0, roll: 0, tiltZ: 0 };
   private stackRideLastEmitMs = 0;
-  private readonly pendingGuestCaptures = new Map<string, (url: string | null) => void>();
+  private readonly pendingGuestCaptures = new Map<
+    string,
+    (res: {
+      dataUrl: string | null;
+      headDataUrl: string | null;
+      pawDataUrl: string | null;
+      alreadyProcessed?: boolean;
+    }) => void
+  >();
+  private guestSkinReadyTimer: number | null = null;
   private peekSide: 'left' | 'right' = 'right';
   private pendingKnock: VisitIncomingKnock | null = null;
   private outgoingKnock: VisitOutgoingKnock | null = null;
@@ -606,7 +634,14 @@ export class DesktopVisitManager {
   private pendingPianoInvite: VisitPianoInvite | null = null;
   private pendingGameInvite: VisitGameInvite | null = null;
   private pendingPluginInvite: PendingPluginInvite | null = null;
+  private pluginInviteSeq = 0;
+  private peerSkillPoseWatchdog: number | null = null;
   private autoJoinedPlugin: { id: string; at: number } | null = null;
+  private outgoingPluginInvite: { id: string; at: number } | null = null;
+  private cachedSelfPortraitDataUrl: string | null = null;
+  private cachedPeerPortraitDataUrl: string | null = null;
+  private cachedSelfPawDataUrl: string | null = null;
+  private cachedPeerPawDataUrl: string | null = null;
   private pendingFriendReqCard: VisitIncomingFriendRequest | null = null;
   private outgoingInvite: OutgoingInviteState | null = null;
   private room: VisitRoomState | null = null;
@@ -678,7 +713,10 @@ export class DesktopVisitManager {
   private readonly lastSkinPartsUploadAt = new Map<string, number>();
   private lastSentAppearanceKey = '';
   private lastSentPlazaShortCode = '';
+  private lastSkinSentAtMs = 0;
   private appearanceSendTimer: number | null = null;
+  private joinAppearanceResendTimer: number | null = null;
+  private lastEmbeddedGuestAppearanceKey = '';
   private layerResizeObserver: ResizeObserver | null = null;
   private readonly handleWindowResize = (): void => {
     this.onStageResized();
@@ -876,6 +914,9 @@ export class DesktopVisitManager {
       callbacks: {
         onUidAssigned: (uid, reassigned) => {
           this.myUid = saveVisitUid(uid);
+          if (this.host.isTauri && isCanonicalOwnUid(this.myUid)) {
+            void invoke('sync_client_uid', { uid: this.myUid }).catch(() => {});
+          }
           if (reassigned) {
             this.lastNotice = `✨ 已自动分配专属串门 UID：${this.myUid}`;
             this.lastNoticeKind = 'info';
@@ -1099,7 +1140,6 @@ export class DesktopVisitManager {
             this.showGuestBubble('🎉 以后可以直接用 UID 敲门啦！', 3800);
             this.emitGuestWindowFx({ kind: 'hearts', count: 6 });
             this.syncIndependentGuestWindow();
-            this.host.onVisitRoomChanged(this.room, false, this.peerAppearance);
             this.broadcastState();
           }
         },
@@ -1244,6 +1284,10 @@ export class DesktopVisitManager {
         onError: (code, msg) => {
           if (code.startsWith('PLUGIN_') || code === 'DEV_PLUGIN_FRIENDS_ONLY') {
             this.host.onPluginRelayError?.(code, msg);
+            if (this.outgoingInvite?.kind === 'plugin') {
+              this.clearOutgoingInvite(false);
+            }
+            this.outgoingPluginInvite = null;
           }
           this.clearOutgoingKnock();
           if (code === 'MATCH_TOO_FAST') {
@@ -1470,6 +1514,11 @@ export class DesktopVisitManager {
 
   public dispose(): void {
     this.exitVisit(false);
+    this.clearPeerSkillPoseWatchdog();
+    if (this.guestSkinReadyTimer !== null) {
+      window.clearTimeout(this.guestSkinReadyTimer);
+      this.guestSkinReadyTimer = null;
+    }
     this.disposeGuestEngine();
     this.clearPeerCustomPartsState();
     this.scoreAssembler.clear();
@@ -1708,6 +1757,7 @@ export class DesktopVisitManager {
       return {
         kind: this.outgoingInvite.kind,
         peerNick: this.outgoingInvite.peerNick || this.getPeerDisplayName(),
+        title: this.outgoingInvite.title,
         songTitle: this.outgoingInvite.songTitle,
       };
     }
@@ -1741,6 +1791,11 @@ export class DesktopVisitManager {
     if (bar.kind === 'cafe') {
       const label = `☕ 邀请 ${peer} 开咖啡厅中…`;
       return { label, tooltip: `正在邀请 ${peer} 开双猫咖啡厅，点击右侧取消` };
+    }
+    if (bar.kind === 'plugin') {
+      const title = bar.title?.trim() || '联机技能';
+      const label = `🎮 等待 ${peer} 接受《${title}》…`;
+      return { label, tooltip: `正在邀请 ${peer} 一起玩《${title}》，点击右侧取消` };
     }
     const label = `🎣 邀请 ${peer} 钓鱼中…`;
     return { label, tooltip: `正在邀请 ${peer} 玩双猫钓鱼，点击右侧取消` };
@@ -1805,9 +1860,17 @@ export class DesktopVisitManager {
 
   private setOutgoingInvite(invite: OutgoingInviteState): void {
     const prev = this.outgoingInvite;
-    if (prev && prev.kind !== invite.kind && this.room && !this.demoMode) {
+    const replacingPlugin =
+      prev?.kind === 'plugin' &&
+      (invite.kind !== 'plugin' || Boolean(prev.pluginId && prev.pluginId !== invite.pluginId));
+    if (prev && (prev.kind !== invite.kind || replacingPlugin) && this.room && !this.demoMode) {
       if (prev.kind === 'piano') {
         this.client.sendRelay({ t: 'v_piano_invite_cancel' });
+      } else if (prev.kind === 'plugin') {
+        this.client.sendRelay({ t: 'v_plugin_invite_cancel', pluginId: prev.pluginId || '' });
+        if (this.outgoingPluginInvite && (!prev.pluginId || this.outgoingPluginInvite.id === prev.pluginId)) {
+          this.outgoingPluginInvite = null;
+        }
       } else {
         this.client.sendRelay({ t: 'v_game_invite_cancel', game: prev.kind });
       }
@@ -1850,9 +1913,16 @@ export class DesktopVisitManager {
           document.body.classList.contains('visit-outgoing-invite-priority')));
     if (!wasVisible) return;
     this.outgoingInvite = null;
+    if (prev?.kind === 'plugin') {
+      if (!prev.pluginId || this.outgoingPluginInvite?.id === prev.pluginId) {
+        this.outgoingPluginInvite = null;
+      }
+    }
     if (notifyRemote && prev && this.room && !this.demoMode) {
       if (prev.kind === 'piano') {
         this.client.sendRelay({ t: 'v_piano_invite_cancel' });
+      } else if (prev.kind === 'plugin') {
+        this.client.sendRelay({ t: 'v_plugin_invite_cancel', pluginId: prev.pluginId || '' });
       } else {
         this.client.sendRelay({ t: 'v_game_invite_cancel', game: prev.kind });
       }
@@ -2263,23 +2333,59 @@ export class DesktopVisitManager {
     }
   }
 
-  private requestIndependentGuestCapture(): Promise<string | null> {
+  private requestIndependentGuestCaptureFull(
+    purpose: 'polaroid' | 'skill-avatars' = 'skill-avatars',
+  ): Promise<{
+    dataUrl: string | null;
+    headDataUrl: string | null;
+    pawDataUrl: string | null;
+    alreadyProcessed?: boolean;
+  }> {
     if (!this.usesIndependentGuestWindow()) {
-      return Promise.resolve(this.guestEngine3d?.captureFrameDataUrl() ?? null);
+      if (purpose === 'polaroid') {
+        return Promise.resolve({
+          dataUrl: this.guestEngine3d?.captureFrameDataUrl() ?? null,
+          headDataUrl: null,
+          pawDataUrl: null,
+        });
+      }
+      const headRaw = this.guestEngine3d?.captureHeadPortraitDataUrl() ?? null;
+      return Promise.resolve({
+        dataUrl: headRaw ? null : (this.guestEngine3d?.captureFrameDataUrl() ?? null),
+        headDataUrl: headRaw,
+        pawDataUrl: this.guestEngine3d?.captureArmPawDataUrl('right') ?? null,
+      });
     }
     const reqId = `cap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     return new Promise((resolve) => {
       const timer = window.setTimeout(() => {
         if (this.pendingGuestCaptures.delete(reqId)) {
-          resolve(null);
+          resolve({ dataUrl: null, headDataUrl: null, pawDataUrl: null });
         }
-      }, 900);
-      this.pendingGuestCaptures.set(reqId, (url) => {
+      }, purpose === 'skill-avatars' ? 2200 : 1400);
+      this.pendingGuestCaptures.set(reqId, (res) => {
         window.clearTimeout(timer);
-        resolve(url);
+        resolve(res);
       });
-      this.emitGuestWindowFx({ kind: 'capture-request', reqId });
+      this.emitGuestWindowFx({ kind: 'capture-request', reqId, purpose });
     });
+  }
+
+  private async requestIndependentGuestCapture(): Promise<string | null> {
+    const res = await this.requestIndependentGuestCaptureFull('polaroid');
+    return res.dataUrl;
+  }
+
+  private notifyGuestSkinReadyForAvatars(): void {
+    if (!this.room || this.demoMode) return;
+    if (this.guestSkinReadyTimer !== null) window.clearTimeout(this.guestSkinReadyTimer);
+    this.guestSkinReadyTimer = window.setTimeout(() => {
+      this.guestSkinReadyTimer = null;
+      if (!this.room || this.demoMode) return;
+      this.cachedPeerPortraitDataUrl = null;
+      this.cachedPeerPawDataUrl = null;
+      this.host.onVisitRoomChanged(this.room, this.demoMode, this.peerAppearance);
+    }, 180);
   }
 
   private bindGuestWindowBridge(): void {
@@ -2416,10 +2522,18 @@ export class DesktopVisitManager {
           const resolver = this.pendingGuestCaptures.get(act.reqId);
           if (resolver) {
             this.pendingGuestCaptures.delete(act.reqId);
-            resolver(act.dataUrl ?? null);
+            resolver({
+              dataUrl: act.dataUrl ?? null,
+              headDataUrl: act.headDataUrl ?? null,
+              pawDataUrl: act.pawDataUrl ?? null,
+              alreadyProcessed: Boolean(act.alreadyProcessed),
+            });
           }
           break;
         }
+        case 'guest-skin-ready':
+          this.notifyGuestSkinReadyForAvatars();
+          break;
         case 'request-skin-parts':
           this.requestPeerSkinParts(act.skinId, act.shortCode);
           break;
@@ -2641,8 +2755,16 @@ export class DesktopVisitManager {
     this.sendHostAppearanceIfInRoom();
   }
 
+  private clearJoinAppearanceResendTimer(): void {
+    if (this.joinAppearanceResendTimer !== null) {
+      window.clearTimeout(this.joinAppearanceResendTimer);
+      this.joinAppearanceResendTimer = null;
+    }
+  }
+
   private sendHostAppearanceIfInRoom(force = false): void {
     if (!this.room || this.demoMode) return;
+    this.clearJoinAppearanceResendTimer();
     if (this.appearanceSendTimer !== null) {
       window.clearTimeout(this.appearanceSendTimer);
       this.appearanceSendTimer = null;
@@ -2655,6 +2777,7 @@ export class DesktopVisitManager {
         if (!force && key === this.lastSentAppearanceKey) return;
         this.lastSentAppearanceKey = key;
         this.lastSentPlazaShortCode = appearance.plazaShortCode ?? '';
+        this.lastSkinSentAtMs = Date.now();
         this.client.sendRelay({ t: 'v_skin', appearance });
       } catch {
         // ignore serialization errors
@@ -2663,9 +2786,10 @@ export class DesktopVisitManager {
     if (force) {
       doSend();
     } else {
-      // Smart two-tier debounce:
-      // - Normal cats/colors/accessories stay instant (150ms)
-      // - Switching Plaza shortCode (e.g. heavy GLB models like Eva / Shuangling) uses 1000ms debounce so rapid wardrobe browsing never hammers peer GPU/RAM!
+      // Smart two-tier debounce + relay token-bucket pacing:
+      // - Normal cats/colors/accessories stay snappy (150ms)
+      // - Switching Plaza shortCode (e.g. heavy GLB models) uses 1000ms debounce so rapid wardrobe browsing never hammers peer GPU/RAM
+      // - Always pace against visit-relay's 1.5s `skin_tokens` refill so rapid mid-session switches are NEVER silently dropped!
       let nextShortCode = '';
       try {
         nextShortCode = this.host.getHostAppearance().plazaShortCode ?? '';
@@ -2673,7 +2797,10 @@ export class DesktopVisitManager {
         nextShortCode = '';
       }
       const plazaChanged = Boolean(nextShortCode && nextShortCode !== this.lastSentPlazaShortCode);
-      const delayMs = plazaChanged ? 1000 : 150;
+      const baseDelayMs = plazaChanged ? 1000 : 150;
+      const sinceLastSendMs = Date.now() - this.lastSkinSentAtMs;
+      const tokenCooldownMs = this.lastSkinSentAtMs > 0 ? Math.max(0, 1650 - sinceLastSendMs) : 0;
+      const delayMs = Math.max(baseDelayMs, tokenCooldownMs);
       this.appearanceSendTimer = window.setTimeout(() => {
         this.appearanceSendTimer = null;
         doSend();
@@ -2813,41 +2940,289 @@ export class DesktopVisitManager {
     }
   }
 
+  public async captureSkillVisitAvatars(): Promise<{
+    selfAvatar: string | null;
+    peerAvatar: string | null;
+    selfPaw: string | null;
+    peerPaw: string | null;
+  }> {
+    const captureHost2dCanvas = (): string | null => {
+      const c2d = document.getElementById('pet-canvas') as HTMLCanvasElement | null;
+      if (!c2d || c2d.width < 2 || c2d.height < 2) return null;
+      try {
+        return c2d.toDataURL('image/png');
+      } catch {
+        return null;
+      }
+    };
+    const hostEng3d = this.host.getHostEngine3D();
+    const hostEng2d = !hostEng3d ? (this.host.getHostEngine2D?.() ?? null) : null;
+    const hostHeadRaw = hostEng3d?.captureHeadPortraitDataUrl() ?? null;
+    const hostPawRaw =
+      hostEng3d?.captureArmPawDataUrl('right') ??
+      hostEng2d?.captureArmPawDataUrl?.('right') ??
+      null;
+    let guestRaw: string | null = null;
+    let guestHeadRaw: string | null = null;
+    let guestPawRaw: string | null = null;
+    let guestAlreadyProcessed = false;
+    if (this.room && !this.demoMode) {
+      try {
+        if (this.host.isPianoActive()) {
+          guestRaw = this.host.capturePianoDuetGuestFrame();
+        } else {
+          const gCap = await this.requestIndependentGuestCaptureFull('skill-avatars');
+          guestRaw = gCap.dataUrl;
+          guestHeadRaw = gCap.headDataUrl;
+          guestPawRaw = gCap.pawDataUrl;
+          guestAlreadyProcessed = Boolean(gCap.alreadyProcessed);
+        }
+      } catch {
+        guestRaw = null;
+        guestHeadRaw = null;
+        guestPawRaw = null;
+        guestAlreadyProcessed = false;
+      }
+    }
+    const resolveHostAvatar = async (): Promise<string | null> => {
+      if (hostHeadRaw) {
+        const direct = await centerSquareFromDirectHeadCapture(hostHeadRaw, 144).catch(() => null);
+        if (direct) return direct;
+      }
+      const freshHostEng3d = this.host.getHostEngine3D();
+      const freshHostEng2d = !freshHostEng3d ? (this.host.getHostEngine2D?.() ?? null) : null;
+      const hostRaw =
+        freshHostEng3d?.captureFrameDataUrl() ??
+        freshHostEng2d?.captureCharacterFrameNoDeskDataUrl?.() ??
+        captureHost2dCanvas();
+      return cropHeadPortraitFromDataUrl(hostRaw, 144).catch(() => null);
+    };
+    const resolveGuestAvatar = async (): Promise<string | null> => {
+      if (guestAlreadyProcessed && guestHeadRaw) return guestHeadRaw;
+      if (guestHeadRaw) {
+        const direct = await centerSquareFromDirectHeadCapture(guestHeadRaw, 144).catch(() => null);
+        if (direct) return direct;
+      }
+      if (guestRaw) {
+        return cropHeadPortraitFromDataUrl(guestRaw, 144).catch(() => null);
+      }
+      return null;
+    };
+    const resolveGuestPaw = async (): Promise<string | null> => {
+      if (!guestPawRaw) return null;
+      if (guestAlreadyProcessed) return guestPawRaw;
+      return trimVerticalArmSpriteFromDataUrl(guestPawRaw, 280).catch(() => null);
+    };
+    const [selfAvatar, peerAvatar, selfPaw, peerPaw] = await Promise.all([
+      resolveHostAvatar(),
+      resolveGuestAvatar(),
+      hostPawRaw ? trimVerticalArmSpriteFromDataUrl(hostPawRaw, 280).catch(() => null) : Promise.resolve(null),
+      resolveGuestPaw(),
+    ]);
+    if (selfAvatar) this.cachedSelfPortraitDataUrl = selfAvatar;
+    if (peerAvatar) this.cachedPeerPortraitDataUrl = peerAvatar;
+    this.cachedSelfPawDataUrl = selfPaw;
+    if (this.room && !this.demoMode) {
+      if (peerPaw !== null || guestRaw !== null || guestHeadRaw !== null) {
+        this.cachedPeerPawDataUrl = peerPaw;
+      }
+    } else {
+      this.cachedPeerPawDataUrl = null;
+    }
+    return {
+      selfAvatar: selfAvatar ?? this.cachedSelfPortraitDataUrl,
+      peerAvatar: this.room && !this.demoMode ? (peerAvatar ?? this.cachedPeerPortraitDataUrl) : null,
+      selfPaw: this.cachedSelfPawDataUrl,
+      peerPaw: this.room && !this.demoMode ? this.cachedPeerPawDataUrl : null,
+    };
+  }
+
   public getSkillVisitRoom(forSkillId?: string): {
     roomId: string;
     role: 'host' | 'guest';
-    peer: { uid: string; nick: string; breed: string };
+    self: { uid: string; nick: string; breed: string; avatarDataUrl?: string; pawDataUrl?: string };
+    peer: { uid: string; nick: string; breed: string; avatarDataUrl?: string; pawDataUrl?: string };
     freeChatUnlocked: boolean;
     anonymous: boolean;
+    friendState: VisitFriendExchangeState;
     autoJoined?: boolean;
+    inviting?: boolean;
   } | null {
     if (!this.room || this.demoMode) return null;
-    let autoJoined = false;
-    if (
-      forSkillId &&
-      this.autoJoinedPlugin &&
-      this.autoJoinedPlugin.id === forSkillId &&
-      Date.now() - this.autoJoinedPlugin.at < 15_000
-    ) {
-      autoJoined = true;
+    const now = Date.now();
+    if (this.autoJoinedPlugin && now - this.autoJoinedPlugin.at >= 12_000) {
       this.autoJoinedPlugin = null;
     }
+    if (this.outgoingPluginInvite && now - this.outgoingPluginInvite.at >= 30_000) {
+      this.outgoingPluginInvite = null;
+    }
+    const autoJoined = Boolean(
+      forSkillId && this.autoJoinedPlugin && this.autoJoinedPlugin.id === forSkillId,
+    );
+    const inviting = Boolean(
+      !autoJoined &&
+        forSkillId &&
+        this.outgoingPluginInvite &&
+        this.outgoingPluginInvite.id === forSkillId,
+    );
     return {
       roomId: this.room.roomId,
       role: this.room.role,
+      self: {
+        uid: this.myUid,
+        nick: this.myNick,
+        breed: this.myBreed,
+        ...(this.cachedSelfPortraitDataUrl ? { avatarDataUrl: this.cachedSelfPortraitDataUrl } : {}),
+        ...(this.cachedSelfPawDataUrl ? { pawDataUrl: this.cachedSelfPawDataUrl } : {}),
+      },
       peer: {
         uid: this.room.peer.uid,
         nick: this.getPeerDisplayName(),
         breed: this.room.peer.breed,
+        ...(this.cachedPeerPortraitDataUrl ? { avatarDataUrl: this.cachedPeerPortraitDataUrl } : {}),
+        ...(this.cachedPeerPawDataUrl ? { pawDataUrl: this.cachedPeerPawDataUrl } : {}),
       },
       freeChatUnlocked: Boolean(this.room.freeChatUnlocked),
       anonymous: Boolean(this.room.anonymous),
+      friendState: this.room.friendState ?? (this.room.anonymous ? 'none' : 'friends'),
       ...(autoJoined ? { autoJoined: true } : {}),
+      ...(inviting ? { inviting: true } : {}),
     };
+  }
+
+  private clearPeerSkillPoseWatchdog(): void {
+    if (this.peerSkillPoseWatchdog !== null) {
+      window.clearTimeout(this.peerSkillPoseWatchdog);
+      this.peerSkillPoseWatchdog = null;
+    }
+  }
+
+  private bumpPeerSkillPoseWatchdog(): void {
+    this.clearPeerSkillPoseWatchdog();
+    this.peerSkillPoseWatchdog = window.setTimeout(() => {
+      this.peerSkillPoseWatchdog = null;
+      this.clearPeerSkillPose();
+    }, 560);
+  }
+
+  public applyPeerSkillPose(channels: Record<string, number | boolean> | null): void {
+    if (!channels) {
+      this.clearPeerSkillPose();
+      return;
+    }
+    if (!this.room || this.demoMode) return;
+    if (this.usesIndependentGuestWindow()) {
+      this.emitGuestWindowFx({ kind: 'skill-pose', channels });
+    } else if (this.guestEngine3d) {
+      this.guestEngine3d.setSkillPoseOverride({ weight: 1, ...channels } as Record<string, unknown>);
+      this.bumpPeerSkillPoseWatchdog();
+    }
+  }
+
+  public playPeerSkillMotion(payload: Record<string, unknown>): void {
+    if (!this.room || this.demoMode) return;
+    const preset = typeof payload.preset === 'string' ? payload.preset : 'watch';
+    const facing = typeof payload.facing === 'number' ? payload.facing : 1;
+    const gazeX = typeof payload.gazeX === 'number' ? payload.gazeX : 0;
+    const gazeYUp = typeof payload.gazeYUp === 'number' ? payload.gazeYUp : 0;
+    const progress = typeof payload.progress === 'number' ? payload.progress : 0.5;
+    const velX = typeof payload.velX === 'number' ? payload.velX : 0;
+    const velY = typeof payload.velY === 'number' ? payload.velY : 0;
+    if (this.usesIndependentGuestWindow()) {
+      this.emitGuestWindowFx({
+        kind: 'skill-motion',
+        preset,
+        facing,
+        gazeX,
+        gazeYUp,
+        progress,
+        velX,
+        velY,
+      });
+    } else if (this.guestEngine3d) {
+      this.guestEngine3d.setSkillPoseOverride(null);
+      this.guestEngine3d.setTeaserWandVisuals({
+        active: true,
+        btState: preset === 'bonk' ? 'bonk' : preset === 'catch' || preset === 'celebrate' ? 'catch' : preset === 'pounce' || preset === 'skid' ? 'pounce' : preset === 'chase' ? 'chase' : preset === 'stalk' || preset === 'creep' ? 'stalk' : 'watch',
+        moodTier: preset === 'bonk' ? 'grumpy' : preset === 'pounce' || preset === 'chase' ? 'heated' : 'calm',
+        aloof: preset === 'idle',
+        stalkMode: preset === 'creep' ? 'creep_ambush' : 'crouch_wiggle',
+        stalkProgress: progress,
+        creepStep: Math.floor(progress * 3),
+        maxCreepSteps: 3,
+        trajectory: 'parabola',
+        pounceProgress: progress,
+        facing: facing < 0 ? -1 : 1,
+        velX,
+        velY,
+        isDrifting: Math.abs(velX) > 0.72,
+        isSkidding: preset === 'skid',
+        gazeX,
+        gazeYUp,
+      });
+      this.bumpPeerSkillPoseWatchdog();
+    }
+  }
+
+  public clearPeerSkillPose(): void {
+    this.clearPeerSkillPoseWatchdog();
+    if (this.usesIndependentGuestWindow()) {
+      this.emitGuestWindowFx({ kind: 'skill-pose', channels: null });
+    } else if (this.guestEngine3d) {
+      this.guestEngine3d.setSkillPoseOverride(null);
+      this.guestEngine3d.setTeaserWandVisuals({
+        active: false,
+        btState: 'watch',
+        moodTier: 'calm',
+        aloof: false,
+        stalkMode: 'crouch_wiggle',
+        stalkProgress: 0,
+        creepStep: 0,
+        maxCreepSteps: 0,
+        trajectory: 'parabola',
+        pounceProgress: 0,
+        facing: 1,
+        velX: 0,
+        velY: 0,
+        isDrifting: false,
+        isSkidding: false,
+        gazeX: 0,
+        gazeYUp: 0,
+      });
+    }
+  }
+
+  public handleSkillSocialAction(payload: Record<string, unknown>): void {
+    if (!this.room || this.demoMode) return;
+    const action = typeof payload.action === 'string' ? payload.action : '';
+    if (action === 'send-preset-bubble' && typeof payload.presetId === 'string') {
+      this.sendPresetBubble(payload.presetId);
+    } else if (action === 'send-bubble' && typeof payload.text === 'string' && this.room.freeChatUnlocked) {
+      this.sendBubble(payload.text);
+    } else if (action === 'request-friend') {
+      this.sendFriendRequest();
+    } else if (action === 'accept-friend') {
+      this.replyFriendRequest(true);
+    } else if (action === 'decline-friend') {
+      this.replyFriendRequest(false);
+    }
   }
 
   public sendPluginRelay(packet: Record<string, unknown>): boolean {
     if (!this.room || this.demoMode) return false;
+    const t = typeof packet.t === 'string' ? packet.t : '';
+    const pid = typeof packet.pluginId === 'string' ? packet.pluginId : '';
+    if (t === 'v_plugin_invite' && pid) {
+      this.outgoingPluginInvite = { id: pid, at: Date.now() };
+    } else if (t === 'v_plugin_invite_cancel' || t === 'v_plugin_exit') {
+      if (!pid || this.outgoingPluginInvite?.id === pid) this.outgoingPluginInvite = null;
+      if (this.outgoingInvite?.kind === 'plugin' && (!pid || this.outgoingInvite.pluginId === pid)) {
+        this.clearOutgoingInvite(false);
+      }
+      if (t === 'v_plugin_exit' && (!pid || this.autoJoinedPlugin?.id === pid)) {
+        this.autoJoinedPlugin = null;
+      }
+    }
     this.client.sendRelay(packet);
     return true;
   }
@@ -5406,6 +5781,9 @@ export class DesktopVisitManager {
         this.guestEngine3d.showKeyBubbles = false;
         this.guestEngine3d.setTailKeyConfig('off', []);
         this.guestEngine3d.setKnittingSuppressed(true);
+        this.guestEngine3d.setOnCustomCharacterLoaded(() => {
+          this.notifyGuestSkinReadyForAvatars();
+        });
         this.guestAppearanceCtrl = new VisitAppearance3DController(this.guestEngine3d);
       } catch (err) {
         console.warn('[desktopVisit] WebGL guest engine init failed:', err);
@@ -5441,6 +5819,7 @@ export class DesktopVisitManager {
     this.guestEngine3d.stop();
     // Release heavy peer Plaza GLB/sprite textures immediately while keeping the base WebGL context warm
     if (this.guestAppearanceCtrl) {
+      this.lastEmbeddedGuestAppearanceKey = '';
       this.guestAppearanceCtrl.apply(null, {
         fallbackSkin: this.resolveSkinByBreed('black'),
         fallbackNick: '',
@@ -5464,13 +5843,23 @@ export class DesktopVisitManager {
     }
     const resolvedBreed = breed ?? this.room?.peer.breed ?? this.pendingKnock?.fromBreed ?? 'orange-tabby';
     const resolvedNick = nick ?? this.room?.peer.nick ?? this.pendingKnock?.fromNick ?? '好友猫';
+    const matchedParts = this.getMatchedPeerCustomParts3D();
+    const partsSig = matchedParts
+      ? `${Object.keys(matchedParts).sort().join(',')}:${Object.values(matchedParts).reduce(
+          (acc, p) => acc + (p?.croppedDataUrl?.length || 0) + (p?.keepDynamicFace ? 1 : 0),
+          0,
+        )}`
+      : 'none';
+    const key = `${resolvedBreed}|${resolvedNick}|${this.focusActive ? 1 : 0}|${partsSig}|${JSON.stringify(this.peerAppearance ?? null)}`;
+    if (key === this.lastEmbeddedGuestAppearanceKey) return;
+    this.lastEmbeddedGuestAppearanceKey = key;
     this.guestAppearanceCtrl.apply(this.peerAppearance, {
       fallbackSkin: this.resolveSkinByBreed(resolvedBreed),
       fallbackNick: resolvedNick,
       fallbackCollar: resolvedBreed === 'orange-tabby' ? 'pink' : 'blue',
       fallbackTagMaterial: 'gold',
       forceHeadset: this.focusActive,
-      overrideCustomParts3D: this.getMatchedPeerCustomParts3D(),
+      overrideCustomParts3D: matchedParts,
       onPlazaPartsMissing: ({ skinId, shortCode }) => {
         this.requestPeerSkinParts(skinId, shortCode);
       },
@@ -5478,6 +5867,7 @@ export class DesktopVisitManager {
   }
 
   private disposeGuestEngine(): void {
+    this.lastEmbeddedGuestAppearanceKey = '';
     this.cancelGuestEngineIdleReclaim();
     this.cancelPendingGuestPeekBuild();
     this.clearCoopRemoteExitFailsafeTimer();
@@ -5950,8 +6340,10 @@ export class DesktopVisitManager {
 
   private async showIncomingPluginInvite(raw: Record<string, unknown>): Promise<void> {
     if (!this.room) return;
+    const roomId = this.room.roomId;
     const pluginId = typeof raw.pluginId === 'string' ? raw.pluginId.trim() : '';
     if (!pluginId) return;
+    const seq = ++this.pluginInviteSeq;
     const skillCode = typeof raw.skillCode === 'string' ? raw.skillCode.trim().toUpperCase() : '';
     const skillName =
       typeof raw.skillName === 'string' && raw.skillName.trim()
@@ -5967,6 +6359,7 @@ export class DesktopVisitManager {
         installed = false;
       }
     }
+    if (!this.room || this.room.roomId !== roomId || seq !== this.pluginInviteSeq) return;
     const isDev = pluginId.startsWith('dev:');
     const canOneClickInstall = !installed && !isDev && /^KCS-[A-Z0-9-]{3,24}$/.test(skillCode);
 
@@ -6021,7 +6414,20 @@ export class DesktopVisitManager {
         return;
       }
       if (!/^KCS-[A-Z0-9-]{3,24}$/.test(invite.skillCode)) {
-        this.showHostBubble(`⚠️ 未找到《${invite.skillName}》的官方技能码，无法自动安装`, 3800);
+        if (this.host.isTauri) {
+          void invoke('skills_open_plaza_url', { cat: 'coop' }).catch(() => {});
+          this.showHostBubble(`🌐 已为你打开技能广场，可前往获取《${invite.skillName}》`, 3800);
+        } else {
+          this.showHostBubble(`⚠️ 未找到《${invite.skillName}》的官方技能码，无法自动安装`, 3800);
+        }
+        this.scheduleHitRectSync();
+        return;
+      }
+      if (!this.host.isTauri) {
+        this.showHostBubble(
+          `💻 网页预览端暂不支持下载技能包，请在 KuroCat 桌面端点击「一键安装并加入」(${invite.skillCode})`,
+          4800,
+        );
         this.scheduleHitRectSync();
         return;
       }
@@ -6040,6 +6446,12 @@ export class DesktopVisitManager {
       }
     }
 
+    this.clearOutgoingInvite(
+      Boolean(
+        this.outgoingInvite &&
+          !(this.outgoingInvite.kind === 'plugin' && this.outgoingInvite.pluginId === targetId),
+      ),
+    );
     if (this.host.isTauri) {
       this.autoJoinedPlugin = { id: targetId, at: Date.now() };
       try {
@@ -6066,27 +6478,38 @@ export class DesktopVisitManager {
     version: string;
   }): Promise<void> {
     if (!info.pluginId) return;
-    if (this.host.isTauri) {
-      try {
-        await invoke('skills_open_window', { id: info.pluginId });
-      } catch (err) {
-        this.showHostBubble(`⚠️ 打开《${info.skillName}》失败：${String(err || '')}`, 3600);
-        return;
-      }
-    }
+    const cleanTitle = info.skillName.slice(0, 48);
     if (this.room && !this.demoMode) {
+      const peerName = this.getPeerDisplayName();
+      this.setOutgoingInvite({
+        kind: 'plugin',
+        pluginId: info.pluginId,
+        title: cleanTitle,
+        peerNick: peerName,
+        sentAt: Date.now(),
+      });
+      this.outgoingPluginInvite = { id: info.pluginId, at: Date.now() };
+      this.autoJoinedPlugin = null;
       this.client.sendRelay({
         t: 'v_plugin_invite',
         pluginId: info.pluginId,
         skillCode: info.skillCode || '',
-        skillName: info.skillName.slice(0, 48),
+        skillName: cleanTitle,
         version: info.version || '1.0.0',
         meta: {},
       });
-      this.showHostBubble(
-        `🎮 已向 ${this.getPeerDisplayName()} 发出《${info.skillName}》联机邀请…`,
-        3200,
-      );
+      this.lastNotice = `🎮 已向 ${peerName} 发出《${cleanTitle}》联机邀请，等待对方点击接受…`;
+      this.lastNoticeKind = 'waiting';
+      this.broadcastState();
+      return;
+    }
+    if (this.host.isTauri) {
+      this.clearOutgoingInvite(false);
+      try {
+        await invoke('skills_open_window', { id: info.pluginId });
+      } catch (err) {
+        this.showHostBubble(`⚠️ 打开《${info.skillName}》失败：${String(err || '')}`, 3600);
+      }
     }
   }
 
@@ -6179,6 +6602,10 @@ export class DesktopVisitManager {
     this.pendingPianoInvite = null;
     this.pendingGameInvite = null;
     this.pendingPluginInvite = null;
+    this.autoJoinedPlugin = null;
+    this.outgoingPluginInvite = null;
+    this.cachedPeerPortraitDataUrl = null;
+    this.cachedPeerPawDataUrl = null;
     this.peerAppearance = keptAppearance;
     this.skinPartsAssembler.clear();
     this.lastSkinPartsReqSentAt.clear();
@@ -6246,12 +6673,25 @@ export class DesktopVisitManager {
         this.requestPeerSkinParts(this.peerAppearance.skin?.id || 'custom');
       }
       this.client.sendRelay({ t: 'v_prop', prop: this.myGuestProp });
+      const joinedRoomId = room.roomId;
+      const initialKey = this.lastSentAppearanceKey;
       window.setTimeout(() => {
-        this.sendHostAppearanceIfInRoom(true);
-        if (this.room && !this.demoMode) {
+        if (this.room?.roomId === joinedRoomId && !this.demoMode) {
           this.client.sendRelay({ t: 'v_prop', prop: this.myGuestProp });
         }
       }, 600);
+      // Wait past visit-relay's 1.5s skin_tokens refill before backup appearance resend (and skip if user already switched skins!)
+      this.joinAppearanceResendTimer = window.setTimeout(() => {
+        this.joinAppearanceResendTimer = null;
+        if (
+          this.room?.roomId === joinedRoomId &&
+          !this.demoMode &&
+          this.lastSentAppearanceKey === initialKey &&
+          this.appearanceSendTimer === null
+        ) {
+          this.sendHostAppearanceIfInRoom(true);
+        }
+      }, 1800);
     }
 
     this.showGuestBubble(`嗨 ${this.myNick}！我来串门啦 🐾`, 3200);
@@ -6310,12 +6750,21 @@ export class DesktopVisitManager {
       'visit-bubble-priority',
       'visit-outgoing-invite-priority',
     );
+    this.clearJoinAppearanceResendTimer();
     if (this.appearanceSendTimer !== null) {
       window.clearTimeout(this.appearanceSendTimer);
       this.appearanceSendTimer = null;
     }
     this.lastSentAppearanceKey = '';
     this.lastSentPlazaShortCode = '';
+    this.lastSkinSentAtMs = 0;
+    this.lastEmbeddedGuestAppearanceKey = '';
+    if (this.guestSkinReadyTimer !== null) {
+      window.clearTimeout(this.guestSkinReadyTimer);
+      this.guestSkinReadyTimer = null;
+    }
+    this.clearPeerSkillPose();
+    this.pluginInviteSeq++;
     clearVisitPlazaSkinCache();
     this.hidePeerCursorOnHost();
     this.sendCursorLeaveGuest();
@@ -6341,6 +6790,10 @@ export class DesktopVisitManager {
     this.pendingPianoInvite = null;
     this.pendingGameInvite = null;
     this.pendingPluginInvite = null;
+    this.autoJoinedPlugin = null;
+    this.outgoingPluginInvite = null;
+    this.cachedPeerPortraitDataUrl = null;
+    this.cachedPeerPawDataUrl = null;
     this.lastInvitedCustomPiece = null;
     this.peerAppearance = null;
     this.clearPeerCustomPartsState();
@@ -6493,7 +6946,7 @@ export class DesktopVisitManager {
         const pid = autoVibe.slice('plugin:'.length);
         window.setTimeout(() => {
           if (this.room?.roomId !== roomId) return;
-          void this.autoLaunchOrInvitePluginById(pid, room.role === 'host', true);
+          void this.autoLaunchOrInvitePluginById(pid, false, true);
         }, 450);
         return;
       }
@@ -7521,7 +7974,46 @@ export class DesktopVisitManager {
       this.host.onRemotePluginMessage?.(msg);
       if (t === 'v_plugin_invite') {
         void this.showIncomingPluginInvite(msg);
+      } else if (t === 'v_plugin_invite_reply') {
+        const pid = typeof msg.pluginId === 'string' ? msg.pluginId.trim() : '';
+        const accept = Boolean(msg.accept);
+        const matchingOutgoing =
+          this.outgoingInvite?.kind === 'plugin' && (!pid || this.outgoingInvite.pluginId === pid)
+            ? this.outgoingInvite
+            : null;
+        const title = matchingOutgoing?.title?.trim() || pid || '联机技能';
+        if (!pid || this.outgoingPluginInvite?.id === pid) {
+          this.outgoingPluginInvite = null;
+        }
+        if (matchingOutgoing) {
+          this.clearOutgoingInvite(false);
+        }
+        const displayPeer = this.getPeerDisplayName();
+        if (accept) {
+          if (pid && this.host.isTauri) {
+            this.autoJoinedPlugin = { id: pid, at: Date.now() };
+            const acceptMsg = `🎉 ${displayPeer} 接受了《${title}》，正在打开联机窗口…`;
+            this.lastNotice = acceptMsg;
+            this.lastNoticeKind = 'ok';
+            this.showHostBubble(acceptMsg, 2600);
+            this.broadcastState();
+            void invoke('skills_open_window', { id: pid }).catch((err) => {
+              if (this.autoJoinedPlugin?.id === pid) {
+                this.autoJoinedPlugin = null;
+              }
+              this.showHostBubble(`⚠️ 打开《${title}》失败：${String(err || '')}`, 3600);
+            });
+          }
+        } else {
+          const declineMsg = `😅 ${displayPeer} 暂时婉拒了《${title}》邀请`;
+          this.lastNotice = declineMsg;
+          this.lastNoticeKind = 'warn';
+          catAudio.playAgentNotice('waiting');
+          this.showHostBubble(declineMsg, 4200);
+          this.broadcastState();
+        }
       } else if (t === 'v_plugin_invite_cancel') {
+        this.pluginInviteSeq++;
         const pid = typeof msg.pluginId === 'string' ? msg.pluginId : '';
         if (this.pendingPluginInvite && (!pid || this.pendingPluginInvite.pluginId === pid)) {
           const name = this.pendingPluginInvite.skillName;

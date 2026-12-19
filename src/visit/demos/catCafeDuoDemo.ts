@@ -14,11 +14,12 @@ import {
   type CafeDrinkId,
   type CafeDrinkSpec,
 } from '../../catCafeTypes';
-import { KuroCatEngine3D, type DuoChoreoPose } from '../../catEngine3d';
+import { KuroCatEngine3D, type CustomCharacter3DInput, type DuoChoreoPose } from '../../catEngine3d';
 import { TaperTube3D, clamp, mix, smoothstep } from '../../keyboard3d';
 import { drawRoundRect } from '../../roundRectCompat';
 import {
   DEMO_BREED_OPTIONS,
+  buildCoopAppearanceApplyKey,
   resolveDemoCatSkin,
   type CoopDemoModule,
   type CoopDemoMountContext,
@@ -508,7 +509,6 @@ function createCrispSignMaterial(map: THREE.Texture, lodBias = -0.5): THREE.Shad
       varying vec2 vUv;
       void main() {
         gl_FragColor = texture2D(uMap, vUv, uLodBias);
-        #include <colorspace_fragment>
       }
     `,
   });
@@ -709,13 +709,15 @@ function paintDuoBarSignCanvas(
   ctx.restore();
 }
 
-/** Razor-sharp HiDPI front nameplate with direct vector-rasterized mipmaps (exact 6:1 aspect matching PlaneGeometry 2.16 x 0.36). */
+/** Razor-sharp HiDPI front nameplate with POT (2048x256) vector-rasterized mipmaps (WebGL 1 & WebGL 2 safe; design space 1536x256 matches PlaneGeometry 2.16 x 0.36). */
 function makeDuoBarSignTex(maxAnisotropy = 8): THREE.CanvasTexture {
-  const baseW = 1536;
+  const designW = 1536;
+  const designH = 256;
+  const baseW = 2048;
   const baseH = 256;
-  const layout = measureDuoBarSignLayout(baseW, baseH);
+  const layout = measureDuoBarSignLayout(designW, designH);
 
-  // Build full WebGL2 mipmap chain (1536x256 -> 768x128 -> 384x64 -> 192x32 -> ... -> 1x1).
+  // Build full WebGL1/WebGL2 power-of-two mipmap chain (2048x256 -> 1024x128 -> 512x64 -> 256x32 -> ... -> 1x1).
   // Top 4 levels (h >= 32) are rasterized natively from vectors at locked UV centers so desktop widgets
   // never suffer 2x2 GPU box-filter text blur or inter-mip ghosting.
   const mipmaps: HTMLCanvasElement[] = [];
@@ -727,7 +729,10 @@ function makeDuoBarSignTex(maxAnisotropy = 8): THREE.CanvasTexture {
     mc.height = mh;
     const mctx = mc.getContext('2d')!;
     if (mh >= 32) {
-      paintDuoBarSignCanvas(mctx, mw, mh, layout);
+      mctx.save();
+      mctx.scale(mw / designW, mh / designH);
+      paintDuoBarSignCanvas(mctx, designW, designH, layout);
+      mctx.restore();
     } else {
       mctx.imageSmoothingEnabled = true;
       mctx.imageSmoothingQuality = 'high';
@@ -742,7 +747,7 @@ function makeDuoBarSignTex(maxAnisotropy = 8): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(mipmaps[0]);
   tex.mipmaps = mipmaps;
   tex.generateMipmaps = false;
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.anisotropy = Math.max(1, Math.min(16, maxAnisotropy));
@@ -4976,6 +4981,10 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
   let desktopAppB: VisitCatAppearance | null = null;
   let desktopPartsA: CustomCatParts2D | null = null;
   let desktopPartsB: CustomCatParts2D | null = null;
+  let desktopPlazaCharA: CustomCharacter3DInput | null = null;
+  let desktopPlazaCharB: CustomCharacter3DInput | null = null;
+  let lastAppliedAppearanceKeyA = '';
+  let lastAppliedAppearanceKeyB = '';
   let desktopNameA = '';
   let desktopNameB = '';
   let stationsSwapped = false;
@@ -6937,22 +6946,39 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
   }
 
   function applyCatAppearanceToCafeEngine(
+    station: 'a' | 'b',
     cat: KuroCatEngine3D | null,
     ctrl: VisitAppearance3DController | null,
     beret: { group: THREE.Group; dispose(): void } | null,
     app: VisitCatAppearance | null | undefined,
     overrideCustomParts3D: CustomCatParts2D | null,
+    overridePlazaCharacter: CustomCharacter3DInput | null,
     fallbackBreed: string,
     fallbackName: string,
     fallbackCollar: 'green' | 'red',
     fallbackTagMaterial: 'gold' | 'silver' | 'rose',
   ): void {
+    if (!cat) return;
+    const nextKey = buildCoopAppearanceApplyKey(
+      app,
+      overrideCustomParts3D,
+      overridePlazaCharacter,
+      fallbackBreed,
+      fallbackName,
+    );
+    if (station === 'a') {
+      if (nextKey === lastAppliedAppearanceKeyA) return;
+      lastAppliedAppearanceKeyA = nextKey;
+    } else {
+      if (nextKey === lastAppliedAppearanceKeyB) return;
+      lastAppliedAppearanceKeyB = nextKey;
+    }
     const syncBeretVisibility = (isOpen3d: boolean) => {
       if (beret) {
         beret.group.visible = !isOpen3d && !appearanceHasHeadTopGear(app);
       }
     };
-    syncBeretVisibility(app?.skin?.id === 'naiwa');
+    syncBeretVisibility(Boolean(overridePlazaCharacter) || app?.skin?.id === 'naiwa');
     if (ctrl) {
       ctrl.apply(app, {
         fallbackSkin: resolveDemoCatSkin(fallbackBreed),
@@ -6960,6 +6986,7 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
         fallbackCollar,
         fallbackTagMaterial,
         overrideCustomParts3D,
+        overridePlazaCharacter,
         onOpen3DChanged: (isOpen3d) => {
           syncBeretVisibility(isOpen3d);
           wakeCatEngine(cat);
@@ -6972,22 +6999,26 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
   function applyCatSkins(): void {
     if (desktopCfg) {
       applyCatAppearanceToCafeEngine(
+        'a',
         catA,
         accCtrlA,
         beretA,
         desktopAppA,
         desktopPartsA,
+        desktopPlazaCharA,
         breedA,
         desktopNameA || getBreedTagName(breedA),
         'green',
         'gold',
       );
       applyCatAppearanceToCafeEngine(
+        'b',
         catB,
         accCtrlB,
         beretB,
         desktopAppB,
         desktopPartsB,
+        desktopPlazaCharB,
         breedB,
         desktopNameB || getBreedTagName(breedB),
         'red',
@@ -7287,6 +7318,9 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
     const prevParts = desktopPartsA;
     desktopPartsA = desktopPartsB;
     desktopPartsB = prevParts;
+    const prevPlazaChar = desktopPlazaCharA;
+    desktopPlazaCharA = desktopPlazaCharB;
+    desktopPlazaCharB = prevPlazaChar;
     const prevName = desktopNameA;
     desktopNameA = desktopNameB;
     desktopNameB = prevName;
@@ -9645,6 +9679,8 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
         desktopAppB = desktopCfg.peerAppearance ?? null;
         desktopPartsA = desktopCfg.hostCustomParts3D ?? null;
         desktopPartsB = desktopCfg.peerCustomParts3D ?? null;
+        desktopPlazaCharA = desktopCfg.hostPlazaCharacter ?? null;
+        desktopPlazaCharB = null;
         desktopNameA = desktopCfg.hostNick || '';
         desktopNameB = desktopCfg.peerNick || '';
       } else {
@@ -9652,9 +9688,13 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
         desktopAppB = null;
         desktopPartsA = null;
         desktopPartsB = null;
+        desktopPlazaCharA = null;
+        desktopPlazaCharB = null;
         desktopNameA = '';
         desktopNameB = '';
       }
+      lastAppliedAppearanceKeyA = '';
+      lastAppliedAppearanceKeyB = '';
       stationsSwapped = false;
 
       // Reset session state
@@ -10110,6 +10150,10 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
       desktopAppB = null;
       desktopPartsA = null;
       desktopPartsB = null;
+      desktopPlazaCharA = null;
+      desktopPlazaCharB = null;
+      lastAppliedAppearanceKeyA = '';
+      lastAppliedAppearanceKeyB = '';
       stationsSwapped = false;
       desktopPillEl = null;
       desktopAmbBtnEl = null;
@@ -10215,6 +10259,7 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
       peerApp: VisitCatAppearance | null,
       hostCustomParts3D?: CustomCatParts2D | null,
       peerCustomParts3D?: CustomCatParts2D | null,
+      hostPlazaCharacter?: CustomCharacter3DInput | null,
     ): void {
       if (!desktopCfg || !mounted) return;
       const nextHostParts =
@@ -10229,6 +10274,8 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
           : peerApp?.hasCustomParts3D === false
             ? null
             : desktopCfg.peerCustomParts3D;
+      const nextHostPlazaChar =
+        hostPlazaCharacter !== undefined ? hostPlazaCharacter : desktopCfg.hostPlazaCharacter ?? null;
       desktopCfg = {
         ...desktopCfg,
         hostAppearance: hostApp,
@@ -10237,6 +10284,7 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
         peerBreed: peerApp?.skin?.id || desktopCfg.peerBreed,
         ...(nextHostParts !== undefined ? { hostCustomParts3D: nextHostParts } : {}),
         ...(nextPeerParts !== undefined ? { peerCustomParts3D: nextPeerParts } : {}),
+        hostPlazaCharacter: nextHostPlazaChar,
       };
       if (stationsSwapped) {
         breedA = desktopCfg.peerBreed || 'orange-tabby';
@@ -10245,6 +10293,8 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
         desktopAppB = hostApp;
         desktopPartsA = desktopCfg.peerCustomParts3D ?? null;
         desktopPartsB = desktopCfg.hostCustomParts3D ?? null;
+        desktopPlazaCharA = null;
+        desktopPlazaCharB = nextHostPlazaChar;
       } else {
         breedA = desktopCfg.hostBreed || 'black';
         breedB = desktopCfg.peerBreed || 'orange-tabby';
@@ -10252,6 +10302,8 @@ export function createCatCafeDuoDemo(): CoopDemoModule {
         desktopAppB = peerApp;
         desktopPartsA = desktopCfg.hostCustomParts3D ?? null;
         desktopPartsB = desktopCfg.peerCustomParts3D ?? null;
+        desktopPlazaCharA = nextHostPlazaChar;
+        desktopPlazaCharB = null;
       }
       applyCatSkins();
     },

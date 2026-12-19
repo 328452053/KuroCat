@@ -308,6 +308,8 @@ export function notifyInlineSkillsVisitState(active: boolean): void {
 }
 
 const SKILL_WORKFLOW_STORAGE_KEY = 'kurocat_skill_workflow_at';
+const SKILL_WORKFLOW_TAB_KEY = 'kurocat_skill_workflow_tab';
+let lastSkillWorkflowTab: 'interact' | 'visit' = 'interact';
 
 function loadSkillWorkflowAt(): number {
   try {
@@ -319,26 +321,47 @@ function loadSkillWorkflowAt(): number {
   }
 }
 
-function markSkillWorkflowActive(): void {
+function loadSkillWorkflowTab(): 'interact' | 'visit' {
+  try {
+    return window.localStorage.getItem(SKILL_WORKFLOW_TAB_KEY) === 'visit' ? 'visit' : 'interact';
+  } catch {
+    return 'interact';
+  }
+}
+
+function markSkillWorkflowActive(tab: 'interact' | 'visit' = 'interact'): void {
   lastSkillWorkflowAt = Date.now();
+  lastSkillWorkflowTab = tab;
   try {
     window.localStorage.setItem(SKILL_WORKFLOW_STORAGE_KEY, String(lastSkillWorkflowAt));
+    window.localStorage.setItem(SKILL_WORKFLOW_TAB_KEY, tab);
   } catch {}
 }
 
 export function clearSkillWorkflowActive(): void {
   lastSkillWorkflowAt = 0;
+  lastSkillWorkflowTab = 'interact';
   try {
     window.localStorage.removeItem(SKILL_WORKFLOW_STORAGE_KEY);
+    window.localStorage.removeItem(SKILL_WORKFLOW_TAB_KEY);
   } catch {}
 }
 
-export function shouldStayOnInteractTab(): boolean {
-  if (installing || updatingAll || updatingSkillIds.size > 0) return true;
-  if (importDrawerEl && !importDrawerEl.classList.contains('hidden')) return true;
+export function getPreferredSkillWorkflowTab(): 'interact' | 'visit' | null {
+  if (coopImportDrawerEl && !coopImportDrawerEl.classList.contains('hidden')) return 'visit';
+  if (importDrawerEl && !importDrawerEl.classList.contains('hidden')) return 'interact';
+  if (installing || updatingAll || updatingSkillIds.size > 0) {
+    return lastSkillWorkflowTab;
+  }
   const ts = Math.max(lastSkillWorkflowAt, loadSkillWorkflowAt());
-  if (ts > 0 && Date.now() - ts < 90_000) return true;
-  return false;
+  if (ts > 0 && Date.now() - ts < 90_000) {
+    return lastSkillWorkflowAt > 0 ? lastSkillWorkflowTab : loadSkillWorkflowTab();
+  }
+  return null;
+}
+
+export function shouldStayOnInteractTab(): boolean {
+  return getPreferredSkillWorkflowTab() === 'interact';
 }
 
 let sectionEl: HTMLElement | null = null;
@@ -828,7 +851,7 @@ function renderSkillsList(force = false): void {
         '<span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>';
       bbToggleBtn.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        markSkillWorkflowActive();
+        markSkillWorkflowActive('visit');
         setCoopSkillShownInBlindbox(skill.id, !isCoopSkillShownInBlindbox(skill.id));
       });
 
@@ -856,7 +879,7 @@ function renderSkillsList(force = false): void {
           upBtn.disabled = slotIdx === 0;
           upBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            markSkillWorkflowActive();
+            markSkillWorkflowActive('visit');
             moveCoopSkillBlindboxOrder(skill.id, -1);
           });
 
@@ -867,7 +890,7 @@ function renderSkillsList(force = false): void {
           downBtn.disabled = slotIdx >= pinnedPublicCoopSkills.length - 1;
           downBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            markSkillWorkflowActive();
+            markSkillWorkflowActive('visit');
             moveCoopSkillBlindboxOrder(skill.id, 1);
           });
 
@@ -878,11 +901,11 @@ function renderSkillsList(force = false): void {
     }
 
     // Bottom row: Open panel button + 2-tap Uninstall button
+    const isCoopDrawer = skill.permissions.includes('visit.coop');
+    const showDualLoopbackBtn = isCoopDrawer && skill.id.startsWith('dev:');
     const actionRow = document.createElement('div');
     actionRow.className =
-      'inline-skill-drawer-actions' + (skill.permissions.includes('visit.coop') ? ' has-dual' : '');
-
-    const isCoopDrawer = skill.permissions.includes('visit.coop');
+      'inline-skill-drawer-actions' + (showDualLoopbackBtn ? ' has-dual' : '');
     const drawerZh = getActiveLocale().toLowerCase().startsWith('zh');
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
@@ -957,7 +980,7 @@ function renderSkillsList(force = false): void {
         });
     });
 
-    if (skill.permissions.includes('visit.coop')) {
+    if (showDualLoopbackBtn) {
       const dualBtn = document.createElement('button');
       dualBtn.type = 'button';
       dualBtn.className = 'inline-skill-drawer-open-btn';
@@ -1192,7 +1215,7 @@ function renderSkillsList(force = false): void {
             : '');
         gearBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          markSkillWorkflowActive();
+          markSkillWorkflowActive(isCoopGrid ? 'visit' : 'interact');
           pendingDeleteSkillId = null;
           openDrawerSkillId = openDrawerSkillId === skill.id ? null : skill.id;
           renderSkillsList();
@@ -1357,7 +1380,7 @@ export async function installSkillCodeFromInput(
     return;
   }
   installing = true;
-  markSkillWorkflowActive();
+  markSkillWorkflowActive(source === 'coop' ? 'visit' : 'interact');
   if (importSubmitBtn) importSubmitBtn.disabled = true;
   if (coopImportSubmitBtn) coopImportSubmitBtn.disabled = true;
   setStatus(t('menu.skill_installing'), 'info', 0, source);
@@ -1366,8 +1389,8 @@ export async function installSkillCodeFromInput(
       /^[a-zA-Z]:[\\/]/.test(code) || code.startsWith('/') || code.startsWith('./') || code.startsWith('..\\') || code.startsWith('../');
     if (isLocalDevDir) {
       const meta = await invoke<InstalledSkillMeta>('skills_load_dev_dir', { dir: code });
-      markSkillWorkflowActive();
       const isCoop = isCoopSkillMeta(meta);
+      markSkillWorkflowActive(isCoop ? 'visit' : 'interact');
       if (isCoop) {
         coopSectionExpanded = true;
         openDrawerSkillId = meta.id;
@@ -1384,8 +1407,8 @@ export async function installSkillCodeFromInput(
       return;
     }
     const res = await invoke<SkillInstallResult>('skills_install', { code });
-    markSkillWorkflowActive();
     const isCoop = Boolean(res.skill && isCoopSkillMeta(res.skill));
+    markSkillWorkflowActive(isCoop ? 'visit' : 'interact');
     if (isCoop && res.skill && isPublicMatchableCoopSkill(res.skill)) {
       const hiddenSet = new Set(coopBlindboxPrefs.hiddenIds);
       if (hiddenSet.delete(res.skill.id)) {
@@ -1548,7 +1571,7 @@ export function initInlineSkills(nextHost: InlineSkillsHost): void {
   });
 
   coopOpenPlazaBtn?.addEventListener('click', () => {
-    markSkillWorkflowActive();
+    markSkillWorkflowActive('visit');
     if (!host?.isTauri()) {
       window.open('https://kurocat.org/skills/?cat=coop', '_blank', 'noopener');
       return;
@@ -1572,6 +1595,7 @@ export function initInlineSkills(nextHost: InlineSkillsHost): void {
   coopImportToggleBtn?.addEventListener('click', () => {
     if (!coopImportDrawerEl) return;
     const willOpen = coopImportDrawerEl.classList.contains('hidden');
+    if (willOpen) markSkillWorkflowActive('visit');
     coopImportDrawerEl.classList.toggle('hidden', !willOpen);
     coopImportToggleBtn?.classList.toggle('is-open', willOpen);
     if (willOpen) {

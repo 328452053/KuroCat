@@ -58,6 +58,7 @@ export class SkillStageBridge {
 
   private activeStageSkillId: string | null = null;
   private activePoseSkillId: string | null = null;
+  private stageAcquireSeq = 0;
   private restoreOnRelease = true;
   private peripheralsHiddenBySkill = false;
   private savedWindowPos: { x: number; y: number } | null = null;
@@ -83,6 +84,14 @@ export class SkillStageBridge {
 
   public isStageActive(): boolean {
     return this.activeStageSkillId !== null;
+  }
+
+  public hasAnyActiveSkillRuntime(): boolean {
+    return (
+      this.activeStageSkillId !== null ||
+      this.activePoseSkillId !== null ||
+      this.rhythmSkillId !== null
+    );
   }
 
   public getActiveStageSkillId(): string | null {
@@ -145,23 +154,38 @@ export class SkillStageBridge {
 
   public handleHostWindowClosed(label?: string): void {
     if (label && label !== 'skill-host') return;
-    this.stopRhythm();
-    this.host.onClearPeerSkillPose?.();
-    if (this.activeStageSkillId || this.activePoseSkillId) {
-      this.forceRelease('window_closed');
-    }
+    this.forceRelease('window_closed');
   }
 
   public forceRelease(reason: string): void {
-    this.stopRhythm();
-    this.host.onClearPeerSkillPose?.();
     const prevStageSkill = this.activeStageSkillId;
     const prevPoseSkill = this.activePoseSkillId;
-    if (!prevStageSkill && !prevPoseSkill) return;
+    const prevRhythmSkill = this.rhythmSkillId;
+    const shouldForce =
+      reason === 'privacy' ||
+      reason === 'escape' ||
+      reason === 'hidden' ||
+      reason === 'window_closed' ||
+      Boolean(prevStageSkill || prevPoseSkill || prevRhythmSkill);
 
-    const notifyId = prevStageSkill || prevPoseSkill || '';
-    this.releaseStage(notifyId, reason, true);
-    this.clearPose(notifyId);
+    this.stopRhythm();
+    this.host.onClearPeerSkillPose?.();
+
+    if (!shouldForce) return;
+
+    if (this.vfxRafId !== null) {
+      cancelAnimationFrame(this.vfxRafId);
+      this.vfxRafId = null;
+    }
+    this.vfx.unmount();
+
+    const notifyId = prevStageSkill || prevPoseSkill || prevRhythmSkill || '';
+    if (prevStageSkill) {
+      this.releaseStage(notifyId, reason, true);
+    } else {
+      this.stageAcquireSeq++;
+      this.clearPose(notifyId);
+    }
     if (this.host.isTauri()) {
       void invoke('skill_overlay_clear_prop').catch(() => {});
       void invoke('skill_stage_set_click_through', { ignore: false }).catch(() => {});
@@ -270,6 +294,7 @@ export class SkillStageBridge {
     }
     this.host.onStopConflictingModes();
 
+    const seq = ++this.stageAcquireSeq;
     this.activeStageSkillId = skillId;
     this.restoreOnRelease = opts.restoreOnRelease !== false;
     this.peripheralsHiddenBySkill = Boolean(opts.hidePeripherals);
@@ -277,12 +302,19 @@ export class SkillStageBridge {
     if (this.host.isTauri() && !this.savedWindowPos) {
       try {
         const st = await invoke<TeaserWandScreenState>('skill_stage_get_screen_state');
+        if (seq !== this.stageAcquireSeq || this.activeStageSkillId !== skillId || this.host.isPrivacyActive()) {
+          return;
+        }
         if (st && typeof st.winX === 'number' && typeof st.winY === 'number') {
           this.savedWindowPos = { x: st.winX, y: st.winY };
         }
       } catch {
         // ignore
       }
+    }
+
+    if (seq !== this.stageAcquireSeq || this.activeStageSkillId !== skillId || this.host.isPrivacyActive()) {
+      return;
     }
 
     if (this.peripheralsHiddenBySkill) {
@@ -295,6 +327,7 @@ export class SkillStageBridge {
     if (!force && this.activeStageSkillId && skillId && this.activeStageSkillId !== skillId) {
       return;
     }
+    this.stageAcquireSeq++;
     const wasActive = this.activeStageSkillId !== null;
     this.activeStageSkillId = null;
 
@@ -423,12 +456,18 @@ export class SkillStageBridge {
 
   private clearPose(skillId?: string): void {
     if (skillId && this.activePoseSkillId && this.activePoseSkillId !== skillId) return;
+    const hadMotion = this.activePoseSkillId !== null || this.currentMotionState !== null;
     this.activePoseSkillId = null;
     this.currentMotionState = null;
     if (this.watchdogTimer !== null) {
       window.clearTimeout(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    const e3d = this.host.getEngine3D();
+    e3d?.setSkillPoseOverride(null);
+    const e2d = this.host.getEngine2D();
+    e2d?.setSkillPoseOverride(null);
+    if (!hadMotion) return;
     const inactive: TeaserWandVisualState = {
       active: false,
       btState: 'watch',
@@ -448,11 +487,7 @@ export class SkillStageBridge {
       gazeX: 0,
       gazeYUp: 0,
     };
-    const e3d = this.host.getEngine3D();
-    e3d?.setSkillPoseOverride(null);
     e3d?.setTeaserWandVisuals(inactive);
-    const e2d = this.host.getEngine2D();
-    e2d?.setSkillPoseOverride(null);
     e2d?.setTeaserWandVisuals(inactive);
   }
 

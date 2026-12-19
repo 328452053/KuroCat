@@ -1,6 +1,8 @@
 import {
   DEFAULT_VISIT_WS_URL,
   UID_PATTERN,
+  VISIT_TOKEN_STORAGE_KEY,
+  normalizeUidInput,
   type VisitCatAppearance,
   type VisitConnectionStatus,
   type VisitDoorPolicy,
@@ -404,7 +406,7 @@ export class KuroVisitClient {
   }
 
   public cancelKnock(targetUid: string): void {
-    const clean = targetUid.trim().toUpperCase();
+    const clean = normalizeUidInput(targetUid);
     if (!clean) return;
     this.sendRaw({ t: 'knock_cancel', targetUid: clean });
   }
@@ -445,15 +447,15 @@ export class KuroVisitClient {
   }
 
   public sendUidFriendRequest(targetUid: string, note = ''): void {
-    this.sendRaw({ t: 'uid_friend_req', targetUid: targetUid.trim().toUpperCase(), note: note.trim().slice(0, 24) });
+    this.sendRaw({ t: 'uid_friend_req', targetUid: normalizeUidInput(targetUid), note: note.trim().slice(0, 24) });
   }
 
   public replyUidFriendRequest(reqId: string, fromUid: string, accept: boolean): void {
-    this.sendRaw({ t: 'uid_friend_reply', reqId, fromUid: fromUid.trim().toUpperCase(), accept });
+    this.sendRaw({ t: 'uid_friend_reply', reqId, fromUid: normalizeUidInput(fromUid), accept });
   }
 
   public removeUidFriend(targetUid: string): void {
-    const clean = targetUid.trim().toUpperCase();
+    const clean = normalizeUidInput(targetUid);
     if (!clean) return;
     this.friendUids = this.friendUids.filter((u) => u !== clean);
     this.sendRaw({ t: 'uid_friend_remove', targetUid: clean });
@@ -483,10 +485,29 @@ export class KuroVisitClient {
       return;
     }
 
+    if (t === 'uid_renamed') {
+      const nextUid = typeof msg.uid === 'string' ? normalizeUidInput(msg.uid) : '';
+      const nextTok = typeof msg.token === 'string' ? msg.token.trim() : '';
+      if (nextTok && /^[0-9a-f]{32,64}$/i.test(nextTok)) {
+        this.token = nextTok;
+        try {
+          localStorage.setItem(VISIT_TOKEN_STORAGE_KEY, nextTok);
+        } catch {
+          // ignore
+        }
+      }
+      if (nextUid && UID_PATTERN.test(nextUid)) {
+        const changed = nextUid !== this.uid;
+        this.uid = nextUid;
+        this.cb.onUidAssigned?.(nextUid, changed || true);
+      }
+      return;
+    }
+
     if (t === 'registered') {
       this.reconnectDelayMs = RECONNECT_BASE_MS;
       this.consecutiveFailures = 0;
-      const assignedUid = typeof msg.uid === 'string' ? msg.uid.trim().toUpperCase() : '';
+      const assignedUid = typeof msg.uid === 'string' ? normalizeUidInput(msg.uid) : '';
       if (assignedUid && UID_PATTERN.test(assignedUid)) {
         const changed = assignedUid !== this.uid;
         this.uid = assignedUid;
@@ -587,7 +608,7 @@ export class KuroVisitClient {
 
     if (t === 'knock_cancelled') {
       this.cb.onKnockCancelled?.(
-        String(msg.fromUid || '').trim().toUpperCase(),
+        normalizeUidInput(String(msg.fromUid || '')),
         String(msg.fromNick || ''),
       );
       return;
@@ -654,7 +675,7 @@ export class KuroVisitClient {
     }
 
     if (t === 'friend_exchanged') {
-      const peerUid = String(msg.peerUid || '').trim().toUpperCase();
+      const peerUid = normalizeUidInput(String(msg.peerUid || ''));
       const peerNick = String(msg.peerNick || '好友');
       const peerBreed = String(msg.peerBreed || 'orange-tabby');
       const freeChatUnlocked = msg.freeChatUnlocked !== false;
@@ -765,7 +786,7 @@ export class KuroVisitClient {
       for (const item of rawList) {
         if (!item || typeof item !== 'object') continue;
         const o = item as Record<string, unknown>;
-        const fromUid = String(o.fromUid || '').trim().toUpperCase();
+        const fromUid = normalizeUidInput(String(o.fromUid || ''));
         if (!fromUid) continue;
         parsed.push({
           reqId: String(o.reqId || ''),
@@ -782,7 +803,7 @@ export class KuroVisitClient {
 
     if (t === 'uid_friend_incoming') {
       const o = (msg.request && typeof msg.request === 'object' ? msg.request : {}) as Record<string, unknown>;
-      const fromUid = String(o.fromUid || '').trim().toUpperCase();
+      const fromUid = normalizeUidInput(String(o.fromUid || ''));
       if (fromUid) {
         this.cb.onUidFriendIncoming?.({
           reqId: String(o.reqId || ''),
@@ -798,7 +819,7 @@ export class KuroVisitClient {
 
     if (t === 'uid_friend_sent') {
       this.cb.onUidFriendSent?.({
-        targetUid: String(msg.targetUid || '').trim().toUpperCase(),
+        targetUid: normalizeUidInput(String(msg.targetUid || '')),
         targetOnline: Boolean(msg.targetOnline),
         targetNick: String(msg.targetNick || ''),
       });
@@ -807,7 +828,7 @@ export class KuroVisitClient {
 
     if (t === 'uid_friend_accepted') {
       this.cb.onUidFriendAccepted?.({
-        peerUid: String(msg.peerUid || '').trim().toUpperCase(),
+        peerUid: normalizeUidInput(String(msg.peerUid || '')),
         peerNick: String(msg.peerNick || '猫友'),
         peerBreed: String(msg.peerBreed || 'black'),
       });
@@ -816,7 +837,7 @@ export class KuroVisitClient {
 
     if (t === 'uid_friend_declined') {
       this.cb.onUidFriendDeclined?.({
-        targetUid: String(msg.targetUid || '').trim().toUpperCase(),
+        targetUid: normalizeUidInput(String(msg.targetUid || '')),
         targetNick: String(msg.targetNick || ''),
       });
       return;
@@ -825,13 +846,13 @@ export class KuroVisitClient {
     if (t === 'uid_friend_req_removed') {
       this.cb.onUidFriendReqRemoved?.({
         reqId: String(msg.reqId || ''),
-        fromUid: String(msg.fromUid || '').trim().toUpperCase(),
+        fromUid: normalizeUidInput(String(msg.fromUid || '')),
       });
       return;
     }
 
     if (t === 'uid_friend_removed') {
-      const peerUid = String(msg.peerUid || '').trim().toUpperCase();
+      const peerUid = normalizeUidInput(String(msg.peerUid || ''));
       if (peerUid) {
         this.friendUids = this.friendUids.filter((u) => u !== peerUid);
         this.cb.onUidFriendRemoved?.(peerUid);

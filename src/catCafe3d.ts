@@ -283,7 +283,6 @@ function createCrispSignMaterial(map: THREE.Texture, lodBias = -0.5): THREE.Shad
       varying vec2 vUv;
       void main() {
         gl_FragColor = texture2D(uMap, vUv, uLodBias);
-        #include <colorspace_fragment>
       }
     `,
   });
@@ -454,11 +453,13 @@ function paintCounterSignCanvas(
   ctx.restore();
 }
 
-/** Razor-sharp HiDPI front signboard with direct vector-rasterized mipmaps (exact 5:1 aspect matching PlaneGeometry 1.44 x 0.288). */
+/** Razor-sharp HiDPI front signboard with POT (1024x256) vector-rasterized mipmaps (WebGL 1 & WebGL 2 safe; design space 1280x256 matches PlaneGeometry 1.44 x 0.288). */
 function makeCounterSignTex(maxAnisotropy = 8): THREE.CanvasTexture {
-  const baseW = 1280;
+  const designW = 1280;
+  const designH = 256;
+  const baseW = 1024;
   const baseH = 256;
-  const layout = measureCounterSignLayout(baseW, baseH);
+  const layout = measureCounterSignLayout(designW, designH);
 
   const mipmaps: HTMLCanvasElement[] = [];
   let mw = baseW;
@@ -469,7 +470,10 @@ function makeCounterSignTex(maxAnisotropy = 8): THREE.CanvasTexture {
     mc.height = mh;
     const mctx = mc.getContext('2d')!;
     if (mh >= 32) {
-      paintCounterSignCanvas(mctx, mw, mh, layout);
+      mctx.save();
+      mctx.scale(mw / designW, mh / designH);
+      paintCounterSignCanvas(mctx, designW, designH, layout);
+      mctx.restore();
     } else {
       mctx.imageSmoothingEnabled = true;
       mctx.imageSmoothingQuality = 'high';
@@ -484,7 +488,7 @@ function makeCounterSignTex(maxAnisotropy = 8): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(mipmaps[0]);
   tex.mipmaps = mipmaps;
   tex.generateMipmaps = false;
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.anisotropy = Math.max(1, Math.min(16, maxAnisotropy));

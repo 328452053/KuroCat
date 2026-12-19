@@ -332,10 +332,10 @@ export async function centerSquareFromDirectHeadCapture(
   if (maxX <= minX || maxY <= minY) return null;
 
   const invScale = 1 / scale;
-  const realMinX = clamp(Math.floor(minX * invScale), 0, srcW - 1);
-  const realMaxX = clamp(Math.ceil((maxX + 1) * invScale), realMinX + 4, srcW);
-  const realMinY = clamp(Math.floor(minY * invScale), 0, srcH - 1);
-  const realMaxY = clamp(Math.ceil((maxY + 1) * invScale), realMinY + 4, srcH);
+  const realMinX = clamp(Math.floor(minX * invScale), 0, Math.max(0, srcW - 4));
+  const realMaxX = Math.min(srcW, Math.max(realMinX + 1, Math.ceil((maxX + 1) * invScale)));
+  const realMinY = clamp(Math.floor(minY * invScale), 0, Math.max(0, srcH - 4));
+  const realMaxY = Math.min(srcH, Math.max(realMinY + 1, Math.ceil((maxY + 1) * invScale)));
 
   const bw = realMaxX - realMinX;
   const bh = realMaxY - realMinY;
@@ -441,10 +441,10 @@ export async function trimVerticalArmSpriteFromDataUrl(
   const invScale = 1 / scanScale;
   const padX = Math.max(2, Math.round((maxX - minX + 1) * invScale * 0.06));
   const padY = 2;
-  const sx = clamp(Math.floor(minX * invScale) - padX, 0, srcW - 1);
-  const sy = clamp(Math.floor(minY * invScale) - padY, 0, srcH - 1);
-  const ex = clamp(Math.ceil((maxX + 1) * invScale) + padX, sx + 4, srcW);
-  const ey = clamp(Math.ceil((maxY + 1) * invScale) + padY, sy + 4, srcH);
+  const sx = clamp(Math.floor(minX * invScale) - padX, 0, Math.max(0, srcW - 4));
+  const sy = clamp(Math.floor(minY * invScale) - padY, 0, Math.max(0, srcH - 4));
+  const ex = Math.min(srcW, Math.max(sx + 1, Math.ceil((maxX + 1) * invScale) + padX));
+  const ey = Math.min(srcH, Math.max(sy + 1, Math.ceil((maxY + 1) * invScale) + padY));
   const cropW = ex - sx;
   const cropH = ey - sy;
 

@@ -1,10 +1,11 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
 static WAND_OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SKILL_OVERLAY_ACTIVE: AtomicBool = AtomicBool::new(false);
+static SKILL_OVERLAY_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone)]
 pub struct SkillOverlayProp {
@@ -80,7 +81,8 @@ pub struct TeaserWandScreenState {
 #[cfg(windows)]
 mod win_wand_overlay {
     use super::{
-        skill_overlay_prop_lock, SkillOverlayProp, SKILL_OVERLAY_ACTIVE, WAND_OVERLAY_ACTIVE,
+        skill_overlay_prop_lock, SkillOverlayProp, SKILL_OVERLAY_ACTIVE, SKILL_OVERLAY_GEN,
+        WAND_OVERLAY_ACTIVE,
     };
     use std::ptr;
     use std::sync::atomic::Ordering;
@@ -578,8 +580,24 @@ mod win_wand_overlay {
         }
     }
 
-    pub fn spawn_skill_prop_thread() {
-        thread::spawn(|| unsafe {
+    struct SkillOverlayActiveGuard(u64);
+    impl Drop for SkillOverlayActiveGuard {
+        fn drop(&mut self) {
+            if SKILL_OVERLAY_GEN.load(Ordering::Acquire) == self.0 {
+                SKILL_OVERLAY_ACTIVE.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    pub fn spawn_skill_prop_thread(my_gen: u64) {
+        thread::spawn(move || unsafe {
+            let _active_guard = SkillOverlayActiveGuard(my_gen);
+            if !SKILL_OVERLAY_ACTIVE.load(Ordering::Acquire)
+                || SKILL_OVERLAY_GEN.load(Ordering::Acquire) != my_gen
+                || WAND_OVERLAY_ACTIVE.load(Ordering::Acquire)
+            {
+                return;
+            }
             let hinst = GetModuleHandleW(ptr::null());
             let cls_name = class_name_wide();
             REGISTER_CLASS.call_once(|| {
@@ -620,7 +638,6 @@ mod win_wand_overlay {
                 ptr::null_mut(),
             );
             if hwnd.is_null() {
-                SKILL_OVERLAY_ACTIVE.store(false, Ordering::Release);
                 return;
             }
             let hdc_screen = GetDC(ptr::null_mut());
@@ -648,7 +665,6 @@ mod win_wand_overlay {
                 DeleteDC(hdc_mem);
                 ReleaseDC(ptr::null_mut(), hdc_screen);
                 DestroyWindow(hwnd);
-                SKILL_OVERLAY_ACTIVE.store(false, Ordering::Release);
                 return;
             }
             let old_obj = SelectObject(hdc_mem, hbm);
@@ -669,6 +685,7 @@ mod win_wand_overlay {
             let mut msg = std::mem::zeroed();
 
             while SKILL_OVERLAY_ACTIVE.load(Ordering::Acquire)
+                && SKILL_OVERLAY_GEN.load(Ordering::Acquire) == my_gen
                 && !WAND_OVERLAY_ACTIVE.load(Ordering::Acquire)
             {
                 while PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) != 0 {
@@ -831,12 +848,14 @@ mod win_wand_overlay {
                         canvas.draw_capsule(bx, by - 8.0 * sc, bx, by + 8.0 * sc, 2.2 * sc, (0.18, 0.14, 0.16), (0.3, 0.25, 0.28), (0.08, 0.06, 0.08));
                     }
                     "yarn" => {
-                        for i in 0..(NODE_COUNT - 1) {
-                            let x0 = HALF_W + (nodes[i].x - cx);
-                            let y0 = HALF_H + (nodes[i].y - cy);
-                            let x1 = HALF_W + (nodes[i + 1].x - cx);
-                            let y1 = HALF_H + (nodes[i + 1].y - cy);
-                            canvas.draw_capsule(x0, y0, x1, y1, 2.0 * sc, (cr, cg, cb), hi, lo);
+                        if prop.rope {
+                            for i in 0..(NODE_COUNT - 1) {
+                                let x0 = HALF_W + (nodes[i].x - cx);
+                                let y0 = HALF_H + (nodes[i].y - cy);
+                                let x1 = HALF_W + (nodes[i + 1].x - cx);
+                                let y1 = HALF_H + (nodes[i + 1].y - cy);
+                                canvas.draw_capsule(x0, y0, x1, y1, 2.0 * sc, (cr, cg, cb), hi, lo);
+                            }
                         }
                         let tip_x = if prop.rope { HALF_W + (nodes[NODE_COUNT - 1].x - cx) } else { HALF_W };
                         let tip_y = if prop.rope { HALF_H + (nodes[NODE_COUNT - 1].y - cy) } else { HALF_H };
@@ -845,15 +864,17 @@ mod win_wand_overlay {
                         canvas.draw_capsule(tip_x - 6.0 * sc, tip_y + 6.0 * sc, tip_x + 7.0 * sc, tip_y - 5.0 * sc, 1.5 * sc, lo, hi, lo);
                     }
                     "fish" => {
-                        for i in 0..(NODE_COUNT - 1) {
-                            let x0 = HALF_W + (nodes[i].x - cx);
-                            let y0 = HALF_H + (nodes[i].y - cy);
-                            let x1 = HALF_W + (nodes[i + 1].x - cx);
-                            let y1 = HALF_H + (nodes[i + 1].y - cy);
-                            canvas.draw_capsule(x0, y0, x1, y1, 1.4, (0.95, 0.92, 0.85), (1.0, 1.0, 1.0), (0.7, 0.65, 0.58));
+                        if prop.rope {
+                            for i in 0..(NODE_COUNT - 1) {
+                                let x0 = HALF_W + (nodes[i].x - cx);
+                                let y0 = HALF_H + (nodes[i].y - cy);
+                                let x1 = HALF_W + (nodes[i + 1].x - cx);
+                                let y1 = HALF_H + (nodes[i + 1].y - cy);
+                                canvas.draw_capsule(x0, y0, x1, y1, 1.4, (0.95, 0.92, 0.85), (1.0, 1.0, 1.0), (0.7, 0.65, 0.58));
+                            }
                         }
-                        let fx = HALF_W + (nodes[NODE_COUNT - 1].x - cx);
-                        let fy = HALF_H + (nodes[NODE_COUNT - 1].y - cy);
+                        let fx = if prop.rope { HALF_W + (nodes[NODE_COUNT - 1].x - cx) } else { HALF_W };
+                        let fy = if prop.rope { HALF_H + (nodes[NODE_COUNT - 1].y - cy) } else { HALF_H };
                         let wag = anim_phase.sin() * 4.5 * sc;
                         canvas.draw_capsule(fx - 12.0 * sc, fy, fx + 10.0 * sc, fy, 8.5 * sc, (cr, cg, cb), hi, lo);
                         canvas.draw_capsule(fx + 10.0 * sc, fy, fx + 19.0 * sc, fy - 7.0 * sc + wag, 4.0 * sc, hi, (1.0, 1.0, 1.0), lo);
@@ -862,21 +883,27 @@ mod win_wand_overlay {
                     }
                     _ => {
                         // "feather" default colorful dangling feather tassel
-                        for i in 0..(NODE_COUNT - 1) {
-                            let x0 = HALF_W + (nodes[i].x - cx);
-                            let y0 = HALF_H + (nodes[i].y - cy);
-                            let x1 = HALF_W + (nodes[i + 1].x - cx);
-                            let y1 = HALF_H + (nodes[i + 1].y - cy);
-                            canvas.draw_capsule(x0, y0, x1, y1, 1.5, (0.96, 0.94, 0.88), (1.0, 1.0, 1.0), (0.75, 0.70, 0.62));
+                        if prop.rope {
+                            for i in 0..(NODE_COUNT - 1) {
+                                let x0 = HALF_W + (nodes[i].x - cx);
+                                let y0 = HALF_H + (nodes[i].y - cy);
+                                let x1 = HALF_W + (nodes[i + 1].x - cx);
+                                let y1 = HALF_H + (nodes[i + 1].y - cy);
+                                canvas.draw_capsule(x0, y0, x1, y1, 1.5, (0.96, 0.94, 0.88), (1.0, 1.0, 1.0), (0.75, 0.70, 0.62));
+                            }
                         }
-                        let tip_x = HALF_W + (nodes[NODE_COUNT - 1].x - cx);
-                        let tip_y = HALF_H + (nodes[NODE_COUNT - 1].y - cy);
-                        let prev_x = HALF_W + (nodes[NODE_COUNT - 2].x - cx);
-                        let prev_y = HALF_H + (nodes[NODE_COUNT - 2].y - cy);
-                        let dx = tip_x - prev_x;
-                        let dy = tip_y - prev_y;
-                        let len = (dx * dx + dy * dy).sqrt().max(1e-4);
-                        let (ux, uy) = (dx / len, dy / len);
+                        let (tip_x, tip_y, ux, uy) = if prop.rope {
+                            let tx = HALF_W + (nodes[NODE_COUNT - 1].x - cx);
+                            let ty = HALF_H + (nodes[NODE_COUNT - 1].y - cy);
+                            let px = HALF_W + (nodes[NODE_COUNT - 2].x - cx);
+                            let py = HALF_H + (nodes[NODE_COUNT - 2].y - cy);
+                            let dx = tx - px;
+                            let dy = ty - py;
+                            let len = (dx * dx + dy * dy).sqrt().max(1e-4);
+                            (tx, ty, dx / len, dy / len)
+                        } else {
+                            (HALF_W, HALF_H, 0.0, 1.0)
+                        };
                         canvas.draw_capsule(tip_x, tip_y, tip_x + ux * 28.0 * sc, tip_y + uy * 28.0 * sc, 7.5 * sc, (cr, cg, cb), hi, lo);
                         canvas.draw_sphere(tip_x, tip_y, 5.5 * sc, (0.98, 0.82, 0.12), (1.0, 0.98, 0.88), (0.70, 0.48, 0.05), 0.9);
                     }
@@ -1382,6 +1409,9 @@ pub fn set_skill_overlay_prop(
     };
     let sprite = if clean_style == "custom" {
         let b64 = sprite_rgba_base64.ok_or_else(|| "custom 光标挂件缺少 spriteRgbaBase64".to_string())?;
+        if b64.len() > 120_000 {
+            return Err("custom 光标挂件贴图数据超过 120 KB 安全上限".to_string());
+        }
         let sw = sprite_w.unwrap_or(0);
         let sh = sprite_h.unwrap_or(0);
         if sw == 0 || sh == 0 || sw > 128 || sh > 128 {
@@ -1413,13 +1443,17 @@ pub fn set_skill_overlay_prop(
     if !WAND_OVERLAY_ACTIVE.load(Ordering::Acquire)
         && !SKILL_OVERLAY_ACTIVE.swap(true, Ordering::AcqRel)
     {
+        let my_gen = SKILL_OVERLAY_GEN.fetch_add(1, Ordering::AcqRel) + 1;
         #[cfg(windows)]
-        win_wand_overlay::spawn_skill_prop_thread();
+        win_wand_overlay::spawn_skill_prop_thread(my_gen);
+        #[cfg(not(windows))]
+        let _ = my_gen;
     }
     Ok(())
 }
 
 pub fn clear_skill_overlay_prop() {
+    SKILL_OVERLAY_GEN.fetch_add(1, Ordering::AcqRel);
     SKILL_OVERLAY_ACTIVE.store(false, Ordering::Release);
     if let Ok(mut guard) = skill_overlay_prop_lock().lock() {
         *guard = None;

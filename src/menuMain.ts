@@ -1,13 +1,17 @@
 import './style.css';
+import douyinFollowQrUrl from './assets/douyin-follow-qr.png';
 import { copyTextToClipboard } from './clipboardText';
 import { syncDeskOptions } from './deskOptions';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { CAT_PIANO_SKILL_ID } from './piano/catPianoSkillMeta';
 import {
+  isCanonicalOwnUid,
+  UID_NEW_PATTERN,
   UID_PATTERN,
   VISIT_EVENT_CMD,
   VISIT_EVENT_STATE,
+  VISIT_UID_STORAGE_KEY,
   getOrCreateVisitUid,
   getRecentFriends,
   getSavedFriends,
@@ -20,6 +24,7 @@ import {
   resolveFriendDisplayName,
   saveVisitDoorPolicy,
   saveVisitNick,
+  saveVisitUid,
   updateFriendRemark,
   upsertSavedFriend,
   type SavedFriendEntry,
@@ -60,6 +65,7 @@ import {
   notifyInlineSkillsPianoState,
   notifyInlineSkillsVisitState,
   refreshInlineSkills,
+  getPreferredSkillWorkflowTab,
   shouldStayOnInteractTab,
 } from './menuInlineSkills';
 import type { WardrobeState } from './wardrobeTypes';
@@ -677,6 +683,276 @@ const volumeSliderEl = document.getElementById('volume-slider') as HTMLInputElem
 const volumeValueEl = document.getElementById('volume-value') as HTMLButtonElement | null;
 const btnVolumeMuteEl = document.getElementById('btn-volume-mute') as HTMLButtonElement | null;
 const btnHeaderMuteEl = document.getElementById('btn-header-mute') as HTMLButtonElement | null;
+const volumePopoverEl = document.getElementById('volume-popover') as HTMLDivElement | null;
+const btnHeaderVolumeMuteEl = document.getElementById('btn-header-volume-mute') as HTMLButtonElement | null;
+const headerVolumeSliderEl = document.getElementById('header-volume-slider') as HTMLInputElement | null;
+const headerVolumeValueEl = document.getElementById('header-volume-value') as HTMLButtonElement | null;
+let volumePopoverOpen = false;
+let volumePopoverPinned = false;
+let volumeHoverOpenTimer: number | null = null;
+let volumeHoverCloseTimer: number | null = null;
+const btnHeaderFollowEl = document.getElementById('btn-header-follow') as HTMLButtonElement | null;
+const followPopoverEl = document.getElementById('follow-popover') as HTMLDivElement | null;
+const followPopoverTitleEl = document.getElementById('follow-popover-title') as HTMLDivElement | null;
+const followPopoverSubEl = document.getElementById('follow-popover-sub') as HTMLDivElement | null;
+const followPopoverZhEl = document.getElementById('follow-popover-zh') as HTMLDivElement | null;
+const followPopoverEnEl = document.getElementById('follow-popover-en') as HTMLDivElement | null;
+const followPopoverQrImgEl = document.getElementById('follow-popover-qr-img') as HTMLImageElement | null;
+const btnFollowCopyDyEl = document.getElementById('btn-follow-copy-dy') as HTMLButtonElement | null;
+const followPopoverFootLEl = document.getElementById('follow-popover-foot-l') as HTMLSpanElement | null;
+const followPopoverFootREl = document.getElementById('follow-popover-foot-r') as HTMLSpanElement | null;
+const btnFollowOpenGhEl = document.getElementById('btn-follow-open-gh') as HTMLButtonElement | null;
+const btnFollowOpenDiscEl = document.getElementById('btn-follow-open-disc') as HTMLButtonElement | null;
+
+const FOLLOW_DOUYIN_ID = '846359441';
+let followPopoverOpen = false;
+let followPopoverPinned = false;
+let followHoverOpenTimer: number | null = null;
+let followHoverCloseTimer: number | null = null;
+let followCopyResetTimer: number | null = null;
+
+interface FollowPopoverCopy {
+  isZh: boolean;
+  btnTitle: string;
+  title: string;
+  sub: string;
+  copyBtn: string;
+  copiedBtn: string;
+  footL: string;
+  footR: string;
+  ghBtn: string;
+  discBtn: string;
+}
+
+function getFollowPopoverCopy(): FollowPopoverCopy {
+  const loc = getActiveLocale();
+  if (loc === 'zh-CN') {
+    return {
+      isZh: true,
+      btnTitle: '关注作者 / 反馈建议',
+      title: '关注作者 · @谦一.KuroCat',
+      sub: '开源项目，点个关注就是最大鼓励',
+      copyBtn: `📋 复制抖音号 ${FOLLOW_DOUYIN_ID}`,
+      copiedBtn: `✓ 已复制抖音号 ${FOLLOW_DOUYIN_ID}`,
+      footL: '抖音扫码关注',
+      footR: '催更 / 反馈都在这',
+      ghBtn: '',
+      discBtn: '',
+    };
+  }
+  if (loc === 'zh-TW') {
+    return {
+      isZh: true,
+      btnTitle: '追蹤作者 / 回饋建議',
+      title: '追蹤作者 · @謙一.KuroCat',
+      sub: '開源專案，點個追蹤就是最大鼓勵',
+      copyBtn: `📋 複製抖音號 ${FOLLOW_DOUYIN_ID}`,
+      copiedBtn: `✓ 已複製抖音號 ${FOLLOW_DOUYIN_ID}`,
+      footL: '抖音掃碼追蹤',
+      footR: '催更 / 回饋都在這',
+      ghBtn: '',
+      discBtn: '',
+    };
+  }
+  const byOverseas: Record<string, Omit<FollowPopoverCopy, 'isZh' | 'copyBtn' | 'copiedBtn' | 'footL' | 'footR'>> = {
+    'ja-JP': {
+      btnTitle: '作者をフォロー / フィードバック',
+      title: 'KuroCat を応援・フィードバック',
+      sub: 'オープンソース開発 · Star が励みになります',
+      ghBtn: '⭐ GitHub で Star する ↗',
+      discBtn: '💬 フィードバック・要望 ↗',
+    },
+    'ko-KR': {
+      btnTitle: '개발자 팔로우 / 피드백',
+      title: 'KuroCat 응원 & 피드백',
+      sub: '오픈소스 프로젝트 · Star가 큰 힘이 됩니다',
+      ghBtn: '⭐ GitHub Star 남기기 ↗',
+      discBtn: '💬 피드백 & 토론 ↗',
+    },
+    'es-ES': {
+      btnTitle: 'Seguir y comentarios',
+      title: 'Apoyar a KuroCat',
+      sub: 'Proyecto open-source · tu Star nos motiva',
+      ghBtn: '⭐ Dar Star en GitHub ↗',
+      discBtn: '💬 Comentarios y comunidad ↗',
+    },
+    'pt-BR': {
+      btnTitle: 'Seguir e feedback',
+      title: 'Apoiar o KuroCat',
+      sub: 'Projeto open-source · sua Star incentiva muito',
+      ghBtn: '⭐ Dar Star no GitHub ↗',
+      discBtn: '💬 Feedback e discussões ↗',
+    },
+    'ru-RU': {
+      btnTitle: 'Поддержать / Обратная связь',
+      title: 'Поддержать KuroCat',
+      sub: 'Open-source проект · ваша звезда вдохновляет',
+      ghBtn: '⭐ Поставить Star на GitHub ↗',
+      discBtn: '💬 Отзывы и предложения ↗',
+    },
+    'de-DE': {
+      btnTitle: 'Folgen & Feedback',
+      title: 'KuroCat unterstützen',
+      sub: 'Open-Source-Projekt · dein Star motiviert',
+      ghBtn: '⭐ Star auf GitHub geben ↗',
+      discBtn: '💬 Feedback & Diskussionen ↗',
+    },
+    'ar-EG': {
+      btnTitle: 'متابعة واقتراحات',
+      title: 'دعم KuroCat',
+      sub: 'مشروع مفتوح المصدر · نجمتك تشجعنا',
+      ghBtn: '⭐ نجمة على GitHub ↗',
+      discBtn: '💬 الملاحظات والمناقشات ↗',
+    },
+  };
+  const picked = byOverseas[loc] ?? {
+    btnTitle: 'Follow & Feedback',
+    title: 'Follow & Feedback',
+    sub: 'Open-source project · your star means a lot',
+    ghBtn: '⭐ Star on GitHub ↗',
+    discBtn: '💬 Feedback & Discussions ↗',
+  };
+  return {
+    isZh: false,
+    ...picked,
+    copyBtn: '',
+    copiedBtn: '',
+    footL: '',
+    footR: '',
+  };
+}
+
+function clearFollowHoverTimers(): void {
+  if (followHoverOpenTimer !== null) {
+    window.clearTimeout(followHoverOpenTimer);
+    followHoverOpenTimer = null;
+  }
+  if (followHoverCloseTimer !== null) {
+    window.clearTimeout(followHoverCloseTimer);
+    followHoverCloseTimer = null;
+  }
+}
+
+function positionHeaderPopoverCaret(triggerEl: HTMLElement | null, popoverEl: HTMLElement | null): void {
+  if (!triggerEl || !popoverEl) return;
+  const popWidth = popoverEl.offsetWidth;
+  if (popWidth <= 0) return;
+  const btnRect = triggerEl.getBoundingClientRect();
+  if (btnRect.width <= 0) return;
+  const parentEl = (popoverEl.offsetParent as HTMLElement | null) || document.documentElement;
+  const parentRect = parentEl.getBoundingClientRect();
+  const popLeft = parentRect.left + popoverEl.offsetLeft;
+  const centerX = btnRect.left + btnRect.width / 2 - popLeft - 4.5;
+  const clamped = Math.max(14, Math.min(popWidth - 23, centerX));
+  popoverEl.style.setProperty('--caret-left', `${clamped.toFixed(1)}px`);
+}
+
+function positionFollowPopoverCaret(): void {
+  positionHeaderPopoverCaret(btnHeaderFollowEl, followPopoverEl);
+}
+
+function syncFollowPopoverUI(): void {
+  const copy = getFollowPopoverCopy();
+  if (btnHeaderFollowEl) {
+    btnHeaderFollowEl.title = copy.btnTitle;
+    btnHeaderFollowEl.setAttribute('aria-label', copy.btnTitle);
+  }
+  if (followPopoverEl) {
+    followPopoverEl.setAttribute('aria-label', copy.title);
+  }
+  if (followPopoverTitleEl) followPopoverTitleEl.textContent = copy.title;
+  if (followPopoverSubEl) followPopoverSubEl.textContent = copy.sub;
+  if (followPopoverZhEl) followPopoverZhEl.classList.toggle('hidden', !copy.isZh);
+  if (followPopoverEnEl) followPopoverEnEl.classList.toggle('hidden', copy.isZh);
+  if (copy.isZh) {
+    if (followPopoverQrImgEl && followPopoverQrImgEl.getAttribute('src') !== douyinFollowQrUrl) {
+      followPopoverQrImgEl.src = douyinFollowQrUrl;
+    }
+    if (btnFollowCopyDyEl && !btnFollowCopyDyEl.classList.contains('is-copied')) {
+      btnFollowCopyDyEl.textContent = copy.copyBtn;
+    }
+    if (followPopoverFootLEl) followPopoverFootLEl.textContent = copy.footL;
+    if (followPopoverFootREl) followPopoverFootREl.textContent = copy.footR;
+  } else {
+    if (btnFollowOpenGhEl) btnFollowOpenGhEl.textContent = copy.ghBtn;
+    if (btnFollowOpenDiscEl) btnFollowOpenDiscEl.textContent = copy.discBtn;
+  }
+}
+
+function clearVolumeHoverTimers(): void {
+  if (volumeHoverOpenTimer !== null) {
+    window.clearTimeout(volumeHoverOpenTimer);
+    volumeHoverOpenTimer = null;
+  }
+  if (volumeHoverCloseTimer !== null) {
+    window.clearTimeout(volumeHoverCloseTimer);
+    volumeHoverCloseTimer = null;
+  }
+}
+
+function positionVolumePopoverCaret(): void {
+  positionHeaderPopoverCaret(btnHeaderMuteEl, volumePopoverEl);
+}
+
+function setVolumePopoverState(open: boolean, pinned?: boolean): void {
+  if (open && (followPopoverOpen || followPopoverPinned)) {
+    closeFollowPopover();
+  }
+  volumePopoverOpen = open;
+  if (typeof pinned === 'boolean') {
+    volumePopoverPinned = pinned;
+  } else if (!open) {
+    volumePopoverPinned = false;
+  }
+  if (volumePopoverEl) {
+    volumePopoverEl.classList.toggle('is-hidden', !volumePopoverOpen);
+    volumePopoverEl.setAttribute('aria-hidden', String(!volumePopoverOpen));
+  }
+  if (btnHeaderMuteEl) {
+    btnHeaderMuteEl.classList.toggle('is-volume-open', volumePopoverOpen || volumePopoverPinned);
+    btnHeaderMuteEl.setAttribute('aria-expanded', String(volumePopoverOpen));
+  }
+  if (volumePopoverOpen) {
+    positionVolumePopoverCaret();
+  }
+}
+
+function closeVolumePopover(): void {
+  clearVolumeHoverTimers();
+  if (volumePopoverOpen || volumePopoverPinned) {
+    setVolumePopoverState(false, false);
+  }
+}
+
+function setFollowPopoverState(open: boolean, pinned?: boolean): void {
+  if (open && (volumePopoverOpen || volumePopoverPinned)) {
+    closeVolumePopover();
+  }
+  followPopoverOpen = open;
+  if (typeof pinned === 'boolean') {
+    followPopoverPinned = pinned;
+  } else if (!open) {
+    followPopoverPinned = false;
+  }
+  if (followPopoverEl) {
+    followPopoverEl.classList.toggle('is-hidden', !followPopoverOpen);
+    followPopoverEl.setAttribute('aria-hidden', String(!followPopoverOpen));
+  }
+  if (btnHeaderFollowEl) {
+    btnHeaderFollowEl.classList.toggle('is-follow-active', followPopoverOpen || followPopoverPinned);
+    btnHeaderFollowEl.setAttribute('aria-expanded', String(followPopoverOpen));
+  }
+  if (followPopoverOpen) {
+    positionFollowPopoverCaret();
+  }
+}
+
+function closeFollowPopover(): void {
+  clearFollowHoverTimers();
+  if (followPopoverOpen || followPopoverPinned) {
+    setFollowPopoverState(false, false);
+  }
+}
 const tailModeBadgeEl = document.getElementById('tail-mode-badge') as HTMLSpanElement;
 const tailKeysCountEl = document.getElementById('tail-keys-count') as HTMLSpanElement;
 const treatFedBadgeEl = document.getElementById('treat-fed-badge') as HTMLSpanElement | null;
@@ -835,6 +1111,9 @@ if (typeof window !== 'undefined') {
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      volumeSliderDragging = false;
+      closeFollowPopover();
+      closeVolumePopover();
       flushCurrentTabScroll();
       syncVisitDrawerOpenState(false);
     } else {
@@ -1301,6 +1580,8 @@ function renderFooterUpdateState(customLabel?: string, ready = false): void {
 }
 
 function closeMenu(): void {
+  closeFollowPopover();
+  closeVolumePopover();
   flushCurrentTabScroll();
   syncVisitDrawerOpenState(false);
   void invoke('close_context_menu');
@@ -1371,13 +1652,26 @@ function updateVolumeSliderVisual(volumeVal: number | undefined, mutedFlag: bool
     volumeSliderEl.style.setProperty('--pct', `${pctNum}%`);
     volumeSliderEl.classList.toggle('is-muted', effectivelyMuted);
   }
+  if (headerVolumeSliderEl) {
+    headerVolumeSliderEl.value = String(pctNum);
+    headerVolumeSliderEl.style.setProperty('--pct', `${pctNum}%`);
+    headerVolumeSliderEl.classList.toggle('is-muted', effectivelyMuted);
+  }
   if (volumeValueEl) {
     volumeValueEl.textContent = effectivelyMuted ? t('menu.muted_short') : `${pctNum}%`;
     volumeValueEl.classList.toggle('is-muted', effectivelyMuted);
   }
+  if (headerVolumeValueEl) {
+    headerVolumeValueEl.textContent = effectivelyMuted ? t('menu.muted_short') : `${pctNum}%`;
+    headerVolumeValueEl.classList.toggle('is-muted', effectivelyMuted);
+  }
   if (btnVolumeMuteEl) {
     btnVolumeMuteEl.classList.toggle('is-muted', effectivelyMuted);
     btnVolumeMuteEl.setAttribute('aria-pressed', effectivelyMuted ? 'true' : 'false');
+  }
+  if (btnHeaderVolumeMuteEl) {
+    btnHeaderVolumeMuteEl.classList.toggle('is-muted', effectivelyMuted);
+    btnHeaderVolumeMuteEl.setAttribute('aria-pressed', effectivelyMuted ? 'true' : 'false');
   }
   if (btnHeaderMuteEl) {
     btnHeaderMuteEl.classList.toggle('is-muted', effectivelyMuted);
@@ -2523,6 +2817,7 @@ function syncUI(): void {
   document.documentElement.dir = localeDirection(curLoc);
   applyDomTranslations();
   syncCustomBilingualLabels();
+  syncFollowPopoverUI();
 
   if (lockKbdEl) {
     lockKbdEl.textContent = isMacPlatform() ? 'Option' : 'Alt';
@@ -3556,12 +3851,13 @@ async function bootstrap(): Promise<void> {
           void invoke('open_wardrobe_window').catch(() => {});
           break;
         case 'copy-visit-uid': {
-          const uid = getOrCreateVisitUid();
-          void copyTextToClipboard(uid).then((ok) => {
-            if (ok) {
-              showMenuVisitBanner(`✓ 已复制 ${uid}！快发给好友`, 'ok', false);
-            }
-          });
+          void resolveCanonicalMenuVisitUid(inTauriMode).then((uid) =>
+            copyTextToClipboard(uid).then((ok) => {
+              if (ok) {
+                showMenuVisitBanner(`✓ 已复制 ${uid}！快发给好友`, 'ok', false);
+              }
+            }),
+          );
           break;
         }
         case 'visit-knock': {
@@ -3613,8 +3909,8 @@ async function bootstrap(): Promise<void> {
             break;
           }
           if (uidInput) uidInput.value = uid;
-          const myUid = lastMenuVisitSnap?.myUid || getOrCreateVisitUid();
-          if (uid === myUid) {
+          const myUid = lastMenuVisitSnap?.myUid || readStoredLocalVisitUid();
+          if (myUid && uid === myUid) {
             showMenuVisitBanner('不能加自己为好友哦~', 'warn', false);
             break;
           }
@@ -4649,6 +4945,215 @@ async function bootstrap(): Promise<void> {
 
   document.getElementById('btn-close-menu')?.addEventListener('click', () => closeMenu());
 
+  if (btnHeaderFollowEl && followPopoverEl) {
+    syncFollowPopoverUI();
+    btnHeaderFollowEl.addEventListener('mouseenter', () => {
+      clearFollowHoverTimers();
+      if (!followPopoverOpen) {
+        followHoverOpenTimer = window.setTimeout(() => {
+          followHoverOpenTimer = null;
+          setFollowPopoverState(true);
+        }, 140);
+      }
+    });
+    btnHeaderFollowEl.addEventListener('mouseleave', () => {
+      if (followPopoverPinned) return;
+      clearFollowHoverTimers();
+      followHoverCloseTimer = window.setTimeout(() => {
+        followHoverCloseTimer = null;
+        setFollowPopoverState(false, false);
+      }, 180);
+    });
+    followPopoverEl.addEventListener('mouseenter', () => {
+      clearFollowHoverTimers();
+    });
+    followPopoverEl.addEventListener('mouseleave', () => {
+      if (followPopoverPinned) return;
+      clearFollowHoverTimers();
+      followHoverCloseTimer = window.setTimeout(() => {
+        followHoverCloseTimer = null;
+        setFollowPopoverState(false, false);
+      }, 180);
+    });
+    btnHeaderFollowEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearFollowHoverTimers();
+      if (followPopoverOpen && followPopoverPinned) {
+        setFollowPopoverState(false, false);
+      } else {
+        setFollowPopoverState(true, true);
+      }
+    });
+    followPopoverEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+    });
+  }
+
+  btnFollowCopyDyEl?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void copyTextToClipboard(FOLLOW_DOUYIN_ID)
+      .then((ok) => {
+        if (!ok || !btnFollowCopyDyEl) return;
+        const copy = getFollowPopoverCopy();
+        btnFollowCopyDyEl.classList.add('is-copied');
+        btnFollowCopyDyEl.textContent = copy.copiedBtn;
+        if (followCopyResetTimer !== null) {
+          window.clearTimeout(followCopyResetTimer);
+        }
+        followCopyResetTimer = window.setTimeout(() => {
+          followCopyResetTimer = null;
+          if (!btnFollowCopyDyEl) return;
+          btnFollowCopyDyEl.classList.remove('is-copied');
+          btnFollowCopyDyEl.textContent = getFollowPopoverCopy().copyBtn;
+        }, 1800);
+      })
+      .catch(() => {});
+  });
+
+  const openFollowUrl = (url: string) => {
+    closeFollowPopover();
+    if (!inTauriMode) {
+      window.open(url, '_blank', 'noopener');
+      return;
+    }
+    void invoke('open_release_page', { url }).catch(() => {});
+  };
+
+  btnFollowOpenGhEl?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openFollowUrl('https://github.com/qianyiai/KuroCat/');
+  });
+
+  btnFollowOpenDiscEl?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openFollowUrl('https://github.com/qianyiai/KuroCat/discussions');
+  });
+
+  if (btnHeaderMuteEl && volumePopoverEl) {
+    btnHeaderMuteEl.addEventListener('mouseenter', () => {
+      clearVolumeHoverTimers();
+      if (!volumePopoverOpen) {
+        volumeHoverOpenTimer = window.setTimeout(() => {
+          volumeHoverOpenTimer = null;
+          setVolumePopoverState(true);
+        }, 120);
+      }
+    });
+    btnHeaderMuteEl.addEventListener('mouseleave', () => {
+      if (volumePopoverPinned || volumeSliderDragging) return;
+      clearVolumeHoverTimers();
+      volumeHoverCloseTimer = window.setTimeout(() => {
+        volumeHoverCloseTimer = null;
+        if (!volumePopoverPinned && !volumeSliderDragging) {
+          setVolumePopoverState(false, false);
+        }
+      }, 180);
+    });
+    volumePopoverEl.addEventListener('mouseenter', () => {
+      clearVolumeHoverTimers();
+    });
+    volumePopoverEl.addEventListener('mouseleave', () => {
+      if (volumePopoverPinned || volumeSliderDragging) return;
+      clearVolumeHoverTimers();
+      volumeHoverCloseTimer = window.setTimeout(() => {
+        volumeHoverCloseTimer = null;
+        if (!volumePopoverPinned && !volumeSliderDragging) {
+          setVolumePopoverState(false, false);
+        }
+      }, 180);
+    });
+    btnHeaderMuteEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearVolumeHoverTimers();
+      if (volumePopoverOpen && volumePopoverPinned) {
+        setVolumePopoverState(false, false);
+      } else {
+        setVolumePopoverState(true, true);
+      }
+    });
+    let wheelVolumeCommitTimer: number | null = null;
+    const nudgeHeaderVolume = (e: WheelEvent): void => {
+      e.preventDefault();
+      e.stopPropagation();
+      const curPct = Math.round(normalizeVolume(settings.soundVolume) * 100);
+      const basePct = settings.soundMuted ? 0 : curPct;
+      const step = e.deltaY < 0 ? 5 : -5;
+      const nextPct = Math.max(0, Math.min(100, basePct + step));
+      const nextVol = nextPct / 100;
+      const nextMuted = nextPct === 0;
+      settings.soundVolume = nextVol;
+      settings.soundMuted = nextMuted;
+      updateVolumeSliderVisual(nextVol, nextMuted);
+      void invoke('preview_sound_volume', { volume: nextVol, muted: nextMuted }).catch(() => {});
+      if (wheelVolumeCommitTimer !== null) {
+        window.clearTimeout(wheelVolumeCommitTimer);
+      }
+      wheelVolumeCommitTimer = window.setTimeout(() => {
+        wheelVolumeCommitTimer = null;
+        void applySettingsPatch({ soundVolume: nextVol, soundMuted: nextMuted });
+      }, 180);
+    };
+    btnHeaderMuteEl.addEventListener('wheel', nudgeHeaderVolume, { passive: false });
+    volumePopoverEl.addEventListener('wheel', nudgeHeaderVolume, { passive: false });
+  }
+
+  if (headerVolumeSliderEl) {
+    headerVolumeSliderEl.addEventListener('pointerdown', () => {
+      volumeSliderDragging = true;
+      clearVolumeHoverTimers();
+    });
+    headerVolumeSliderEl.addEventListener('input', () => {
+      volumeSliderDragging = true;
+      const nextVol = Math.max(0, Math.min(1, Number(headerVolumeSliderEl.value) / 100));
+      const nextMuted = nextVol <= 0.001;
+      updateVolumeSliderVisual(nextVol, nextMuted);
+      void invoke('preview_sound_volume', { volume: nextVol, muted: nextMuted }).catch(() => {});
+    });
+    const commitHeaderSliderVolume = () => {
+      volumeSliderDragging = false;
+      const nextVol = Math.max(0, Math.min(1, Number(headerVolumeSliderEl.value) / 100));
+      const nextMuted = nextVol <= 0.001;
+      void applySettingsPatch({ soundVolume: nextVol, soundMuted: nextMuted });
+    };
+    const finishSliderDrag = (ev?: PointerEvent) => {
+      if (!volumeSliderDragging) return;
+      volumeSliderDragging = false;
+      if (
+        volumePopoverOpen &&
+        !volumePopoverPinned &&
+        ev &&
+        ev.target instanceof Node &&
+        !volumePopoverEl?.contains(ev.target) &&
+        !btnHeaderMuteEl?.contains(ev.target)
+      ) {
+        clearVolumeHoverTimers();
+        volumeHoverCloseTimer = window.setTimeout(() => {
+          volumeHoverCloseTimer = null;
+          if (!volumePopoverPinned && !volumeSliderDragging) {
+            setVolumePopoverState(false, false);
+          }
+        }, 180);
+      }
+    };
+    headerVolumeSliderEl.addEventListener('change', commitHeaderSliderVolume);
+    headerVolumeSliderEl.addEventListener('pointerup', finishSliderDrag);
+    window.addEventListener('pointerup', finishSliderDrag);
+    window.addEventListener('pointercancel', finishSliderDrag);
+  }
+
+  if (headerVolumeValueEl) {
+    headerVolumeValueEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      volumeSliderDragging = false;
+      const curVol = normalizeVolume(settings.soundVolume);
+      const currentlyMuted = Boolean(settings.soundMuted) || curVol <= 0.001;
+      const nextVol = currentlyMuted ? (curVol <= 0.001 ? 1.0 : curVol) : 1.0;
+      updateVolumeSliderVisual(nextVol, false);
+      void invoke('preview_sound_volume', { volume: nextVol, muted: false }).catch(() => {});
+      void applySettingsPatch({ soundVolume: nextVol, soundMuted: false });
+    });
+  }
+
   if (btnPauseHotkeyEl) {
     btnPauseHotkeyEl.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -4690,6 +5195,9 @@ async function bootstrap(): Promise<void> {
   }
 
   window.addEventListener('blur', () => {
+    volumeSliderDragging = false;
+    closeFollowPopover();
+    closeVolumePopover();
     flushCurrentTabScroll();
     syncVisitDrawerOpenState(false);
     if (recordingPauseHotkey) {
@@ -4717,6 +5225,23 @@ async function bootstrap(): Promise<void> {
   });
 
   window.addEventListener('click', (e) => {
+    if (
+      followPopoverOpen &&
+      e.target instanceof Node &&
+      !followPopoverEl?.contains(e.target) &&
+      !btnHeaderFollowEl?.contains(e.target)
+    ) {
+      closeFollowPopover();
+    }
+    if (
+      volumePopoverOpen &&
+      !volumeSliderDragging &&
+      e.target instanceof Node &&
+      !volumePopoverEl?.contains(e.target) &&
+      !btnHeaderMuteEl?.contains(e.target)
+    ) {
+      closeVolumePopover();
+    }
     if (
       recordingPauseHotkey &&
       e.target instanceof Node &&
@@ -4815,6 +5340,12 @@ async function bootstrap(): Promise<void> {
       !isInlineTextInputFocused() &&
       !isSkillTextInputFocused()
     ) {
+      if (followPopoverOpen || volumePopoverOpen) {
+        e.preventDefault();
+        closeFollowPopover();
+        closeVolumePopover();
+        return;
+      }
       closeMenu();
     }
   });
@@ -5139,6 +5670,9 @@ async function bootstrap(): Promise<void> {
   );
 
   await listen('kuro-menu-opened', async () => {
+    volumeSliderDragging = false;
+    closeFollowPopover();
+    closeVolumePopover();
     const openEpoch = userTabClickEpoch;
     try {
       const [
@@ -5183,7 +5717,8 @@ async function bootstrap(): Promise<void> {
       }
       // Preserve user's last active tab when reopening the menu (never force back to Appearance).
       if (userTabClickEpoch === openEpoch) {
-        switchTab(shouldStayOnInteractTab() ? 'interact' : activeTab, false);
+        const preferredSkillTab = getPreferredSkillWorkflowTab();
+        switchTab(preferredSkillTab ?? (shouldStayOnInteractTab() ? 'interact' : activeTab), false);
       }
       recordingPauseHotkey = false;
       recordingHudHotkey = false;
@@ -6248,8 +6783,36 @@ function getCurrentCatNameTagFallback(): string {
   return entry?.name?.trim().slice(0, 16) || '';
 }
 
+function readStoredLocalVisitUid(): string {
+  try {
+    const existing = localStorage.getItem(VISIT_UID_STORAGE_KEY);
+    if (existing && isCanonicalOwnUid(existing)) return existing;
+  } catch {
+    // ignore storage errors
+  }
+  return '';
+}
+
+async function resolveCanonicalMenuVisitUid(useTauri: boolean): Promise<string> {
+  if (lastMenuVisitSnap?.myUid && isCanonicalOwnUid(lastMenuVisitSnap.myUid)) {
+    return lastMenuVisitSnap.myUid;
+  }
+  const existingLocalUid = readStoredLocalVisitUid();
+  if (useTauri) {
+    try {
+      const synced = await invoke<string>('sync_client_uid', { uid: existingLocalUid || '' });
+      if (synced && isCanonicalOwnUid(synced)) {
+        return saveVisitUid(synced);
+      }
+    } catch {
+      // fall through to local UID fallback
+    }
+  }
+  return existingLocalUid || getOrCreateVisitUid();
+}
+
 async function initMenuVisitDrawer(inTauri: boolean): Promise<void> {
-  const uid = getOrCreateVisitUid();
+  const uid = await resolveCanonicalMenuVisitUid(inTauri);
   const nick = getSavedVisitNick(getCurrentCatNameTagFallback());
   renderMenuVisitSnapshot({
     myUid: uid,

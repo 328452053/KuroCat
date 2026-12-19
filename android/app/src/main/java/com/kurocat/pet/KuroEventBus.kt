@@ -21,6 +21,13 @@ interface KuroPetListener {
     fun onOverlayFishingCommand(action: String, arg: String? = null) {}
     fun onKnittingStateChanged(state: KuroKnittingState, source: String) {}
     fun onOverlayKnittingCommand(action: String, arg: String? = null) {}
+    fun onCafeStateChanged(active: Boolean, source: String) {}
+    fun onOverlayCafeCommand(action: String, arg: String? = null) {}
+    fun onWardrobeChanged() {}
+    fun onVisitStateChanged(snapshotJson: String) {}
+    fun onVisitRoomChanged(active: Boolean, roomJson: String?) {}
+    fun onVisitRelayMessage(msgJson: String) {}
+    fun onVisitUidUpdated(uid: String) {}
 }
 
 object KuroEventBus {
@@ -31,6 +38,9 @@ object KuroEventBus {
     val overlayHidden = AtomicBoolean(false)
     val overlayFishingActive = AtomicBoolean(false)
     val previewFishingActive = AtomicBoolean(false)
+    val overlayCafeActive = AtomicBoolean(false)
+    val previewCafeActive = AtomicBoolean(false)
+    val overlayVisitActive = AtomicBoolean(false)
     val mainActivityResumed = AtomicBoolean(false)
     val accessibilityConnected = AtomicBoolean(false)
     val privacyActive = AtomicBoolean(false)
@@ -49,6 +59,9 @@ object KuroEventBus {
 
     fun isAnyFishingActive(): Boolean =
         overlayFishingActive.get() || previewFishingActive.get()
+
+    fun isAnyCafeActive(): Boolean =
+        overlayCafeActive.get() || previewCafeActive.get()
 
     private fun recomputeImeVisibility() {
         val next = systemImeVisible.get() || inAppImeVisible.get()
@@ -84,12 +97,18 @@ object KuroEventBus {
         if (Log.isLoggable("KuroCat", Log.DEBUG)) {
             Log.d("KuroCat", "typingBurst kind=$kind count=$count")
         }
+        if (!privacyActive.get()) {
+            KuroVisitManager.onLocalTypingActivity()
+        }
         mainHandler.post {
             listeners.forEach { it.onTypingBurst(count, kind) }
         }
     }
 
     fun postHardwareKey(vk: Int, isDown: Boolean, repeat: Boolean = false) {
+        if (isDown && !repeat && !privacyActive.get()) {
+            KuroVisitManager.onLocalTypingActivity()
+        }
         mainHandler.post {
             listeners.forEach { it.onHardwareKey(vk, isDown, repeat) }
         }
@@ -157,6 +176,7 @@ object KuroEventBus {
         if (!running) {
             overlayHidden.set(false)
             overlayFishingActive.set(false)
+            overlayCafeActive.set(false)
         }
         mainHandler.post {
             listeners.forEach { it.onOverlayStateChanged(running) }
@@ -185,6 +205,49 @@ object KuroEventBus {
     fun postOverlayKnittingCommand(action: String, arg: String? = null) {
         mainHandler.post {
             listeners.forEach { it.onOverlayKnittingCommand(action, arg) }
+        }
+    }
+
+    fun postCafeStateChanged(active: Boolean, source: String) {
+        mainHandler.post {
+            listeners.forEach { it.onCafeStateChanged(active, source) }
+        }
+    }
+
+    fun postOverlayCafeCommand(action: String, arg: String? = null) {
+        mainHandler.post {
+            listeners.forEach { it.onOverlayCafeCommand(action, arg) }
+        }
+    }
+
+    fun postWardrobeChanged() {
+        mainHandler.post {
+            listeners.forEach { it.onWardrobeChanged() }
+        }
+    }
+
+    fun postVisitStateChanged(snapshotJson: String) {
+        mainHandler.post {
+            listeners.forEach { it.onVisitStateChanged(snapshotJson) }
+        }
+    }
+
+    fun postVisitRoomChanged(active: Boolean, roomJson: String?) {
+        overlayVisitActive.set(active)
+        mainHandler.post {
+            listeners.forEach { it.onVisitRoomChanged(active, roomJson) }
+        }
+    }
+
+    fun postVisitRelayMessage(msgJson: String) {
+        mainHandler.post {
+            listeners.forEach { it.onVisitRelayMessage(msgJson) }
+        }
+    }
+
+    fun postVisitUidUpdated(uid: String) {
+        mainHandler.post {
+            listeners.forEach { it.onVisitUidUpdated(uid) }
         }
     }
 }

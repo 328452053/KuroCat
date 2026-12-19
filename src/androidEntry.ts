@@ -3,6 +3,29 @@ import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
 import { buildNameTagConfigForCat, type CatNameTagMap } from './catNameTag';
 import type { DesktopFishingController } from './fishingDesktop';
 import type { DesktopFishingController2D } from './fishingDesktop2d';
+import type { DesktopCafeController } from './catCafeDesktop';
+import type { AndroidVisitGuestController, AndroidVisitRoomPayload } from './androidVisitGuest';
+import {
+  AndroidWardrobeRenderer,
+  buildAndroidVisitHostAppearance,
+  buildEffectiveLoadout,
+  clearAndroidWardrobeCaches,
+  fetchCachedCommunitySpec,
+  fetchCachedSkinPackage,
+  getOpen3DSpecFromPackage,
+  getSprite2DSpecFromPackage,
+  hasAnyActiveAccessory,
+  hasAnyCustomParts,
+  isAndroidSkinFeline,
+  isOpenPlazaCharacter,
+  loadWardrobeAccessoriesModule,
+  loadWardrobeParts2DModule,
+  type AndroidActiveAccessoriesPayload,
+  type AndroidWardrobeBridgePayload,
+  type AndroidWardrobeSkinMeta,
+} from './androidWardrobeHelper';
+import type { CatSkinConfig } from './catSkins';
+import type { AccessorySlot, PlazaAdoptPackage } from './wardrobeTypes';
 import {
   cloneFishingSnapshot,
   consumeFishingTreatOnSnapshot,
@@ -70,7 +93,10 @@ interface AndroidSettingsPayload {
   opacity?: number;
   showKeyBubbles?: boolean;
   soundEnabled?: boolean;
+  idlePurrEnabled?: boolean;
   typingSoundEnabled?: boolean;
+  soundVolume?: number;
+  soundMuted?: boolean;
   audioMuted?: boolean;
   privacyMode?: boolean;
   headphones?: boolean;
@@ -85,6 +111,7 @@ interface AndroidSettingsPayload {
   companionNightLamp?: boolean;
   fishingState?: Partial<FishingSnapshot>;
   knittingState?: Partial<KnittingPersistedState>;
+  wardrobe?: AndroidWardrobeBridgePayload;
 }
 
 const canvas = document.getElementById('pet-canvas') as HTMLCanvasElement;
@@ -93,6 +120,12 @@ const petStageEl = document.getElementById('pet-stage') as HTMLDivElement | null
 const fishingHudCanvasEl = document.getElementById('fishing-hud-canvas') as HTMLCanvasElement | null;
 const fishingTopBarEl = document.getElementById('fishing-top-bar') as HTMLElement | null;
 const fishingCrownChoiceEl = document.getElementById('fishing-crown-choice') as HTMLElement | null;
+const cafeHudCanvasEl = document.getElementById('cafe-hud-canvas') as HTMLCanvasElement | null;
+const cafeTopBarEl = document.getElementById('cafe-top-bar') as HTMLElement | null;
+const visitGuestLayerEl = document.getElementById('visit-guest-layer') as HTMLDivElement | null;
+let visitGuestCanvasEl = document.getElementById('visit-guest-canvas') as HTMLCanvasElement | null;
+const visitGuestBubbleEl = document.getElementById('visit-guest-bubble') as HTMLDivElement | null;
+const visitHostBubbleEl = document.getElementById('visit-host-bubble') as HTMLDivElement | null;
 const companionLampCloseEl = document.getElementById('companion-lamp-close') as HTMLButtonElement | null;
 const santaHatBubbleEl = document.getElementById('santa-hat-bubble') as HTMLDivElement | null;
 const santaHatBubbleTextEl = document.getElementById('santa-hat-bubble-text') as HTMLSpanElement | null;
@@ -145,6 +178,8 @@ let currentFpsCap = 0;
 let currentPrivacyMode = false;
 let currentShowBubbles = true;
 let currentSoundEnabled = true;
+let currentIdlePurrEnabled = false;
+let currentSoundVolume = 1.0;
 let currentAudioMuted = false;
 let currentHostRole: AndroidHostRole = 'preview';
 let currentCountTypingKeys = true;
@@ -156,9 +191,33 @@ let lastTreatFedCount2d = 0;
 let lastTreatFedCount3d = 0;
 let previewPettingActive = false;
 let previewTouchStartedInTreat = false;
-let currentSkin = BUILTIN_WEB_CATS[0];
+let currentSkin: CatSkinConfig = BUILTIN_WEB_CATS[0];
 let currentCompanionNightLamp = true;
 let androidNightLampLit = false;
+
+// ---- Skins Plaza / Wardrobe State ----
+const wardrobeRenderer = new AndroidWardrobeRenderer();
+let activeWardrobeMeta: AndroidWardrobeSkinMeta | null = null;
+let activeWardrobePkg: PlazaAdoptPackage | null = null;
+let activeBridgeAccessories: AndroidActiveAccessoriesPayload | null = null;
+let activeWardrobePackageUrl: string | null = null;
+let wardrobeFetchSeq = 0;
+let lastPushedAppearanceJson = '';
+
+// ---- 3D Cat Café State & Lazy Controller ----
+let cafeModeActive = false;
+let cafePendingStart = false;
+let cafeController: DesktopCafeController | null = null;
+let cafeControllerEngine: KuroCatEngine3D | null = null;
+let cafeLoadingPromise: Promise<DesktopCafeController | null> | null = null;
+
+// ---- Online Visit Multiplayer Side-by-Side Guest State ----
+let visitRoomActive = false;
+let visitGuestController: AndroidVisitGuestController | null = null;
+let visitGuestLoadingPromise: Promise<AndroidVisitGuestController | null> | null = null;
+let pendingVisitRoomPayload: AndroidVisitRoomPayload | null = null;
+let pendingVisitRelays: Array<Record<string, unknown>> = [];
+let visitInitSeq = 0;
 
 const NIGHT_LAMP_DISMISSED_UNTIL_KEY = 'kurocat_night_lamp_dismissed_until_v1';
 
@@ -196,8 +255,15 @@ function normalizeRenderMode(raw: unknown): RenderMode {
 }
 
 function wants3DNow(): boolean {
-  if (currentSkin.id === 'dafeiyu' || webgl3dUnavailable) return false;
+  if (webgl3dUnavailable) return false;
+  if (cafeModeActive || cafePendingStart) return true;
+  if (currentSkin.id === 'dafeiyu') return false;
   if (currentSkin.id === 'naiwa') return true;
+  const kind = activeWardrobePkg?.characterKind || activeWardrobeMeta?.characterKind;
+  if (kind === 'sprite_2d' || Boolean(activeWardrobePkg?.sprite2d)) return false;
+  if (kind === 'procedural_3d' || kind === 'glb_3d' || Boolean(activeWardrobePkg?.procedural3d) || Boolean(activeWardrobePkg?.glb3d)) {
+    return true;
+  }
   return currentRenderMode !== '2d';
 }
 
@@ -227,6 +293,10 @@ interface KuroAndroidHostBridge {
   getFishingStateJson?: () => string;
   onFishingStateChanged?: (json: string) => void;
   onFishingDragRequested?: () => void;
+  onInteractiveDragRequested?: () => void;
+  onCafeStateChanged?: (active: boolean) => void;
+  onVisitHostAppearance?: (json: string) => void;
+  onVisitGuestTap?: (zone: string) => void;
   getKnittingStateJson?: () => string;
   onKnittingStateChanged?: (json: string) => void;
   onSantaBubbleVisible?: (visible: boolean) => void;
@@ -445,7 +515,7 @@ function syncKnittingStateToHost(force = false): void {
 }
 
 function getActiveKnittingUnlockBubbleKind(): 'hat' | 'scarf' | null {
-  if (currentPrivacyMode || treatActive || fishingSnapshot.active) return null;
+  if (currentPrivacyMode || treatActive || fishingSnapshot.active || cafeModeActive || visitRoomActive) return null;
   if (knittingState.santaHatUnlocked && !knittingState.santaHatBubbleDismissed) return 'hat';
   if (knittingState.christmasScarfUnlocked && !knittingState.christmasScarfBubbleDismissed) {
     return 'scarf';
@@ -648,11 +718,14 @@ function shouldShowAndroidNightLamp(): boolean {
     currentPrivacyMode ||
     treatActive ||
     fishingSnapshot.active ||
-    fishingController?.isActive()
+    fishingController?.isActive() ||
+    cafeModeActive
   ) {
     return false;
   }
-  if (isNonCatBreedId(currentSkin.id)) return false;
+  if (isNonCatBreedId(currentSkin.id) || isOpenPlazaCharacter(activeWardrobePkg, activeWardrobeMeta)) {
+    return false;
+  }
   const hour = new Date().getHours();
   if (hour < 18 && hour >= 6) return false;
   if (isNightLampDismissedToday()) return false;
@@ -671,9 +744,9 @@ function positionAndroidNightLampClosePill(): boolean {
   const relY = Math.max(28, Math.min(stageRect.height - 6, pt.y - stageRect.top - 6));
   companionLampCloseEl.style.left = `${Math.round(relX)}px`;
   companionLampCloseEl.style.top = `${Math.round(relY)}px`;
-  const offLabel = t('menu.nightLampOff');
+  const offLabel = t('companion.lamp_close_btn');
   companionLampCloseEl.textContent =
-    offLabel && offLabel !== 'menu.nightLampOff' ? `× ${offLabel}` : '× 关灯';
+    offLabel && offLabel !== 'companion.lamp_close_btn' ? `× ${offLabel}` : '× 关灯';
   return true;
 }
 
@@ -806,7 +879,12 @@ function buildFishingCallbacks(): DesktopFishingCallbacks {
     onDragWindowRequested() {
       if (currentHostRole !== 'overlay') return;
       try {
-        getAndroidHost()?.onFishingDragRequested?.();
+        const host = getAndroidHost();
+        if (typeof host?.onInteractiveDragRequested === 'function') {
+          host.onInteractiveDragRequested();
+        } else {
+          host?.onFishingDragRequested?.();
+        }
       } catch {
         // optional host bridge
       }
@@ -815,9 +893,418 @@ function buildFishingCallbacks(): DesktopFishingCallbacks {
       return currentAudioMuted || !currentSoundEnabled;
     },
     getSoundVolume() {
-      return 1.0;
+      return currentSoundVolume;
     },
   };
+}
+
+// ---- 3D Cat Café Mode (Lazy-Loaded) ----
+
+function notifyHostCafeState(active: boolean): void {
+  try {
+    getAndroidHost()?.onCafeStateChanged?.(Boolean(active));
+  } catch {
+    // optional host bridge
+  }
+}
+
+function disposeCafeController(): void {
+  const wasActive = cafeModeActive;
+  if (cafeController) {
+    try {
+      cafeController.dispose();
+    } catch {
+      // ignore dispose errors
+    }
+    cafeController = null;
+    cafeControllerEngine = null;
+  }
+  cafeModeActive = false;
+  cafePendingStart = false;
+  if (!fishingSnapshot.active) {
+    engine3d?.setExternalRenderHook(null);
+  }
+  if (wasActive) {
+    notifyHostCafeState(false);
+    notifyHostMemoryTrimHint();
+  }
+}
+
+function stopCafeAndroid(): void {
+  const wasActive = cafeModeActive || Boolean(cafeController?.isActive());
+  cafePendingStart = false;
+  if (cafeController?.isActive()) {
+    cafeController.stop();
+  }
+  cafeModeActive = false;
+  if (!fishingSnapshot.active) {
+    engine3d?.setExternalRenderHook(null);
+  }
+  if (wasActive) {
+    notifyHostCafeState(false);
+    syncAndroidNightLamp(false);
+    syncSantaHatBubbleUI();
+    if (currentRenderMode === '2d' && active3d) {
+      activateRenderEngine();
+    }
+  }
+}
+
+async function ensureCafeController(): Promise<DesktopCafeController | null> {
+  if (!engine3d || !cafeHudCanvasEl || !cafeTopBarEl) return null;
+  if (cafeController && cafeControllerEngine === engine3d) {
+    return cafeController;
+  }
+  if (cafeController) {
+    disposeCafeController();
+  }
+  if (!cafeLoadingPromise) {
+    const targetEngine = engine3d;
+    cafeLoadingPromise = import('./catCafeDesktop')
+      .then(({ DesktopCafeController: CafeCtor }) => {
+        if (!engine3d || engine3d !== targetEngine || engine3d.isContextLost()) {
+          return null;
+        }
+        const ctrl = new CafeCtor(engine3d, cafeHudCanvasEl, cafeTopBarEl, {
+          onExitRequested: () => stopCafeAndroid(),
+          onDragWindowRequested: () => {
+            if (currentHostRole !== 'overlay') return;
+            try {
+              const host = getAndroidHost();
+              if (typeof host?.onInteractiveDragRequested === 'function') {
+                host.onInteractiveDragRequested();
+              } else {
+                host?.onFishingDragRequested?.();
+              }
+            } catch {
+              // optional host bridge
+            }
+          },
+          isSoundMuted: () => currentAudioMuted || !currentSoundEnabled,
+          getSoundVolume: () => currentSoundVolume,
+          isPrivacyActive: () => currentPrivacyMode,
+        });
+        // Bind touch pointerdown on Café drag pill so dragging works smoothly on Android touchscreens
+        const dragBtn = cafeTopBarEl.querySelector('.kc-cafe-drag-btn');
+        if (dragBtn) {
+          dragBtn.addEventListener('pointerdown', (ev) => {
+            ev.stopPropagation();
+            if (currentHostRole !== 'overlay') return;
+            try {
+              const host = getAndroidHost();
+              if (typeof host?.onInteractiveDragRequested === 'function') {
+                host.onInteractiveDragRequested();
+              } else {
+                host?.onFishingDragRequested?.();
+              }
+            } catch {
+              // optional host bridge
+            }
+          });
+        }
+        cafeController = ctrl;
+        cafeControllerEngine = engine3d;
+        return ctrl;
+      })
+      .catch((err) => {
+        console.error('[KuroCat-Android] failed to load 3D cafe module:', err);
+        return null;
+      })
+      .finally(() => {
+        cafeLoadingPromise = null;
+      });
+  }
+  return await cafeLoadingPromise;
+}
+
+function isCafeUnsupportedNow(): boolean {
+  return currentSkin.id === 'dafeiyu' || isOpenPlazaCharacter(activeWardrobePkg, activeWardrobeMeta);
+}
+
+async function startCafeAndroid(): Promise<void> {
+  if (currentPrivacyMode || memoryTrimmedOffscreen || webgl3dUnavailable || isCafeUnsupportedNow()) {
+    cafePendingStart = false;
+    notifyHostCafeState(false);
+    return;
+  }
+  cancelPetBurst();
+  engine3d?.cancelHandover();
+  if (cafeModeActive) {
+    stopCafeAndroid();
+  }
+  if (treatActive) {
+    stopTreatEnginesSilently();
+    treatActive = false;
+    notifyHostTreatEnded(treatSessionId);
+  }
+  if (fishingSnapshot.active || fishingController?.isActive()) {
+    stopFishingAndroid();
+  }
+  if (!engine3d || !active3d) {
+    cafePendingStart = true;
+    activateRenderEngine();
+    return;
+  }
+  const ctrl = await ensureCafeController();
+  if (!ctrl || !engine3d || !active3d || currentPrivacyMode || memoryTrimmedOffscreen || isCafeUnsupportedNow()) {
+    cafePendingStart = false;
+    notifyHostCafeState(false);
+    return;
+  }
+  cafePendingStart = false;
+  cafeModeActive = true;
+  ctrl.syncAudioSettings();
+  ctrl.start();
+  syncAndroidNightLamp(false);
+  syncSantaHatBubbleUI();
+  notifyHostCafeState(true);
+}
+
+// ---- Skins Plaza Wardrobe Loadout & Visit Host Appearance Sync ----
+
+function getActiveCrownVariantForSync(): 'gold' | 'diamond' | 'twin' {
+  if (fishingSnapshot.twinCrownUnlocked && fishingSnapshot.wearTwinCrown) return 'twin';
+  if (fishingSnapshot.diamondCrownUnlocked && fishingSnapshot.wearDiamondCrown) return 'diamond';
+  return 'gold';
+}
+
+function isAnyCrownVisibleForSync(): boolean {
+  return Boolean(
+    (fishingSnapshot.twinCrownUnlocked && fishingSnapshot.wearTwinCrown) ||
+      (fishingSnapshot.diamondCrownUnlocked && fishingSnapshot.wearDiamondCrown) ||
+      (fishingSnapshot.crownUnlocked && fishingSnapshot.wearCrown),
+  );
+}
+
+function getEffectiveAndroidLoadout() {
+  return buildEffectiveLoadout(activeWardrobePkg, activeBridgeAccessories, {
+    headset: currentHeadphones && !isNonCatBreedId(currentSkin.id),
+    suppressHeadTop: isAnyCrownVisibleForSync() || isSantaHatActive(),
+    breedId: currentSkin.id,
+  });
+}
+
+function pushHostAppearanceToNative(force = false): void {
+  const host = getAndroidHost();
+  if (!host || typeof host.onVisitHostAppearance !== 'function') return;
+  try {
+    const app = buildAndroidVisitHostAppearance({
+      skin: currentSkin,
+      activePkg: activeWardrobePkg,
+      activeMeta: activeWardrobeMeta,
+      collar: isNonCatBreedId(currentSkin.id) ? 'none' : currentCollar,
+      nameTag: buildCurrentNameTagConfig(),
+      santaHat: isSantaHatActive(),
+      christmasScarf: isChristmasScarfActive(),
+      crownVisible: isAnyCrownVisibleForSync(),
+      crownVariant: getActiveCrownVariantForSync(),
+      renderMode: currentRenderMode,
+      loadout: getEffectiveAndroidLoadout(),
+      bridgeAcc: activeBridgeAccessories,
+    });
+    const json = JSON.stringify(app);
+    if (!force && json === lastPushedAppearanceJson) return;
+    lastPushedAppearanceJson = json;
+    host.onVisitHostAppearance(json);
+  } catch {
+    // ignore bridge errors
+  }
+}
+
+function hydrateWardrobeAssetsFromBridge(wardrobe?: AndroidWardrobeBridgePayload): void {
+  if (!wardrobe) return;
+  activeWardrobeMeta = wardrobe.activeSkinMeta ?? null;
+  activeBridgeAccessories = wardrobe.activeAccessories ?? null;
+  const pkgUrl = wardrobe.activeSkinPackageUrl || null;
+  const seq = ++wardrobeFetchSeq;
+
+  const promises: Array<Promise<unknown>> = [];
+
+  if (pkgUrl) {
+    const ver = activeWardrobeMeta?.importedAt ?? 0;
+    if (pkgUrl !== activeWardrobePackageUrl || !activeWardrobePkg || activeWardrobePkg.id !== activeWardrobeMeta?.id) {
+      activeWardrobePackageUrl = pkgUrl;
+      promises.push(
+        fetchCachedSkinPackage(pkgUrl, ver).then((pkg) => {
+          if (seq !== wardrobeFetchSeq) return;
+          activeWardrobePkg = pkg;
+          if (pkg?.skin) {
+            currentSkin = pkg.skin;
+          }
+        }),
+      );
+    }
+  } else {
+    activeWardrobePackageUrl = null;
+    activeWardrobePkg = null;
+  }
+
+  const commEntries = activeBridgeAccessories?.communitySlotEntries;
+  if (commEntries) {
+    const slots: AccessorySlot[] = ['headTop', 'face', 'neck'];
+    for (let i = 0; i < slots.length; i++) {
+      const entry = commEntries[slots[i]];
+      if (entry && entry.specUrl) {
+        promises.push(fetchCachedCommunitySpec(entry.specUrl));
+      }
+    }
+  }
+
+  if (promises.length > 0) {
+    void Promise.all(promises).then(() => {
+      if (seq !== wardrobeFetchSeq) return;
+      const loadout = getEffectiveAndroidLoadout();
+      const needs2dParts = Boolean(
+        activeWardrobePkg &&
+          (hasAnyCustomParts(activeWardrobePkg.customParts2D) ||
+            hasAnyCustomParts(activeWardrobePkg.customParts3D) ||
+            Boolean(currentSkin.rightEyeColorTop)),
+      );
+      const needs2dAcc = hasAnyActiveAccessory(loadout) || Boolean(loadout.headset && needs2dParts);
+      const modLoads: Array<Promise<unknown>> = [];
+      if (needs2dParts) modLoads.push(loadWardrobeParts2DModule());
+      if (needs2dAcc) modLoads.push(loadWardrobeAccessoriesModule());
+      const finish = () => {
+        if (seq !== wardrobeFetchSeq) return;
+        activateRenderEngine();
+        if (active3d && engine3d) {
+          syncEngine3DState();
+        } else if (engine) {
+          syncEngine2DState();
+        }
+        pushHostAppearanceToNative(true);
+      };
+      if (modLoads.length > 0) {
+        void Promise.all(modLoads).then(finish);
+      } else {
+        finish();
+      }
+    });
+  } else {
+    const loadout = getEffectiveAndroidLoadout();
+    if (hasAnyActiveAccessory(loadout)) {
+      void loadWardrobeAccessoriesModule().then(() => {
+        if (active3d && engine3d) syncEngine3DState();
+        else if (engine) syncEngine2DState();
+        pushHostAppearanceToNative();
+      });
+    }
+  }
+}
+
+// ---- Online Visit Multiplayer Side-by-Side Guest Lifecycle ----
+
+function replaceVisitGuestCanvas(): HTMLCanvasElement | null {
+  if (!visitGuestCanvasEl) return null;
+  const old = visitGuestCanvasEl;
+  const fresh = document.createElement('canvas');
+  fresh.id = 'visit-guest-canvas';
+  fresh.className = old.className;
+  old.replaceWith(fresh);
+  visitGuestCanvasEl = fresh;
+  return fresh;
+}
+
+function leaveVisitRoomAndroid(): void {
+  visitInitSeq += 1;
+  visitRoomActive = false;
+  pendingVisitRoomPayload = null;
+  pendingVisitRelays = [];
+  document.body.classList.remove('visit-room-active');
+  if (visitGuestController) {
+    visitGuestController.dispose();
+    visitGuestController = null;
+    replaceVisitGuestCanvas();
+    notifyHostMemoryTrimHint();
+  }
+  visitGuestLayerEl?.classList.add('hidden');
+  visitGuestBubbleEl?.classList.add('hidden');
+  visitHostBubbleEl?.classList.add('hidden');
+  if (active3d && engine3d) engine3d.resize();
+  else engine?.resize();
+  syncSantaHatBubbleUI();
+}
+
+async function enterVisitRoomAndroid(room: AndroidVisitRoomPayload): Promise<void> {
+  if (memoryTrimmedOffscreen || !visitGuestLayerEl || !visitGuestCanvasEl) return;
+  if (cafeModeActive) stopCafeAndroid();
+  if (fishingSnapshot.active || fishingController?.isActive()) stopFishingAndroid();
+
+  visitRoomActive = true;
+  pendingVisitRoomPayload = room;
+  document.body.classList.add('visit-room-active');
+  visitGuestLayerEl.classList.remove('hidden');
+  if (active3d && engine3d) engine3d.resize();
+  else engine?.resize();
+  syncSantaHatBubbleUI();
+
+  if (visitGuestController) {
+    visitGuestController.syncRoom(room);
+    pushHostAppearanceToNative(true);
+    return;
+  }
+
+  if (!visitGuestLoadingPromise) {
+    const seq = ++visitInitSeq;
+    visitGuestLoadingPromise = import('./androidVisitGuest')
+      .then(async ({ AndroidVisitGuestController: GuestCtor }) => {
+        if (!visitRoomActive || seq !== visitInitSeq || !visitGuestLayerEl || !visitGuestCanvasEl) {
+          return null;
+        }
+        const ctrl = new GuestCtor(
+          visitGuestLayerEl,
+          visitGuestCanvasEl,
+          visitGuestBubbleEl,
+          visitHostBubbleEl,
+          {
+            onHostPetted: () => {
+              triggerPetBurst();
+            },
+            onHostBooped: () => {
+              if (active3d && engine3d) engine3d.triggerBoopDemo();
+              else triggerPetBurst();
+            },
+            onHostTailPoked: () => {
+              if (active3d && engine3d) engine3d.triggerTailPokeDemo();
+              else triggerPetBurst();
+            },
+            onHostTreated: () => {
+              triggerPetBurst();
+            },
+          },
+        );
+        ctrl.setDisplaySleeping(displaySleeping);
+        await ctrl.init(pendingVisitRoomPayload || room);
+        if (!visitRoomActive || seq !== visitInitSeq) {
+          ctrl.dispose();
+          return null;
+        }
+        visitGuestController = ctrl;
+        if (pendingVisitRoomPayload && pendingVisitRoomPayload !== room) {
+          ctrl.syncRoom(pendingVisitRoomPayload);
+        }
+        const queued = pendingVisitRelays;
+        pendingVisitRelays = [];
+        for (let i = 0; i < queued.length; i++) {
+          ctrl.handleRelay(queued[i]);
+        }
+        pushHostAppearanceToNative(true);
+        window.requestAnimationFrame(() => {
+          if (visitRoomActive && visitGuestController === ctrl) {
+            ctrl.resize();
+          }
+        });
+        return ctrl;
+      })
+      .catch((err) => {
+        console.error('[KuroCat-Android] failed to load Visit guest renderer:', err);
+        return null;
+      })
+      .finally(() => {
+        visitGuestLoadingPromise = null;
+      });
+  }
+  await visitGuestLoadingPromise;
 }
 
 function disposeFishingController(handoff = false): void {
@@ -961,6 +1448,9 @@ async function startFishingAndroid(): Promise<void> {
   }
   cancelPetBurst();
   engine3d?.cancelHandover();
+  if (cafeModeActive) {
+    stopCafeAndroid();
+  }
   if (treatActive) {
     stopTreatEnginesSilently();
     treatActive = false;
@@ -1070,12 +1560,33 @@ function recordAndroidTypingKeys(
 
 function setDisplaySleeping(sleeping: boolean): void {
   const next = Boolean(sleeping);
-  if (displaySleeping === next) return;
+  const needsEngineWake =
+    !next &&
+    (memoryTrimmedOffscreen ||
+      (!engine && !engine3d) ||
+      Boolean(active3d && engine3d && engine3d.isContextLost()));
+  if (displaySleeping === next && !needsEngineWake) return;
   displaySleeping = next;
+  if (!next) {
+    memoryTrimmedOffscreen = false;
+  }
   fishingController?.onDisplaySleep?.(next);
+  visitGuestController?.setDisplaySleeping(next);
   engine?.setDisplaySleeping(next);
   engine3d?.setDisplaySleeping(next);
-  if (active3d && engine3d) {
+  if (needsEngineWake) {
+    if (engine3d && engine3d.isContextLost()) {
+      disposeEngine3D();
+    }
+    activateRenderEngine();
+    window.requestAnimationFrame(() => {
+      if (!displaySleeping && !memoryTrimmedOffscreen) {
+        if (active3d && engine3d) engine3d.resize();
+        else engine?.resize();
+        visitGuestController?.resize();
+      }
+    });
+  } else if (active3d && engine3d) {
     if (next) {
       engine3d.stop();
     } else if (wants3DNow() && !memoryTrimmedOffscreen) {
@@ -1122,6 +1633,10 @@ function disposeEngine3D(): void {
   if (fishingControllerKind === '3d') {
     disposeFishingController(false);
   }
+  if (cafeController) {
+    disposeCafeController();
+  }
+  wardrobeRenderer.dispose3D();
   if (!engine3d) return;
   const old = engine3d;
   engine3d = null;
@@ -1189,15 +1704,20 @@ function syncEngine2DState(): void {
   engine.setRenderScale(1.0);
   engine.syncPrivacyLabel();
   engine.setCatAppearance(currentSkin.id, currentSkin);
-  engine.setNameTag(buildCurrentNameTagConfig());
+  const spriteSpec = getSprite2DSpecFromPackage(activeWardrobePkg);
+  engine.setPlazaSprite2D(spriteSpec);
+  const isOpenChar = isOpenPlazaCharacter(activeWardrobePkg, activeWardrobeMeta);
+  const nonCatOrOpen = isNonCatBreedId(currentSkin.id) || isOpenChar;
+  engine.setPurrAllowed(isAndroidSkinFeline(currentSkin.id, activeWardrobePkg, activeWardrobeMeta));
+  engine.setNameTag(nonCatOrOpen ? { enabled: false, name: '' } : buildCurrentNameTagConfig());
   applyCrownVisibilityToEngines();
-  engine.setSantaHatVisible(isSantaHatActive());
-  engine.setChristmasScarfVisible(isChristmasScarfActive());
+  engine.setSantaHatVisible(!nonCatOrOpen && isSantaHatActive());
+  engine.setChristmasScarfVisible(!nonCatOrOpen && isChristmasScarfActive());
   engine.setKeyboardConfig(lastLayout ?? '65', lastOrient ?? 'cat');
   engine.showKeyBubbles = currentShowBubbles;
   engine.setPrivacyMode(currentPrivacyMode);
-  engine.setHeadphones(currentHeadphones && !isNonCatBreedId(currentSkin.id));
-  engine.setTabletActive(currentTabletOn && !isNonCatBreedId(currentSkin.id));
+  engine.setHeadphones(currentHeadphones && !nonCatOrOpen);
+  engine.setTabletActive(currentTabletOn && !nonCatOrOpen);
   engine.setGamepadActive(shouldUseGamepadNow());
   engine.setTailKeyConfig(currentTailKeyMode, DEFAULT_TAIL_KEY_IDS);
   engine.setFpsCap(
@@ -1228,6 +1748,11 @@ function ensureEngine2D(): Promise<KuroCatEngine | null> {
       created.onDeepSleep = () => {
         notifyHostMemoryTrimHint();
       };
+      wardrobeRenderer.attach2DHooks(created, canvas, () => ({
+        skin: currentSkin,
+        activePkg: activeWardrobePkg,
+        loadout: getEffectiveAndroidLoadout(),
+      }));
       engine = created;
       syncEngine2DState();
       return engine;
@@ -1240,32 +1765,46 @@ function ensureEngine2D(): Promise<KuroCatEngine | null> {
   return loading2dPromise;
 }
 
-function syncEngine3DState(prevSkinForHandover?: typeof currentSkin): void {
+function syncEngine3DState(prevSkinForHandover?: CatSkinConfig): void {
   if (!engine3d) return;
   const style = currentRenderMode === '3d-flat' ? '2d' : '3d';
   engine3d.setRenderStyle(style);
+  const isOpenChar = isOpenPlazaCharacter(activeWardrobePkg, activeWardrobeMeta);
+  const nonCatOrOpen = isNonCatBreedId(currentSkin.id) || isOpenChar;
+  engine3d.setPurrAllowed(isAndroidSkinFeline(currentSkin.id, activeWardrobePkg, activeWardrobeMeta));
   if (
     prevSkinForHandover &&
     prevSkinForHandover.id !== currentSkin.id &&
     currentLaoWuHandover &&
     style === '3d' &&
     !fishingSnapshot.active &&
-    !isNonCatBreedId(currentSkin.id) &&
+    !cafeModeActive &&
+    !nonCatOrOpen &&
     !isNonCatBreedId(prevSkinForHandover.id)
   ) {
     engine3d.transitionToSkin(currentSkin, prevSkinForHandover);
   } else {
     engine3d.setCatSkin(currentSkin);
   }
-  engine3d.setCollar(isNonCatBreedId(currentSkin.id) ? 'none' : currentCollar);
-  engine3d.setNameTag(buildCurrentNameTagConfig());
+  const loadout = getEffectiveAndroidLoadout();
+  wardrobeRenderer.sync3D(engine3d, currentSkin, activeWardrobePkg, loadout);
+  const hasNeckAcc = Boolean(loadout.neck || loadout.communitySlotAccessories?.neck);
+  const hasScarf = !nonCatOrOpen && isChristmasScarfActive();
+  engine3d.setCollar(nonCatOrOpen || hasNeckAcc || hasScarf ? 'none' : currentCollar);
+  engine3d.setNameTag(
+    nonCatOrOpen || hasScarf
+      ? { enabled: false, name: '' }
+      : hasNeckAcc
+        ? { ...buildCurrentNameTagConfig(), pendantOnly: true, collarEnabled: false, withBell: false }
+        : buildCurrentNameTagConfig(),
+  );
   applyCrownVisibilityToEngines();
   engine3d.setKnittingState(knittingState);
   engine3d.setKeyboardConfig(lastLayout ?? '65', lastOrient ?? 'cat', false);
   engine3d.showKeyBubbles = currentShowBubbles;
   engine3d.setPrivacyMode(currentPrivacyMode);
-  engine3d.setHeadphones(currentHeadphones && !isNonCatBreedId(currentSkin.id));
-  engine3d.setTabletActive(currentTabletOn && !isNonCatBreedId(currentSkin.id));
+  engine3d.setHeadphones(currentHeadphones && !nonCatOrOpen);
+  engine3d.setTabletActive(currentTabletOn && !nonCatOrOpen);
   engine3d.setGamepadActive(shouldUseGamepadNow());
   engine3d.setTailKeyConfig(currentTailKeyMode, DEFAULT_TAIL_KEY_IDS);
   engine3d.setFpsCap(
@@ -1411,6 +1950,10 @@ function activateRenderEngine(prevSkinForHandover?: typeof currentSkin): void {
       fishingPendingStart = false;
       void startFishingAndroid();
     }
+    if (cafePendingStart) {
+      cafePendingStart = false;
+      void startCafeAndroid();
+    }
   } else {
     const handoffFrom3d = fishingSnapshot.active && fishingControllerKind === '3d';
     if (handoffFrom3d) {
@@ -1555,8 +2098,18 @@ function applySettings(payload: AndroidSettingsPayload): void {
   syncSantaHatBubbleUI();
 
   const prevSkin = currentSkin;
+  if (payload.wardrobe !== undefined) {
+    hydrateWardrobeAssetsFromBridge(payload.wardrobe);
+  }
   const breedId = payload.catBreed || lastBreedId || 'black';
-  const skin = BUILTIN_WEB_CATS.find((c) => c.id === breedId) ?? BUILTIN_WEB_CATS[0];
+  const builtinSkin = BUILTIN_WEB_CATS.find((c) => c.id === breedId);
+  const skin: CatSkinConfig =
+    builtinSkin ??
+    (activeWardrobePkg && activeWardrobePkg.id === breedId && activeWardrobePkg.skin
+      ? activeWardrobePkg.skin
+      : activeWardrobeMeta && activeWardrobeMeta.id === breedId
+        ? { ...BUILTIN_WEB_CATS[0], id: breedId, name: activeWardrobeMeta.name || breedId }
+        : BUILTIN_WEB_CATS[0]);
   currentSkin = skin;
   let needsResize = false;
 
@@ -1617,16 +2170,26 @@ function applySettings(payload: AndroidSettingsPayload): void {
     currentShowBubbles = payload.showKeyBubbles;
     if (engine) engine.showKeyBubbles = currentShowBubbles;
   }
-  if (typeof payload.audioMuted === 'boolean') {
-    currentAudioMuted = payload.audioMuted;
+  if (typeof payload.soundVolume === 'number' && Number.isFinite(payload.soundVolume)) {
+    currentSoundVolume = Math.max(0, Math.min(1, payload.soundVolume));
+    catAudio.setMasterVolume(currentSoundVolume);
+  }
+  if (typeof payload.soundMuted === 'boolean' || typeof payload.audioMuted === 'boolean') {
+    currentAudioMuted = Boolean(payload.soundMuted) || Boolean(payload.audioMuted);
+    catAudio.setMuted(currentAudioMuted);
   }
   if (typeof payload.soundEnabled === 'boolean') {
     currentSoundEnabled = payload.soundEnabled;
     catAudio.setEnabled(payload.soundEnabled);
   }
+  if (typeof payload.idlePurrEnabled === 'boolean') {
+    currentIdlePurrEnabled = payload.idlePurrEnabled;
+    catAudio.setIdlePurrEnabled(currentIdlePurrEnabled);
+  }
   if (typeof payload.typingSoundEnabled === 'boolean') {
     catAudio.setTypingSoundEnabled(payload.typingSoundEnabled);
   }
+  cafeController?.syncAudioSettings();
   if (typeof payload.privacyMode === 'boolean' && payload.privacyMode !== currentPrivacyMode) {
     currentPrivacyMode = payload.privacyMode;
     engine?.setPrivacyMode(currentPrivacyMode);
@@ -1643,19 +2206,26 @@ function applySettings(payload: AndroidSettingsPayload): void {
       if (fishingSnapshot.active || fishingController?.isActive()) {
         stopFishingAndroid();
       }
+      if (cafeModeActive || cafeController?.isActive()) {
+        stopCafeAndroid();
+      }
     }
     syncAndroidNightLamp(false);
     syncSantaHatBubbleUI();
   }
+  if (cafeModeActive && isCafeUnsupportedNow()) {
+    stopCafeAndroid();
+  }
+  const feline = isAndroidSkinFeline(skin.id, activeWardrobePkg, activeWardrobeMeta);
   if (typeof payload.headphones === 'boolean') {
     currentHeadphones = payload.headphones;
   }
-  engine?.setHeadphones(currentHeadphones && !isNonCatBreedId(skin.id));
+  engine?.setHeadphones(currentHeadphones && feline);
 
   if (payload.tabletMode !== undefined) {
     currentTabletOn = payload.tabletMode === 'on';
   }
-  engine?.setTabletActive(currentTabletOn && !isNonCatBreedId(skin.id));
+  engine?.setTabletActive(currentTabletOn && feline);
 
   if (payload.gamepadMode !== undefined) {
     currentGamepadMode =
@@ -1703,6 +2273,7 @@ function applySettings(payload: AndroidSettingsPayload): void {
   if (needsResize && !active3d) {
     engine?.resize();
   }
+  pushHostAppearanceToNative();
 }
 
 function cancelPetBurst(): void {
@@ -1722,7 +2293,7 @@ function cancelPetBurst(): void {
 }
 
 function triggerPetBurst(): void {
-  if (fishingSnapshot.active || fishingController?.isActive()) return;
+  if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) return;
   if (petAnimRaf !== null) {
     cancelAnimationFrame(petAnimRaf);
     petAnimRaf = null;
@@ -1790,6 +2361,73 @@ const bridge = {
     stopFishingAndroid();
   },
 
+  startCafe(): void {
+    void startCafeAndroid();
+  },
+
+  stopCafe(): void {
+    stopCafeAndroid();
+  },
+
+  setVisitRoom(active: boolean, roomPayloadOrJson?: AndroidVisitRoomPayload | string | null): void {
+    if (!active) {
+      leaveVisitRoomAndroid();
+      return;
+    }
+    try {
+      const room: AndroidVisitRoomPayload =
+        typeof roomPayloadOrJson === 'string'
+          ? (JSON.parse(roomPayloadOrJson) as AndroidVisitRoomPayload)
+          : (roomPayloadOrJson ?? {});
+      void enterVisitRoomAndroid(room);
+    } catch (e) {
+      console.error('KuroAndroid.setVisitRoom error', e);
+    }
+  },
+
+  onVisitRelay(msgOrJson: Record<string, unknown> | string): void {
+    try {
+      const msg =
+        typeof msgOrJson === 'string'
+          ? (JSON.parse(msgOrJson) as Record<string, unknown>)
+          : msgOrJson;
+      if (!msg || typeof msg !== 'object') return;
+      if (visitGuestController) {
+        visitGuestController.handleRelay(msg);
+      } else if (visitRoomActive) {
+        pendingVisitRelays.push(msg);
+        if (pendingVisitRelays.length > 48) {
+          pendingVisitRelays.shift();
+        }
+      }
+    } catch (e) {
+      console.error('KuroAndroid.onVisitRelay error', e);
+    }
+  },
+
+  getHostAppearanceJson(): string {
+    try {
+      return JSON.stringify(
+        buildAndroidVisitHostAppearance({
+          skin: currentSkin,
+          activePkg: activeWardrobePkg,
+          activeMeta: activeWardrobeMeta,
+          collar: isNonCatBreedId(currentSkin.id) ? 'none' : currentCollar,
+          nameTag: buildCurrentNameTagConfig(),
+          santaHat: isSantaHatActive(),
+          christmasScarf: isChristmasScarfActive(),
+          crownVisible: isAnyCrownVisibleForSync(),
+          crownVariant: getActiveCrownVariantForSync(),
+          renderMode: currentRenderMode,
+          loadout: getEffectiveAndroidLoadout(),
+          bridgeAcc: activeBridgeAccessories,
+        }),
+      );
+    } catch {
+      return '{}';
+    }
+  },
+
   setFishingRuleMode(mode: string): void {
     const next: FishingRuleMode = normalizeFishingRuleMode(mode);
     fishingSnapshot.ruleMode = next;
@@ -1828,6 +2466,7 @@ const bridge = {
     } else {
       syncFishingSnapshotToHost(true);
     }
+    pushHostAppearanceToNative();
   },
 
   setWearDiamondCrown(wear: boolean): void {
@@ -1849,6 +2488,7 @@ const bridge = {
     } else {
       syncFishingSnapshotToHost(true);
     }
+    pushHostAppearanceToNative();
   },
 
   setWearTwinCrown(wear: boolean): void {
@@ -1870,6 +2510,7 @@ const bridge = {
     } else {
       syncFishingSnapshotToHost(true);
     }
+    pushHostAppearanceToNative();
   },
 
   setWearSantaHat(wear: boolean): void {
@@ -1889,6 +2530,7 @@ const bridge = {
     }
     syncKnittingStateToHost(true);
     applySantaHatVisibilityToEngines(true);
+    pushHostAppearanceToNative();
   },
 
   setWearChristmasScarf(wear: boolean): void {
@@ -1901,6 +2543,7 @@ const bridge = {
     }
     engine?.setChristmasScarfVisible(isChristmasScarfActive());
     syncSantaHatBubbleUI();
+    pushHostAppearanceToNative();
   },
 
   syncKnittingState(payloadOrJson: Partial<KnittingPersistedState> | string): void {
@@ -1970,12 +2613,22 @@ const bridge = {
       if (fishingController || fishingSnapshot.active) {
         stopFishingAndroid();
       }
+      if (cafeController || cafeModeActive) {
+        disposeCafeController();
+      }
+      if (visitGuestController || visitRoomActive) {
+        leaveVisitRoomAndroid();
+      }
+      clearAndroidWardrobeCaches();
       disposeEngine3D();
       disposeEngine2D();
       return;
     }
     if (!fishingSnapshot.active && fishingController) {
       disposeFishingController(false);
+    }
+    if (!cafeModeActive && cafeController) {
+      disposeCafeController();
     }
     if (active3d) {
       disposeEngine2D();
@@ -1994,6 +2647,10 @@ const bridge = {
     }
     const taps = Math.max(1, Math.min(4, Math.round(count)));
     recordAndroidTypingKeys(taps);
+    if (cafeModeActive) {
+      cafeController?.onTypingActivity();
+      return;
+    }
     if (fishingSnapshot.active || fishingController?.isActive()) {
       return;
     }
@@ -2029,6 +2686,10 @@ const bridge = {
       return;
     }
     recordAndroidTypingKeys(1, vk, isRepeat);
+    if (cafeModeActive) {
+      if (!isRepeat) cafeController?.onTypingActivity();
+      return;
+    }
     if (fishingSnapshot.active || fishingController?.isActive()) {
       return;
     }
@@ -2040,7 +2701,7 @@ const bridge = {
   },
 
   onKeyUp(vk: number): void {
-    if (fishingSnapshot.active || fishingController?.isActive()) {
+    if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) {
       return;
     }
     if (!currentPrivacyMode) {
@@ -2054,7 +2715,7 @@ const bridge = {
     if (!currentPrivacyMode) {
       recordAndroidTypingKeys(1, undefined, false, 'mouse');
     }
-    if (fishingSnapshot.active || fishingController?.isActive()) return;
+    if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) return;
     if (!currentShowMouse) return;
     if (currentPrivacyMode) {
       if (active3d && engine3d) engine3d.onPrivacyTyping();
@@ -2084,7 +2745,7 @@ const bridge = {
   },
 
   onGamepadState(payloadOrJson: (GamepadInputState & { active?: boolean }) | string): void {
-    if (fishingSnapshot.active || fishingController?.isActive()) return;
+    if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) return;
     try {
       const p =
         typeof payloadOrJson === 'string'
@@ -2114,7 +2775,7 @@ const bridge = {
     const nextFlavor = normalizeTreatFlavor(flavor ?? currentTreatFlavor);
     if (
       currentPrivacyMode ||
-      isNonCatBreedId(currentSkin.id) ||
+      !isAndroidSkinFeline(currentSkin.id, activeWardrobePkg, activeWardrobeMeta) ||
       !hasFishingTreatStock(fishingSnapshot, nextFlavor)
     ) {
       stopTreatEnginesSilently();
@@ -2125,6 +2786,9 @@ const bridge = {
     }
     if (fishingSnapshot.active || fishingController?.isActive()) {
       stopFishingAndroid();
+    }
+    if (cafeModeActive || cafeController?.isActive()) {
+      stopCafeAndroid();
     }
     cancelPetBurst();
     currentTreatFlavor = nextFlavor;
@@ -2176,7 +2840,7 @@ const bridge = {
     rubbing = false,
     isTap = false,
   ): void {
-    if (fishingSnapshot.active || fishingController?.isActive()) return;
+    if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) return;
     const activeEngine = getActiveEngine();
     if (!activeEngine) return;
     const engineTreatActive = activeEngine.getTreatStatus().active;
@@ -2214,11 +2878,13 @@ const bridge = {
     }
     if (phase === 'move') {
       if (rubbing) {
-        previewPettingActive = true;
         const clampedX = Number.isFinite(nx) ? Math.max(0, Math.min(1, nx)) : 0.5;
         const clampedY = Number.isFinite(ny) ? Math.max(0, Math.min(1, ny)) : 0.5;
-        if (active3d && engine3d) engine3d.onWindowCursor(clampedX, clampedY, true);
-        else engine?.onWindowCursor(clampedX, clampedY, true, 'touch');
+        if (visitRoomActive && clampedX >= 0.52) return;
+        const hostNx = visitRoomActive ? Math.min(1, clampedX / 0.56) : clampedX;
+        previewPettingActive = true;
+        if (active3d && engine3d) engine3d.onWindowCursor(hostNx, clampedY, true);
+        else engine?.onWindowCursor(hostNx, clampedY, true, 'touch');
       }
       return;
     }
@@ -2261,6 +2927,9 @@ const bridge = {
       if (fishingSnapshot.active || fishingController?.isActive()) {
         stopFishingAndroid();
       }
+      if (cafeModeActive || cafeController?.isActive()) {
+        stopCafeAndroid();
+      }
     }
     syncAndroidNightLamp(false);
     syncSantaHatBubbleUI();
@@ -2272,15 +2941,30 @@ const bridge = {
   },
 
   tapAt(nx: number, ny: number): void {
-    if (fishingSnapshot.active || fishingController?.isActive()) return;
-    const activeEngine = getActiveEngine();
-    if (!activeEngine) return;
+    if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) return;
     const clampedX = Number.isFinite(nx) ? Math.max(0, Math.min(1, nx)) : 0.5;
     const clampedY = Number.isFinite(ny) ? Math.max(0, Math.min(1, ny)) : 0.5;
+
+    // Right half belongs to the visiting guest cat during Online Visit multiplayer
+    if (visitRoomActive && visitGuestController && clampedX >= 0.52) {
+      const guestNx = Math.max(0, Math.min(1, (clampedX - 0.52) / 0.48));
+      const action = visitGuestController.handleGuestTap(guestNx, clampedY);
+      try {
+        getAndroidHost()?.onVisitGuestTap?.(action);
+      } catch {
+        // optional host bridge
+      }
+      return;
+    }
+
+    const activeEngine = getActiveEngine();
+    if (!activeEngine) return;
     const target = active3d && engine3d ? canvas3d : canvas;
     const rect = target.getBoundingClientRect();
-    const clientX = rect.left + clampedX * (rect.width || target.clientWidth || 1);
-    const clientY = rect.top + clampedY * (rect.height || target.clientHeight || 1);
+    const stageW = window.innerWidth || rect.width || target.clientWidth || 1;
+    const stageH = window.innerHeight || rect.height || target.clientHeight || 1;
+    const clientX = clampedX * stageW;
+    const clientY = clampedY * stageH;
 
     // Tapping × (with generous touch slop) on the one-time Santa Hat bubble dismisses it immediately
     if (
@@ -2308,7 +2992,12 @@ const bridge = {
     }
 
     // Tapping the fish name tag calls the cat by name (same as desktop)
-    if (!currentPrivacyMode && !treatActive && currentCollar !== 'none' && !isNonCatBreedId(currentSkin.id)) {
+    if (
+      !currentPrivacyMode &&
+      !treatActive &&
+      currentCollar !== 'none' &&
+      isAndroidSkinFeline(currentSkin.id, activeWardrobePkg, activeWardrobeMeta)
+    ) {
       if (activeEngine.hitTestNameTagAtClientPoint(clientX, clientY)) {
         cancelPetBurst();
         activeEngine.callCatByName();
@@ -2335,7 +3024,7 @@ const bridge = {
   },
 
   setDragging(dragging: boolean, velX = 0): void {
-    if (fishingSnapshot.active || fishingController?.isActive()) return;
+    if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) return;
     const isDragging = Boolean(dragging);
     if (isDragging) {
       cancelPetBurst();
@@ -2346,7 +3035,7 @@ const bridge = {
   },
 
   updateDragVelocity(velX: number, velY = 0): void {
-    if (fishingSnapshot.active || fishingController?.isActive()) return;
+    if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) return;
     const vx = Number.isFinite(velX) ? velX : 0;
     const vy = Number.isFinite(velY) ? velY : 0;
     if (active3d && engine3d) engine3d.updateDragVelocity(vx, vy);
@@ -2358,7 +3047,7 @@ const bridge = {
   },
 
   petMove(relX: number, relY: number, active: boolean): void {
-    if (fishingSnapshot.active || fishingController?.isActive()) return;
+    if (fishingSnapshot.active || fishingController?.isActive() || cafeModeActive) return;
     if (active3d && engine3d) engine3d.onWindowCursor(relX, relY, Boolean(active));
     else engine?.onWindowCursor(relX, relY, Boolean(active), 'touch');
   },
@@ -2366,6 +3055,7 @@ const bridge = {
   resize(): void {
     if (active3d && engine3d) engine3d.resize();
     else engine?.resize();
+    visitGuestController?.resize();
     if (androidNightLampLit && positionAndroidNightLampClosePill()) {
       companionLampCloseEl?.classList.remove('hidden');
     }
@@ -2383,6 +3073,7 @@ const bridge = {
 const ro = new ResizeObserver(() => {
   if (active3d && engine3d) engine3d.resize();
   else engine?.resize();
+  visitGuestController?.resize();
   if (androidNightLampLit && positionAndroidNightLampClosePill()) {
     companionLampCloseEl?.classList.remove('hidden');
   }

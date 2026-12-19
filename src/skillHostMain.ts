@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { emitTo, listen } from '@tauri-apps/api/event';
+import { resolveCatNameTagEntry, type CatNameTagMap } from './catNameTag';
 import {
   getSavedVisitNick,
   VISIT_STRANGER_PRESETS,
@@ -24,6 +25,8 @@ import {
   saveCustomSkillDockSlot,
 } from './skillDockPrefs';
 
+const isTauriRuntime = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
 const skillHudChannel: BroadcastChannel | null =
   typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SKILL_HUD_CHANNEL_NAME) : null;
 
@@ -31,10 +34,16 @@ const coopLoopbackChannel: BroadcastChannel | null =
   typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SKILL_COOP_LOOPBACK_CHANNEL) : null;
 
 function broadcastSkillHud(msg: SkillHudBroadcastMessage): void {
-  try {
-    skillHudChannel?.postMessage(msg);
-  } catch {
-    // ignore closed channel
+  if (skillHudChannel) {
+    try {
+      skillHudChannel.postMessage(msg);
+    } catch {
+      // ignore closed channel
+    }
+    return;
+  }
+  if (isTauriRuntime) {
+    void emitTo('main', 'kuro-skill-hud-msg', msg).catch(() => {});
   }
 }
 
@@ -72,6 +81,7 @@ interface CatSnapshotReply {
 interface HostBridgeRequest {
   __kuroSkill?: boolean;
   nonce?: string;
+  type?: string;
   reqId?: number;
   method?: string;
   params?: Record<string, unknown>;
@@ -259,7 +269,8 @@ function isSafeStrangerToken(raw: string): boolean {
   const s = raw.trim();
   if (!s) return true;
   if (s.length > 32) return false;
-  if (s.includes('://') || s.includes('http') || s.includes('www.') || s.includes('@')) {
+  const lower = s.toLowerCase();
+  if (lower.includes('://') || lower.includes('http') || lower.includes('www.') || lower.includes('@')) {
     return false;
   }
   let digitCount = 0;
@@ -326,7 +337,7 @@ function resolvePendingVisitRoomWaiters(room: SkillVisitRoomSnapshot | null): vo
 
 function requestLiveVisitRoom(timeoutMs = 520): Promise<SkillVisitRoomSnapshot | null> {
   if (loopbackRole) return Promise.resolve(getEffectiveRoom());
-  if ((!activePermissions.has('visit.coop') && !activePermissions.has('pet.meta')) || !activeSkillId || !skillHudChannel) {
+  if ((!activePermissions.has('visit.coop') && !activePermissions.has('pet.meta')) || !activeSkillId || (!skillHudChannel && !isTauriRuntime)) {
     return Promise.resolve(liveVisitRoom);
   }
   return new Promise<SkillVisitRoomSnapshot | null>((resolve) => {
@@ -531,6 +542,15 @@ function buildInjectedBridgeScript(nonce: string): string {
           try { list[i](msg.payload); } catch (e) {}
         }
       }
+    }
+  });
+  window.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      window.parent.postMessage({
+        __kuroSkill: true,
+        nonce: NONCE,
+        type: 'hostEscape'
+      }, '*');
     }
   });
   window.KuroSkill = Object.freeze({
@@ -797,10 +817,12 @@ async function refreshPetMeta(): Promise<void> {
       resolvedLocale = loc;
     }
     if (settings && typeof settings === 'object') {
-      const collarTag = typeof settings.catNameText === 'string' ? settings.catNameText.trim() : '';
+      const curBreedId = String(settings.catBreed || 'black');
+      const collarTag =
+        resolveCatNameTagEntry(curBreedId, settings.catNameTags as CatNameTagMap | undefined).name?.trim() || '';
       const resolvedName = getSavedVisitNick(collarTag) || collarTag || '小黑猫';
       currentPetMeta = {
-        breed: String(settings.catBreed || 'black'),
+        breed: curBreedId,
         name: resolvedName,
         renderMode: String(settings.renderMode || '3d'),
         locale: resolvedLocale,
@@ -1324,10 +1346,14 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
       if (!consumePluginToken()) throw new Error('PLUGIN_RATE_LIMIT');
       const meta = params.meta && typeof params.meta === 'object' ? params.meta : {};
       const metaJson = JSON.stringify(meta);
+      if (typeof metaJson !== 'string') {
+        throw new Error('PLUGIN_PAYLOAD_INVALID');
+      }
       if (new TextEncoder().encode(metaJson).length > 2048) {
         throw new Error('PLUGIN_PAYLOAD_TOO_LARGE');
       }
-      if (!room.freeChatUnlocked && strangerPayloadContainsFreeText(meta)) {
+      const cleanMeta = JSON.parse(metaJson);
+      if (!room.freeChatUnlocked && strangerPayloadContainsFreeText(cleanMeta)) {
         throw new Error('PLUGIN_STRANGER_TEXT_BLOCKED');
       }
       coopSessionActive = true;
@@ -1337,7 +1363,7 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
         skillCode: activePkg.code || '',
         skillName: getLocalizedSkillName(activePkg).slice(0, 48),
         version: activePkg.version || '1.0.0',
-        meta,
+        meta: cleanMeta,
       });
       return { ok: true };
     }
@@ -1389,18 +1415,22 @@ async function handleBridgeCall(method: string, params: Record<string, unknown>)
       if (!consumePluginToken()) throw new Error('PLUGIN_RATE_LIMIT');
       const payload = params.payload ?? {};
       const jsonStr = JSON.stringify(payload);
+      if (typeof jsonStr !== 'string') {
+        throw new Error('PLUGIN_PAYLOAD_INVALID');
+      }
       const byteLen = new TextEncoder().encode(jsonStr).length;
       if (byteLen > MAX_PLUGIN_PAYLOAD_BYTES) {
         throw new Error('PLUGIN_PAYLOAD_TOO_LARGE');
       }
-      if (!room.freeChatUnlocked && strangerPayloadContainsFreeText(payload)) {
+      const cleanPayload = JSON.parse(jsonStr);
+      if (!room.freeChatUnlocked && strangerPayloadContainsFreeText(cleanPayload)) {
         throw new Error('PLUGIN_STRANGER_TEXT_BLOCKED');
       }
       coopSessionActive = true;
       sendPluginPacket({
         t: 'v_plugin_msg',
         pluginId: activeSkillId,
-        payload,
+        payload: cleanPayload,
       });
       return { ok: true, bytes: byteLen };
     }
@@ -1677,6 +1707,9 @@ function dispatchIncomingPluginPacket(packet: Record<string, unknown>): void {
   } else if (t === 'v_plugin_invite_cancel') {
     postToSkill({ type: 'event', event: 'visit:inviteCancel', payload: packet });
   } else if (t === 'v_plugin_msg') {
+    if (!getEffectiveRoom()?.freeChatUnlocked && strangerPayloadContainsFreeText(packet.payload)) {
+      return;
+    }
     postToSkill({ type: 'event', event: 'visit:msg', payload: packet.payload ?? {} });
   } else if (t === 'v_plugin_exit') {
     coopSessionActive = false;
@@ -1687,7 +1720,16 @@ function dispatchIncomingPluginPacket(packet: Record<string, unknown>): void {
 window.addEventListener('message', (ev: MessageEvent) => {
   if (ev.source !== frameEl.contentWindow) return;
   const req = ev.data as HostBridgeRequest | null;
-  if (!req || !req.__kuroSkill || req.nonce !== activeNonce || typeof req.reqId !== 'number') {
+  if (!req || !req.__kuroSkill || req.nonce !== activeNonce) {
+    return;
+  }
+  if (req.type === 'hostEscape') {
+    if (activeInteractiveMode || activeStageOverlayMode) {
+      void stopInteractiveSkill('escape');
+    }
+    return;
+  }
+  if (typeof req.reqId !== 'number') {
     return;
   }
   const reqId = req.reqId;
@@ -1771,12 +1813,9 @@ function applyLoadedPackage(pkg: SkillPackage): void {
   activePermissions = new Set<string>(
     Array.isArray(pkg.manifest?.permissions) ? pkg.manifest.permissions : [],
   );
-  activeInteractiveMode =
-    !loopbackRole &&
-    (pkg.manifest?.window?.mode === 'interactive' || urlParams.get('mode') === 'interactive');
-  activeStageOverlayMode =
-    !loopbackRole &&
-    (pkg.manifest?.window?.mode === 'stage-overlay' || urlParams.get('mode') === 'stage-overlay');
+  const winMode = pkg.manifest?.window?.mode || urlParams.get('mode') || 'panel';
+  activeInteractiveMode = !loopbackRole && winMode === 'interactive';
+  activeStageOverlayMode = !loopbackRole && winMode === 'stage-overlay';
   activeNonce = generateNonce();
   clearError();
   updateHostChrome();
@@ -1808,8 +1847,8 @@ async function loadSkill(skillId: string, onlyIfChanged = false): Promise<void> 
       }
       return;
     }
-    if (activeSkillId && activeSkillId !== pkg.id) {
-      releaseActiveRuntimeResources('skill_switched');
+    if (activeSkillId) {
+      releaseActiveRuntimeResources('skill_reloaded');
     }
     applyLoadedPackage(pkg);
   } catch (err) {
@@ -1817,103 +1856,116 @@ async function loadSkill(skillId: string, onlyIfChanged = false): Promise<void> 
   }
 }
 
+function handleSkillHudMessage(msg: SkillHudBroadcastMessage | null | undefined): void {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'dock-action' && msg.skillId === activeSkillId) {
+    postToSkill({ type: 'event', event: 'dock-action', payload: msg.payload || {} });
+    return;
+  }
+  if (msg.type === 'stage-force-released' && (!msg.skillId || msg.skillId === activeSkillId)) {
+    const reason = typeof msg.payload?.reason === 'string' ? msg.payload.reason : 'force_released';
+    stageAcquired = false;
+    rhythmActive = false;
+    if (overlayPropActive) {
+      overlayPropActive = false;
+      void invoke('skill_overlay_clear_prop').catch(() => {});
+    }
+    if (activePermissions.has('pet.stage')) {
+      postToSkill({ type: 'event', event: 'stageReleased', payload: msg.payload || {} });
+    }
+    if (activeInteractiveMode || activeStageOverlayMode) {
+      void stopInteractiveSkill(reason);
+    }
+    return;
+  }
+  if (msg.type === 'rhythm-lane' && activePermissions.has('pet.rhythm')) {
+    if (!msg.skillId || msg.skillId === activeSkillId) {
+      postToSkill({ type: 'event', event: 'rhythm:lane', payload: msg.payload || {} });
+    }
+    return;
+  }
+  if (msg.type === 'pet-event' && activePermissions.has('pet.events')) {
+    const eventName = typeof msg.payload?.event === 'string' ? msg.payload.event : '';
+    if (eventName) {
+      postToSkill({ type: 'event', event: eventName, payload: msg.payload?.data ?? {} });
+    }
+    return;
+  }
+  if (msg.type === 'visit-state-push' && !loopbackRole && (activePermissions.has('visit.coop') || activePermissions.has('pet.meta'))) {
+    if (msg.skillId && activeSkillId && msg.skillId !== activeSkillId) return;
+    const selfMeta = msg.payload?.selfMeta as
+      | { name?: unknown; breed?: unknown; avatarDataUrl?: unknown; pawDataUrl?: unknown }
+      | undefined;
+    let petMetaChanged = false;
+    if (selfMeta && typeof selfMeta === 'object') {
+      if (typeof selfMeta.name === 'string' && selfMeta.name.trim() && selfMeta.name.trim() !== currentPetMeta.name) {
+        currentPetMeta.name = selfMeta.name.trim();
+        petMetaChanged = true;
+      }
+      if (typeof selfMeta.breed === 'string' && selfMeta.breed.trim() && selfMeta.breed.trim() !== currentPetMeta.breed) {
+        currentPetMeta.breed = selfMeta.breed.trim();
+        petMetaChanged = true;
+      }
+      if (
+        typeof selfMeta.avatarDataUrl === 'string' &&
+        selfMeta.avatarDataUrl.startsWith('data:image/') &&
+        selfMeta.avatarDataUrl !== currentPetMeta.avatarDataUrl
+      ) {
+        currentPetMeta.avatarDataUrl = selfMeta.avatarDataUrl;
+        petMetaChanged = true;
+      }
+      const nextPawUrl =
+        typeof selfMeta.pawDataUrl === 'string' && selfMeta.pawDataUrl.startsWith('data:image/')
+          ? selfMeta.pawDataUrl
+          : undefined;
+      if (nextPawUrl !== currentPetMeta.pawDataUrl) {
+        currentPetMeta.pawDataUrl = nextPawUrl;
+        petMetaChanged = true;
+      }
+    }
+    liveVisitRoom = activePermissions.has('visit.coop')
+      ? ((msg.payload?.room as SkillVisitRoomSnapshot | null | undefined) ?? null)
+      : null;
+    if (!liveVisitRoom) {
+      coopSessionActive = false;
+    }
+    resolvePendingVisitRoomWaiters(liveVisitRoom);
+    if (petMetaChanged && activePermissions.has('pet.meta')) {
+      postToSkill({ type: 'event', event: 'pet-changed', payload: currentPetMeta });
+    }
+    if (activePermissions.has('visit.coop')) {
+      postToSkill({ type: 'event', event: 'visit:roomChanged', payload: liveVisitRoom });
+    }
+    return;
+  }
+  if (msg.type === 'visit-plugin-recv' && !loopbackRole && activePermissions.has('visit.coop')) {
+    if (msg.payload && typeof msg.payload === 'object') {
+      dispatchIncomingPluginPacket(msg.payload);
+    }
+    return;
+  }
+  if (msg.type === 'visit-plugin-error' && !loopbackRole && activePermissions.has('visit.coop')) {
+    if (!msg.skillId || msg.skillId === activeSkillId) {
+      postToSkill({ type: 'event', event: 'visit:error', payload: msg.payload || {} });
+    }
+  }
+}
+
 async function init(): Promise<void> {
-  // Attach BroadcastChannel listeners BEFORE loading the skill so initial
-  // `visit-state-push` replies from the main window are never dropped.
+  // Attach BroadcastChannel (or Tauri event fallback on Safari 13-15.3 / WebKitGTK 2.28)
+  // BEFORE loading the skill so initial `visit-state-push` replies from the main window are never dropped.
   if (skillHudChannel) {
     skillHudChannel.onmessage = (ev: MessageEvent<SkillHudBroadcastMessage>) => {
-      const msg = ev.data;
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'dock-action' && msg.skillId === activeSkillId) {
-        postToSkill({ type: 'event', event: 'dock-action', payload: msg.payload || {} });
-        return;
-      }
-      if (msg.type === 'stage-force-released' && (!msg.skillId || msg.skillId === activeSkillId)) {
-        stageAcquired = false;
-        if (overlayPropActive) {
-          overlayPropActive = false;
-          void invoke('skill_overlay_clear_prop').catch(() => {});
-        }
-        if (activePermissions.has('pet.stage')) {
-          postToSkill({ type: 'event', event: 'stageReleased', payload: msg.payload || {} });
-        }
-        if (activeInteractiveMode || activeStageOverlayMode) {
-          void invoke('skills_close_window', { label: currentWindowLabel }).catch(() => {});
-        }
-        return;
-      }
-      if (msg.type === 'rhythm-lane' && activePermissions.has('pet.rhythm')) {
-        if (!msg.skillId || msg.skillId === activeSkillId) {
-          postToSkill({ type: 'event', event: 'rhythm:lane', payload: msg.payload || {} });
-        }
-        return;
-      }
-      if (msg.type === 'pet-event' && activePermissions.has('pet.events')) {
-        const eventName = typeof msg.payload?.event === 'string' ? msg.payload.event : '';
-        if (eventName) {
-          postToSkill({ type: 'event', event: eventName, payload: msg.payload?.data ?? {} });
-        }
-        return;
-      }
-      if (msg.type === 'visit-state-push' && !loopbackRole && (activePermissions.has('visit.coop') || activePermissions.has('pet.meta'))) {
-        if (msg.skillId && activeSkillId && msg.skillId !== activeSkillId) return;
-        const selfMeta = msg.payload?.selfMeta as
-          | { name?: unknown; breed?: unknown; avatarDataUrl?: unknown; pawDataUrl?: unknown }
-          | undefined;
-        let petMetaChanged = false;
-        if (selfMeta && typeof selfMeta === 'object') {
-          if (typeof selfMeta.name === 'string' && selfMeta.name.trim() && selfMeta.name.trim() !== currentPetMeta.name) {
-            currentPetMeta.name = selfMeta.name.trim();
-            petMetaChanged = true;
-          }
-          if (typeof selfMeta.breed === 'string' && selfMeta.breed.trim() && selfMeta.breed.trim() !== currentPetMeta.breed) {
-            currentPetMeta.breed = selfMeta.breed.trim();
-            petMetaChanged = true;
-          }
-          if (
-            typeof selfMeta.avatarDataUrl === 'string' &&
-            selfMeta.avatarDataUrl.startsWith('data:image/') &&
-            selfMeta.avatarDataUrl !== currentPetMeta.avatarDataUrl
-          ) {
-            currentPetMeta.avatarDataUrl = selfMeta.avatarDataUrl;
-            petMetaChanged = true;
-          }
-          const nextPawUrl =
-            typeof selfMeta.pawDataUrl === 'string' && selfMeta.pawDataUrl.startsWith('data:image/')
-              ? selfMeta.pawDataUrl
-              : undefined;
-          if (nextPawUrl !== currentPetMeta.pawDataUrl) {
-            currentPetMeta.pawDataUrl = nextPawUrl;
-            petMetaChanged = true;
-          }
-        }
-        liveVisitRoom = activePermissions.has('visit.coop')
-          ? ((msg.payload?.room as SkillVisitRoomSnapshot | null | undefined) ?? null)
-          : null;
-        if (!liveVisitRoom) {
-          coopSessionActive = false;
-        }
-        resolvePendingVisitRoomWaiters(liveVisitRoom);
-        if (petMetaChanged && activePermissions.has('pet.meta')) {
-          postToSkill({ type: 'event', event: 'pet-changed', payload: currentPetMeta });
-        }
-        if (activePermissions.has('visit.coop')) {
-          postToSkill({ type: 'event', event: 'visit:roomChanged', payload: liveVisitRoom });
-        }
-        return;
-      }
-      if (msg.type === 'visit-plugin-recv' && !loopbackRole && activePermissions.has('visit.coop')) {
-        if (msg.payload && typeof msg.payload === 'object') {
-          dispatchIncomingPluginPacket(msg.payload);
-        }
-        return;
-      }
-      if (msg.type === 'visit-plugin-error' && !loopbackRole && activePermissions.has('visit.coop')) {
-        if (!msg.skillId || msg.skillId === activeSkillId) {
-          postToSkill({ type: 'event', event: 'visit:error', payload: msg.payload || {} });
-        }
-      }
+      handleSkillHudMessage(ev.data);
     };
+  } else if (isTauriRuntime) {
+    await listen<SkillHudBroadcastMessage>(
+      'kuro-skill-hud-msg',
+      (ev) => {
+        handleSkillHudMessage(ev.payload);
+      },
+      { target: currentWindowLabel },
+    );
   }
 
   if (coopLoopbackChannel && loopbackRole) {

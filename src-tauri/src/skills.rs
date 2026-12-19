@@ -1427,74 +1427,143 @@ fn read_safe_local_dev_asset(skill_dir: &Path, rel_ref: &str, expected_ext: &str
     Ok(content)
 }
 
+const MAX_DEV_INLINE_ASSETS: usize = 32;
+
 fn build_dev_bundle_html(skill_dir: &Path, html: &str, css: &str, js: &str) -> Result<String, String> {
     let mut out = html.to_string();
-    // Inline <link rel="stylesheet" href="./..." />
-    loop {
-        let lower = out.to_ascii_lowercase();
-        let Some(start) = lower.find("<link") else { break; };
-        let Some(rel_end) = lower[start..].find('>') else { break; };
-        let end = start + rel_end + 1;
-        let tag = &out[start..end];
-        let tag_lower = &lower[start..end];
-        if !tag_lower.contains("stylesheet") {
-            break;
-        }
-        let href = extract_attr_value(tag, "href").unwrap_or_default();
-        if !href.starts_with("./") {
-            break;
-        }
-        let inlined = if href == "./style.css" {
-            css.trim().to_string()
-        } else {
-            read_safe_local_dev_asset(skill_dir, &href, ".css")?.trim().to_string()
-        };
-        out.replace_range(start..end, &format!("<style>\n{inlined}\n</style>"));
-    }
-    // Inline <script src="./..."></script>
-    loop {
-        let lower = out.to_ascii_lowercase();
-        let mut found_range: Option<(usize, usize, String)> = None;
+    let mut inlined_count: usize = 0;
+
+    // 1) Inline <link rel="stylesheet" href="./..." /> with a monotonic byte cursor
+    {
         let mut cursor = 0usize;
-        while let Some(rel_s) = lower[cursor..].find("<script") {
-            let start = cursor + rel_s;
-            let Some(rel_gt) = lower[start..].find('>') else { break; };
-            let open_end = start + rel_gt + 1;
-            let open_tag = &out[start..open_end];
-            if let Some(src) = extract_attr_value(open_tag, "src") {
-                if src.starts_with("./") {
-                    if let Some(rel_close) = lower[open_end..].find("</script>") {
-                        found_range = Some((start, open_end + rel_close + "</script>".len(), src));
-                        break;
-                    }
+        while cursor < out.len() {
+            let Some(rel_start) = out[cursor..].to_ascii_lowercase().find("<link") else {
+                break;
+            };
+            let start = cursor + rel_start;
+            let after_name = start + "<link".len();
+            if let Some(&next_b) = out.as_bytes().get(after_name) {
+                if !matches!(next_b, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>') {
+                    cursor = after_name;
+                    continue;
                 }
             }
-            cursor = open_end;
+            let Some(rel_end) = out[start..].find('>') else {
+                break;
+            };
+            let end = start + rel_end + 1;
+            let tag = &out[start..end];
+            let rel_val = extract_attr_value(tag, "rel")
+                .map(|v| v.to_ascii_lowercase())
+                .unwrap_or_default();
+            let is_stylesheet = rel_val
+                .split_ascii_whitespace()
+                .any(|tok| tok == "stylesheet");
+            let href = extract_attr_value(tag, "href").unwrap_or_default();
+            if is_stylesheet && href.starts_with("./") {
+                if inlined_count >= MAX_DEV_INLINE_ASSETS {
+                    return Err(format!(
+                        "本地开发技能引用的内联资源超过上限 ({MAX_DEV_INLINE_ASSETS})"
+                    ));
+                }
+                let inlined = if href == "./style.css" {
+                    css.trim().to_string()
+                } else {
+                    read_safe_local_dev_asset(skill_dir, &href, ".css")?
+                        .trim()
+                        .to_string()
+                };
+                let replacement = format!("<style>\n{inlined}\n</style>");
+                let rep_len = replacement.len();
+                out.replace_range(start..end, &replacement);
+                inlined_count += 1;
+                cursor = start + rep_len;
+            } else {
+                cursor = end;
+            }
         }
-        let Some((start, end, src)) = found_range else { break; };
-        let inlined = if src == "./skill.js" {
-            js.trim().to_string()
-        } else {
-            read_safe_local_dev_asset(skill_dir, &src, ".js")?.trim().to_string()
-        };
-        out.replace_range(start..end, &format!("<script>\n{inlined}\n</script>"));
     }
+
+    // 2) Inline <script src="./..."></script> with a monotonic byte cursor
+    {
+        let mut cursor = 0usize;
+        while cursor < out.len() {
+            let Some(rel_start) = out[cursor..].to_ascii_lowercase().find("<script") else {
+                break;
+            };
+            let start = cursor + rel_start;
+            let after_name = start + "<script".len();
+            if let Some(&next_b) = out.as_bytes().get(after_name) {
+                if !matches!(next_b, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>') {
+                    cursor = after_name;
+                    continue;
+                }
+            }
+            let Some(rel_gt) = out[start..].find('>') else {
+                break;
+            };
+            let open_end = start + rel_gt + 1;
+            let open_tag = &out[start..open_end];
+            let src = extract_attr_value(open_tag, "src").unwrap_or_default();
+            if src.starts_with("./") {
+                if let Some(rel_close) = out[open_end..].to_ascii_lowercase().find("</script>") {
+                    if inlined_count >= MAX_DEV_INLINE_ASSETS {
+                        return Err(format!(
+                            "本地开发技能引用的内联资源超过上限 ({MAX_DEV_INLINE_ASSETS})"
+                        ));
+                    }
+                    let end = open_end + rel_close + "</script>".len();
+                    let inlined = if src == "./skill.js" {
+                        js.trim().to_string()
+                    } else {
+                        read_safe_local_dev_asset(skill_dir, &src, ".js")?
+                            .trim()
+                            .to_string()
+                    };
+                    let replacement = format!("<script>\n{inlined}\n</script>");
+                    let rep_len = replacement.len();
+                    out.replace_range(start..end, &replacement);
+                    inlined_count += 1;
+                    cursor = start + rep_len;
+                    continue;
+                }
+            }
+            // Skip past inline script bodies too so JS string literals cannot be mistaken for script tags
+            if let Some(rel_close) = out[open_end..].to_ascii_lowercase().find("</script>") {
+                cursor = open_end + rel_close + "</script>".len();
+            } else {
+                cursor = open_end;
+            }
+        }
+    }
+
     Ok(out)
 }
 
 fn extract_attr_value(tag: &str, attr_name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
     let needle = format!("{attr_name}=");
-    let pos = lower.find(&needle)?;
-    let rest = &tag[pos + needle.len()..];
-    let mut chars = rest.chars();
-    let quote = chars.next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
+    let bytes = lower.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel) = lower[search_from..].find(&needle) {
+        let pos = search_from + rel;
+        let boundary_ok =
+            pos == 0 || matches!(bytes[pos - 1], b' ' | b'\t' | b'\r' | b'\n' | b'/');
+        if boundary_ok {
+            let rest = tag[pos + needle.len()..].trim_start();
+            let mut chars = rest.chars();
+            if let Some(quote) = chars.next() {
+                if quote == '"' || quote == '\'' {
+                    let after = &rest[1..];
+                    if let Some(end) = after.find(quote) {
+                        return Some(after[..end].trim().to_string());
+                    }
+                }
+            }
+        }
+        search_from = pos + needle.len();
     }
-    let after = &rest[1..];
-    let end = after.find(quote)?;
-    Some(after[..end].trim().to_string())
+    None
 }
 
 /// Sideloads an unpacked local community skill directory into RAM under `dev:<id>` for rapid testing.
@@ -1673,13 +1742,16 @@ pub fn remove_dev_skill(skill_id: &str) -> Vec<InstalledSkillMeta> {
     if let Ok(mut store) = dev_skill_store().lock() {
         store.remove(&clean_dev);
     }
+    if !clean_dev.is_empty() {
+        let _ = clear_skill_reminders(&clean_dev);
+    }
     list_installed_skills()
 }
 
 pub fn get_skill_storage(skill_id: &str, key: &str) -> Result<serde_json::Value, String> {
-    let clean = sanitize_skill_id(skill_id);
+    let clean = sanitize_skill_id_allow_dev(skill_id);
     let clean_key = key.trim();
-    if clean_key.is_empty() || clean_key.len() > 64 {
+    if clean.is_empty() || clean_key.is_empty() || clean_key.len() > 64 {
         return Err("无效的存储键名".to_string());
     }
     let _guard = skills_lock()
@@ -1698,9 +1770,9 @@ pub fn set_skill_storage(
     key: &str,
     value: serde_json::Value,
 ) -> Result<(), String> {
-    let clean = sanitize_skill_id(skill_id);
+    let clean = sanitize_skill_id_allow_dev(skill_id);
     let clean_key = key.trim();
-    if clean_key.is_empty() || clean_key.len() > 64 {
+    if clean.is_empty() || clean_key.is_empty() || clean_key.len() > 64 {
         return Err("无效的存储键名".to_string());
     }
     let _guard = skills_lock()
@@ -1724,7 +1796,7 @@ pub fn set_skill_storage(
 }
 
 pub fn list_skill_storage_keys(skill_id: &str) -> Result<Vec<String>, String> {
-    let clean = sanitize_skill_id(skill_id);
+    let clean = sanitize_skill_id_allow_dev(skill_id);
     if clean.is_empty() {
         return Err("无效的技能 ID".to_string());
     }
@@ -1749,7 +1821,7 @@ pub fn step_skill_storage_counter(
     min_val: i64,
     max_val: i64,
 ) -> Result<i64, String> {
-    let clean = sanitize_skill_id(skill_id);
+    let clean = sanitize_skill_id_allow_dev(skill_id);
     let clean_key = key.trim();
     if clean.is_empty() || clean_key.is_empty() || clean_key.len() > 64 {
         return Err("无效的计数器参数".to_string());
@@ -2121,7 +2193,7 @@ pub fn upsert_skill_reminder(
     skill_id: &str,
     input: SkillReminderInput,
 ) -> Result<SkillReminderRule, String> {
-    let clean_skill = sanitize_skill_id(skill_id);
+    let clean_skill = sanitize_skill_id_allow_dev(skill_id);
     let clean_id = sanitize_rule_id(&input.id);
     if clean_skill.is_empty() || clean_id.is_empty() {
         return Err("无效的提醒 ID".to_string());
@@ -2302,7 +2374,7 @@ pub fn upsert_skill_reminder(
 }
 
 pub fn list_skill_reminders(skill_id: &str) -> Result<Vec<SkillReminderRule>, String> {
-    let clean = sanitize_skill_id(skill_id);
+    let clean = sanitize_skill_id_allow_dev(skill_id);
     if clean.is_empty() {
         return Ok(Vec::new());
     }
@@ -2318,7 +2390,7 @@ pub fn list_skill_reminders(skill_id: &str) -> Result<Vec<SkillReminderRule>, St
 }
 
 pub fn remove_skill_reminder(skill_id: &str, rule_id: &str) -> Result<(), String> {
-    let clean_skill = sanitize_skill_id(skill_id);
+    let clean_skill = sanitize_skill_id_allow_dev(skill_id);
     let clean_id = sanitize_rule_id(rule_id);
     let _guard = skills_lock()
         .lock()
@@ -2335,7 +2407,7 @@ pub fn remove_skill_reminder(skill_id: &str, rule_id: &str) -> Result<(), String
 }
 
 pub fn clear_skill_reminders(skill_id: &str) -> Result<(), String> {
-    let clean_skill = sanitize_skill_id(skill_id);
+    let clean_skill = sanitize_skill_id_allow_dev(skill_id);
     let _guard = skills_lock()
         .lock()
         .map_err(|_| "Skills lock poisoned".to_string())?;
@@ -2434,6 +2506,15 @@ fn evaluate_reminder_due(
 }
 
 pub fn poll_due_custom_reminders() -> Vec<SkillReminderDue> {
+    let dev_reminder_skills: Vec<String> = dev_skill_store()
+        .lock()
+        .map(|devs| {
+            devs.values()
+                .filter(|(_, m, _)| m.enabled && m.permissions.iter().any(|p| p == "pet.reminder"))
+                .map(|(_, m, _)| m.id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     let _guard = match skills_lock().lock() {
         Ok(g) => g,
         Err(_) => return Vec::new(),
@@ -2443,12 +2524,13 @@ pub fn poll_due_custom_reminders() -> Vec<SkillReminderDue> {
         return Vec::new();
     }
     let idx = load_installed_index_unlocked();
-    let enabled_reminder_skills: std::collections::HashSet<&str> = idx
+    let mut enabled_reminder_skills: std::collections::HashSet<String> = idx
         .skills
         .iter()
         .filter(|s| s.enabled && s.permissions.iter().any(|p| p == "pet.reminder"))
-        .map(|s| s.id.as_str())
+        .map(|s| s.id.clone())
         .collect();
+    enabled_reminder_skills.extend(dev_reminder_skills);
     if enabled_reminder_skills.is_empty() {
         return Vec::new();
     }
@@ -2835,9 +2917,24 @@ mod tests {
             dir.join("manifest.json"),
             r#"{"schemaVersion":1,"apiVersion":3,"id":"test-laser","code":"KCS-TEST-LASER","version":"1.0.0","minClientVersion":"5.2.7","permissions":["pet.stage","pet.pose","pet.overlay","pet.events","visit.coop"],"window":{"mode":"interactive","width":320,"height":44}}"#,
         ).unwrap();
-        fs::write(dir.join("index.html"), r#"<!doctype html><html><head><link rel="stylesheet" href="./style.css" /></head><body><script src="./skill.js"></script></body></html>"#).unwrap();
+        fs::write(
+            dir.join("index.html"),
+            r#"<!doctype html><html><head><link rel="icon" href="./favicon.ico" /><link rel="stylesheet" href="./style.css" /></head><body><script data-src="./ignored.js" src="./skill.js"></script></body></html>"#,
+        ).unwrap();
         fs::write(dir.join("style.css"), "body{margin:0}").unwrap();
-        fs::write(dir.join("skill.js"), "console.log('ok');").unwrap();
+        fs::write(
+            dir.join("skill.js"),
+            r#"const fake = '<script src="./skill.js"></script>'; console.log('ok', fake);"#,
+        ).unwrap();
+
+        assert_eq!(
+            extract_attr_value(r#"<script data-src="./nope.js" src="./real.js">"#, "src").as_deref(),
+            Some("./real.js")
+        );
+        assert_eq!(
+            extract_attr_value(r#"<script data-src="./nope.js">"#, "src"),
+            None
+        );
 
         let meta = load_dev_skill_from_dir(&dir.to_string_lossy()).expect("dev sideload should pass");
         assert_eq!(meta.id, "dev:test-laser");
@@ -2845,7 +2942,8 @@ mod tests {
         assert_eq!(meta.window.mode, "interactive");
         let pkg = load_skill_package("dev:test-laser").expect("load dev package");
         assert!(pkg.bundle_html.contains("body{margin:0}"));
-        assert!(pkg.bundle_html.contains("console.log('ok');"));
+        assert!(pkg.bundle_html.contains("console.log('ok', fake);"));
+        assert!(pkg.bundle_html.contains(r#"<link rel="icon" href="./favicon.ico" />"#));
         let _ = remove_dev_skill("dev:test-laser");
         let _ = fs::remove_dir_all(&dir);
     }

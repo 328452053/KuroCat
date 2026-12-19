@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type {
   Character3DAdapter,
   Character3DFrameState,
+  Character3DFramingBounds,
   CharacterArmCaptureSpec,
 } from './customCharacterTypes';
 import {
@@ -174,6 +175,7 @@ export class PlazaProcedural3DAdapter implements Character3DAdapter {
   private readonly leftRestTip = new THREE.Vector3(-0.42, 0.36, 0.68);
   private readonly restLeftArmDir = new THREE.Vector3(0, -0.5, 0.866).normalize();
   private restLeftArmLen = 0.58;
+  private readonly framingBounds: Character3DFramingBounds | null;
 
   // Strictly phase-accumulated clocks (zero elapsed * dynamicFreq glitches)
   private breathPhase = 0;
@@ -403,6 +405,20 @@ export class PlazaProcedural3DAdapter implements Character3DAdapter {
       this.restLeftArmLen = clampNum(armVec.length(), 0.28, 1.15);
       this.restLeftArmDir.copy(armVec).normalize();
     }
+
+    const fullBox = new THREE.Box3();
+    for (const s of staged) fullBox.union(s.box);
+    if (!fullBox.isEmpty()) {
+      const topY = Math.max(0, fullBox.max.y);
+      const tiltAllowance = Math.min(0.10, topY * 0.03);
+      this.framingBounds = {
+        leftExtent: Math.max(0, -fullBox.min.x) + 0.36 + tiltAllowance,
+        rightExtent: Math.max(0, fullBox.max.x) + tiltAllowance,
+        topY,
+      };
+    } else {
+      this.framingBounds = null;
+    }
   }
 
   public isReady(): boolean {
@@ -629,6 +645,10 @@ export class PlazaProcedural3DAdapter implements Character3DAdapter {
     );
   }
 
+  public getFramingBounds(): Character3DFramingBounds | null {
+    return this.disposed ? null : this.framingBounds;
+  }
+
   public getHeadFocusBox(): THREE.Box3 | null {
     if (this.disposed) return null;
     this.root.updateMatrixWorld(true);
@@ -699,7 +719,9 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
   private humanoidRig: GlbHumanoidRig | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private readonly proceduralBaseQuats = new Map<THREE.Bone, THREE.Quaternion>();
+  private framingBounds: Character3DFramingBounds | null = null;
   private ready = false;
+  private failed = false;
   private visible = false;
   private disposed = false;
 
@@ -717,6 +739,7 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
   // Smooth mouse grip & arm IK blending states
   private mouseBlend = 0;
   private mousePress = 0;
+  private mouseShiftTargetX = 0;
   private leftArmIkWeight = 0;
   private rightArmIkWeight = 0;
   private thinkAmt = 0;
@@ -732,7 +755,7 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
   private readonly tmpPoleW = new THREE.Vector3();
   private readonly tmpLocal = new THREE.Vector3();
 
-  constructor(id: string, spec: Glb3DSpec, onLoaded?: () => void) {
+  constructor(id: string, spec: Glb3DSpec, onLoaded?: () => void, onError?: (err: unknown) => void) {
     this.id = id;
     this.root.name = `PlazaGlb3D_${id}`;
     this.root.visible = false;
@@ -748,11 +771,18 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
 
     const src = spec.dataUrl || spec.url;
     if (src) {
-      void this.loadAsync(src, onLoaded);
+      void this.loadAsync(src, onLoaded, onError);
+    } else {
+      this.failed = true;
+      onError?.(new Error('Missing GLB model source'));
     }
   }
 
-  private async loadAsync(src: string, onLoaded?: () => void): Promise<void> {
+  private async loadAsync(
+    src: string,
+    onLoaded?: () => void,
+    onError?: (err: unknown) => void,
+  ): Promise<void> {
     try {
       const { gltf, rig } = await loadGlbModel(src, {
         isCancelled: () => this.disposed,
@@ -785,13 +815,34 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
       );
       scene.rotation.y = this.baseFacingYaw;
 
-      this.loadedScene = scene;
-      this.modelHolder.add(scene);
-
       if (rig.bones.head || rig.viewerLeftArm || rig.viewerRightArm) {
         this.humanoidRig = rig;
         this.initProceduralBaseQuats(rig);
       }
+
+      // Measure post-scale / post-yaw bounds in modelHolder local space (before parenting under root)
+      scene.updateMatrixWorld(true);
+      const fittedBox = new THREE.Box3().setFromObject(scene);
+      if (
+        !fittedBox.isEmpty() &&
+        Number.isFinite(fittedBox.min.x) &&
+        Number.isFinite(fittedBox.max.x) &&
+        Number.isFinite(fittedBox.max.y)
+      ) {
+        const maxShift = this.computeMaxMouseShift();
+        const topY = Math.max(0, fittedBox.max.y);
+        const tiltAllowance = Math.min(0.10, topY * 0.03);
+        this.framingBounds = {
+          leftExtent: Math.max(0, -fittedBox.min.x) + maxShift + tiltAllowance,
+          rightExtent: Math.max(0, fittedBox.max.x) + tiltAllowance,
+          topY,
+        };
+      } else {
+        this.framingBounds = null;
+      }
+
+      this.loadedScene = scene;
+      this.modelHolder.add(scene);
 
       if (gltf.animations && gltf.animations.length > 0) {
         this.mixer = new THREE.AnimationMixer(scene);
@@ -800,16 +851,25 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
       }
 
       this.ready = true;
+      this.failed = false;
       this.root.visible = this.visible;
       this.lights.setEnabled(this.visible);
       onLoaded?.();
     } catch (err) {
-      console.warn('[KuroCat-3D] failed to load Plaza GLB character:', this.id, err);
+      if (!this.disposed) {
+        this.failed = true;
+        console.warn('[KuroCat-3D] failed to load Plaza GLB character:', this.id, err);
+        onError?.(err);
+      }
     }
   }
 
   public isReady(): boolean {
     return this.ready && !this.disposed;
+  }
+
+  public hasFailed(): boolean {
+    return this.failed && !this.disposed;
   }
 
   public setVisible(visible: boolean): void {
@@ -840,6 +900,20 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
 
   public onTapZone(_zone: 'nose' | 'chin' | 'tail' | 'head' | 'body'): void {
     this.boopBounce = 1;
+  }
+
+  private computeMaxMouseShift(): number {
+    const leftArm = this.humanoidRig?.viewerLeftArm ?? null;
+    if (!leftArm || !this.humanoidRig) {
+      // Unrigged / non-humanoid GLB: keep lateral lean subtle so wide models do not clip the left edge
+      return 0.14;
+    }
+    const localArmReach =
+      (leftArm.upperLen + leftArm.lowerLen) * (this.humanoidRig.scene.scale.x || 1);
+    // Short-armed chibi GLBs (reach ~0.4-0.8) slide toward the left-side mouse so hands reach cleanly;
+    // long-armed humanoids (reach >= 1.35) already reach naturally with catRoot's -0.11 mouseScootX,
+    // avoiding double-shifting wide wings/props past the left viewport border.
+    return clampNum(0.46 - localArmReach * 0.30, 0.06, 0.36);
   }
 
   private initProceduralBaseQuats(rig: GlbHumanoidRig): void {
@@ -993,17 +1067,15 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
     this.thinkAmt = ta;
     const hasHeadBone = Boolean(this.humanoidRig?.bones.head);
     const holderThinkTilt = hasHeadBone ? 0 : ta;
-    const leftArmForReach = this.humanoidRig?.viewerLeftArm ?? null;
-    const armReachRatio = leftArmForReach
-      ? clampNum((leftArmForReach.upperLen + leftArmForReach.lowerLen) * (this.humanoidRig?.scene.scale.x || 1) / 0.72, 0.45, 1.15)
-      : 1;
-    const maxMouseShift = clampNum(0.46 - armReachRatio * 0.14, 0.28, 0.44);
-    let bodyShiftX = -Math.min(0.32, maxMouseShift) * mb;
-    let bodyShiftZ = 0.06 * mb;
+    const maxMouseShift = this.computeMaxMouseShift();
     if (isMousing) {
       this.tmpLocal.copy(state.leftPawWorld).sub(state.rootPos).multiplyScalar(invScale);
-      bodyShiftX = clampNum((this.tmpLocal.x + 0.42) * 0.42, -maxMouseShift, 0) * mb;
+      this.mouseShiftTargetX = clampNum((this.tmpLocal.x + 0.42) * 0.42, -maxMouseShift, 0);
+    } else if (mb <= 0.002) {
+      this.mouseShiftTargetX = 0;
     }
+    const bodyShiftX = this.mouseShiftTargetX * mb;
+    const bodyShiftZ = 0.06 * mb;
 
     const breath = Math.sin(this.breathPhase) * 0.018 * (1 + state.sleepAmt * 0.4);
     const sq = clampNum(state.squash * 0.05, -0.05, 0.08);
@@ -1104,6 +1176,11 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
     }
   }
 
+  public getFramingBounds(): Character3DFramingBounds | null {
+    if (!this.ready || this.disposed) return null;
+    return this.framingBounds;
+  }
+
   public getHeadFocusBox(): THREE.Box3 | null {
     if (!this.ready || !this.loadedScene || this.disposed) return null;
     this.root.updateMatrixWorld(true);
@@ -1163,6 +1240,7 @@ export class PlazaGlb3DAdapter implements Character3DAdapter {
       this.mixer = null;
     }
     this.proceduralBaseQuats.clear();
+    this.framingBounds = null;
     this.lights.dispose();
     if (this.loadedScene) {
       disposeGlbObject(this.loadedScene);

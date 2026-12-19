@@ -64,9 +64,12 @@ import {
 import type { ImportedPianoPiece } from './piano/pianoImport';
 import type { DesktopVisitManager } from './visit/desktopVisit';
 import {
+  isCanonicalOwnUid,
   VISIT_DOOR_POLICY_STORAGE_KEY,
   VISIT_EVENT_CMD,
+  VISIT_UID_STORAGE_KEY,
   getSavedFriends,
+  saveVisitUid,
   type VisitCatAppearance,
   type VisitCoopGameId,
   type VisitRoomState,
@@ -77,7 +80,7 @@ import {
   yieldFrame,
   yieldTwoFrames,
 } from './visit/coopTransitionOverlay';
-import type { CollarColorId, KuroCatEngine3D } from './catEngine3d';
+import type { CollarColorId, CustomCharacter3DInput, KuroCatEngine3D } from './catEngine3d';
 import {
   DEFAULT_KNITTING_PERSISTED,
   KNITTING_SCARF_TARGET_SECONDS,
@@ -712,10 +715,16 @@ const skillHudChannel: BroadcastChannel | null =
   typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(SKILL_HUD_CHANNEL_NAME) : null;
 
 function broadcastSkillHudFromMain(msg: SkillHudBroadcastMessage): void {
-  try {
-    skillHudChannel?.postMessage(msg);
-  } catch {
-    // ignore closed channel
+  if (skillHudChannel) {
+    try {
+      skillHudChannel.postMessage(msg);
+    } catch {
+      // ignore closed channel
+    }
+    return;
+  }
+  if (isTauriRuntime) {
+    void emitTo('skill-host', 'kuro-skill-hud-msg', msg).catch(() => {});
   }
 }
 
@@ -744,59 +753,216 @@ const skillStageBridge = new SkillStageBridge({
   onSetPeripheralsHidden: (hidden) => {
     applyTeaserWandPeripheralsHidden(hidden);
   },
+  onPeerSkillPose: (channels) => {
+    desktopVisit?.applyPeerSkillPose(channels);
+  },
+  onPeerSkillMotion: (payload) => {
+    desktopVisit?.playPeerSkillMotion(payload);
+  },
+  onClearPeerSkillPose: () => {
+    desktopVisit?.clearPeerSkillPose();
+  },
   broadcastToSkills: broadcastSkillHudFromMain,
 });
 
-if (skillHudChannel) {
-  skillHudChannel.onmessage = (ev: MessageEvent<SkillHudBroadcastMessage>) => {
-    const msg = ev.data;
-    if (!msg || typeof msg !== 'object') return;
-    if (msg.type === 'visit-state-req') {
-      broadcastSkillHudFromMain({
-        type: 'visit-state-push',
-        skillId: msg.skillId || '',
-        payload: { room: desktopVisit?.getSkillVisitRoom(msg.skillId || undefined) ?? null },
-      });
-      return;
+let skillAvatarRefreshTimer: number | null = null;
+let skillAvatarRetryTimers: number[] = [];
+let skillHostSkinRefreshTimer: number | null = null;
+
+function clearSkillAvatarRetryTimers(): void {
+  if (skillAvatarRefreshTimer !== null) {
+    window.clearTimeout(skillAvatarRefreshTimer);
+    skillAvatarRefreshTimer = null;
+  }
+  for (const tid of skillAvatarRetryTimers) {
+    window.clearTimeout(tid);
+  }
+  skillAvatarRetryTimers = [];
+}
+
+function scheduleHostSkillAvatarRefresh(): void {
+  if (skillHostSkinRefreshTimer !== null) window.clearTimeout(skillHostSkinRefreshTimer);
+  skillHostSkinRefreshTimer = window.setTimeout(() => {
+    skillHostSkinRefreshTimer = null;
+    if (desktopVisit) {
+      void pushSkillVisitStateSnapshot('', true);
     }
-    if (msg.type === 'visit-plugin-send' && msg.payload) {
-      const sent = desktopVisit?.sendPluginRelay(msg.payload);
-      if (!sent) {
-        broadcastSkillHudFromMain({
-          type: 'visit-plugin-error',
-          skillId: msg.skillId || '',
-          payload: { code: 'NOT_IN_ROOM', msg: '当前未在双人联机房间内' },
-        });
-      }
-      return;
-    }
-    if (!msg.skillId) return;
-    if (skillStageBridge.handleBroadcast(msg)) {
-      return;
-    }
-    if (msg.type === 'bubble-show' && msg.payload) {
-      const p = msg.payload;
-      overheadSkillBubbles.push({
-        id: `skill:${msg.skillId}`,
-        skillId: msg.skillId,
-        icon: typeof p.icon === 'string' ? p.icon : '✨',
-        title: typeof p.title === 'string' ? p.title : '',
-        sub: typeof p.sub === 'string' ? p.sub : '',
-        accent: normalizeSkillBubbleAccent(p.accent),
-        actionLabel: typeof p.actionLabel === 'string' ? p.actionLabel : '',
-        ttlMs: typeof p.ttlMs === 'number' ? p.ttlMs : 12_000,
-      });
-    } else if (msg.type === 'bubble-dismiss') {
-      overheadSkillBubbles.dismissBySkill(msg.skillId);
-    } else if (msg.type === 'pet-react' && msg.payload) {
-      const action = typeof msg.payload.action === 'string' ? msg.payload.action : '';
-      const dur = typeof msg.payload.durationMs === 'number' ? msg.payload.durationMs : 2400;
-      if (action) triggerSkillPetReaction(action, dur);
-    } else if (msg.type === 'pet-sfx' && msg.payload) {
-      const sound = typeof msg.payload.sound === 'string' ? msg.payload.sound : '';
-      if (sound) playSkillPetSfx(sound);
+  }, 240);
+}
+
+function broadcastSkillVisitStateNow(
+  skillId: string,
+  cap?: {
+    selfAvatar: string | null;
+    peerAvatar: string | null;
+    selfPaw: string | null;
+    peerPaw: string | null;
+  },
+): void {
+  const room = desktopVisit?.getSkillVisitRoom(skillId || undefined) ?? null;
+  const curBreedId = (settings.catBreed || 'black').trim();
+  const collarTagName = resolveCatNameTagEntry(curBreedId, settings.catNameTags).name?.trim() || '';
+  const selfName = desktopVisit?.getMyNick()?.trim() || collarTagName || '小黑猫';
+  const avatarUrl = cap?.selfAvatar || room?.self?.avatarDataUrl || undefined;
+  const pawUrl = cap?.selfPaw || room?.self?.pawDataUrl || undefined;
+  broadcastSkillHudFromMain({
+    type: 'visit-state-push',
+    skillId,
+    payload: {
+      room,
+      selfMeta: {
+        name: selfName,
+        breed: settings.catBreed || 'black',
+        ...(avatarUrl ? { avatarDataUrl: avatarUrl } : {}),
+        ...(pawUrl ? { pawDataUrl: pawUrl } : {}),
+      },
+    },
+  });
+}
+
+async function captureStandaloneHostSkillAvatars(): Promise<{
+  selfAvatar: string | null;
+  peerAvatar: string | null;
+  selfPaw: string | null;
+  peerPaw: string | null;
+}> {
+  const captureHost2dCanvas = (): string | null => {
+    const c2d = document.getElementById('pet-canvas') as HTMLCanvasElement | null;
+    if (!c2d || c2d.width < 2 || c2d.height < 2) return null;
+    try {
+      return c2d.toDataURL('image/png');
+    } catch {
+      return null;
     }
   };
+  const eng3d = active3d ? engine3d : null;
+  const eng2d = !eng3d ? engine : null;
+  const headRaw = eng3d?.captureHeadPortraitDataUrl() ?? null;
+  const pawRaw =
+    eng3d?.captureArmPawDataUrl('right') ??
+    eng2d?.captureArmPawDataUrl?.('right') ??
+    null;
+  const {
+    centerSquareFromDirectHeadCapture,
+    cropHeadPortraitFromDataUrl,
+    trimVerticalArmSpriteFromDataUrl,
+  } = await import('./visit/headPortrait');
+  let selfAvatar: string | null = null;
+  if (headRaw) {
+    selfAvatar = await centerSquareFromDirectHeadCapture(headRaw, 144).catch(() => null);
+  }
+  if (!selfAvatar) {
+    const freshEng3d = active3d ? engine3d : null;
+    const freshEng2d = !freshEng3d ? engine : null;
+    const hostRaw =
+      freshEng3d?.captureFrameDataUrl() ??
+      freshEng2d?.captureCharacterFrameNoDeskDataUrl?.() ??
+      captureHost2dCanvas();
+    selfAvatar = await cropHeadPortraitFromDataUrl(hostRaw, 144).catch(() => null);
+  }
+  const selfPaw = pawRaw
+    ? await trimVerticalArmSpriteFromDataUrl(pawRaw, 280).catch(() => null)
+    : null;
+  return { selfAvatar, peerAvatar: null, selfPaw, peerPaw: null };
+}
+
+async function pushSkillVisitStateSnapshot(skillId: string, captureFreshAvatars: boolean): Promise<void> {
+  if (captureFreshAvatars) {
+    let settledEarly = false;
+    const capPromise = (
+      desktopVisit
+        ? desktopVisit.captureSkillVisitAvatars()
+        : captureStandaloneHostSkillAvatars()
+    )
+      .then((res) => {
+        settledEarly = true;
+        return res;
+      })
+      .catch(() => {
+        settledEarly = true;
+        return { selfAvatar: null, peerAvatar: null, selfPaw: null, peerPaw: null };
+      });
+
+    const initialCap = await Promise.race([
+      capPromise,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 350)),
+    ]);
+
+    broadcastSkillVisitStateNow(skillId, initialCap ?? undefined);
+
+    if (!settledEarly) {
+      void capPromise.then((lateCap) => {
+        if (lateCap.selfAvatar || lateCap.peerAvatar || lateCap.selfPaw || lateCap.peerPaw) {
+          broadcastSkillVisitStateNow(skillId, lateCap);
+        }
+      });
+    }
+    return;
+  }
+  broadcastSkillVisitStateNow(skillId);
+}
+
+function handleSkillHudMessageFromSkill(msg: SkillHudBroadcastMessage | null | undefined): void {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'visit-state-req') {
+    void pushSkillVisitStateSnapshot(msg.skillId || '', true);
+    return;
+  }
+  if (msg.type === 'visit-plugin-send' && msg.payload) {
+    const sent = desktopVisit?.sendPluginRelay(msg.payload);
+    if (!sent) {
+      broadcastSkillHudFromMain({
+        type: 'visit-plugin-error',
+        skillId: msg.skillId || '',
+        payload: { code: 'NOT_IN_ROOM', msg: '当前未在双人联机房间内' },
+      });
+    }
+    return;
+  }
+  if (msg.type === 'visit-social-action' && msg.payload) {
+    desktopVisit?.handleSkillSocialAction(msg.payload);
+    return;
+  }
+  if (!msg.skillId) return;
+  if (skillStageBridge.handleBroadcast(msg)) {
+    return;
+  }
+  if (msg.type === 'bubble-show' && msg.payload) {
+    const p = msg.payload;
+    overheadSkillBubbles.push({
+      id: `skill:${msg.skillId}`,
+      skillId: msg.skillId,
+      icon: typeof p.icon === 'string' ? p.icon : '✨',
+      title: typeof p.title === 'string' ? p.title : '',
+      sub: typeof p.sub === 'string' ? p.sub : '',
+      accent: normalizeSkillBubbleAccent(p.accent),
+      actionLabel: typeof p.actionLabel === 'string' ? p.actionLabel : '',
+      ttlMs: typeof p.ttlMs === 'number' ? p.ttlMs : 12_000,
+    });
+  } else if (msg.type === 'bubble-dismiss') {
+    overheadSkillBubbles.dismissBySkill(msg.skillId);
+  } else if (msg.type === 'pet-react' && msg.payload) {
+    const action = typeof msg.payload.action === 'string' ? msg.payload.action : '';
+    const dur = typeof msg.payload.durationMs === 'number' ? msg.payload.durationMs : 2400;
+    if (action) triggerSkillPetReaction(action, dur);
+  } else if (msg.type === 'pet-sfx' && msg.payload) {
+    const sound = typeof msg.payload.sound === 'string' ? msg.payload.sound : '';
+    if (sound) playSkillPetSfx(sound);
+  }
+}
+
+if (skillHudChannel) {
+  skillHudChannel.onmessage = (ev: MessageEvent<SkillHudBroadcastMessage>) => {
+    handleSkillHudMessageFromSkill(ev.data);
+  };
+} else if (isTauriRuntime) {
+  void listen<SkillHudBroadcastMessage>(
+    'kuro-skill-hud-msg',
+    (ev) => {
+      handleSkillHudMessageFromSkill(ev.payload);
+    },
+    { target: 'main' },
+  ).catch(() => {});
 }
 let companionNightLampActive = false;
 let companionLampHovering = false;
@@ -2596,12 +2762,18 @@ function attachEngine2DAfterRender(target: KuroCatEngine): void {
     }
     win7AfterRenderHook?.(true);
   };
+  target.setOnCustomCharacterLoaded(() => {
+    scheduleHostSkillAvatarRefresh();
+  });
 }
 
 function attachEngine3DAfterRender(target: KuroCatEngine3D): void {
   target.onAfterRender = () => {
     win7AfterRenderHook?.(true);
   };
+  target.setOnCustomCharacterLoaded(() => {
+    scheduleHostSkillAvatarRefresh();
+  });
 }
 
 function setAllPeekEdge(edge: PeekEdge): void {
@@ -4738,7 +4910,7 @@ function isCompactPlazaShortCode(raw: string | null | undefined): raw is string 
   const trimmed = raw.trim();
   if (trimmed.length < 4 || trimmed.length > 24) return false;
   const upper = trimmed.toUpperCase();
-  if (upper === 'KC-CUSTOM') return false;
+  if (upper === 'KC-CUSTOM' || upper === 'KC3D-CUSTOM' || upper === 'KC2D-CUSTOM') return false;
   if (/^KCAT/i.test(upper)) return false;
   return /^[A-Z0-9-]+$/.test(upper);
 }
@@ -4920,6 +5092,7 @@ function buildHostVisitAppearance(): VisitCatAppearance {
       variant: getActiveCrownVariant(),
     },
     ...(plazaShortCode ? { plazaShortCode } : {}),
+    ...(is3DOpenChar ? { hasOpen3D: true } : {}),
     ...(isSprite2D ? { hasSprite2D: true } : {}),
     hasCustomParts3D,
     accessories: {
@@ -4954,6 +5127,20 @@ let pianoCoopLaunchSeq = 0;
 let pianoCoopOpening = false;
 let pianoLoadingOverlayActive = false;
 
+function resolveHostCoopPlazaCharacter(): CustomCharacter3DInput | null {
+  const curId = settings.catBreed || 'black';
+  if (curId === 'dafeiyu') {
+    return { kind: 'dafeiyu_2d', id: 'dafeiyu' };
+  }
+  const plaza3d = getActivePlaza3DCharacter();
+  if (plaza3d) return plaza3d;
+  const sprite2d = getActivePlazaSprite2D();
+  if (sprite2d) {
+    return { kind: 'sprite_2d', id: curId, sprite2d };
+  }
+  return null;
+}
+
 function syncActiveVisitCoopAppearances(): void {
   if (!activeVisitCoopGame || !visitCoopModule) return;
   visitCoopModule.updateDesktopAppearance?.(
@@ -4961,6 +5148,7 @@ function syncActiveVisitCoopAppearances(): void {
     desktopVisit?.getPeerAppearance() ?? null,
     resolveHostCustomParts3D(),
     desktopVisit?.getPeerCustomParts3D() ?? null,
+    resolveHostCoopPlazaCharacter(),
   );
 }
 
@@ -4968,6 +5156,7 @@ function notifyHostAppearanceUpdated(): void {
   desktopVisit?.onHostAppearanceChanged();
   syncActiveVisitCoopAppearances();
   syncPianoDuetPartnerFromVisit();
+  scheduleHostSkillAvatarRefresh();
 }
 
 function recordCoopFishCaughtToSolo(info: { catchId: FishingCatchId; cm: number }): void {
@@ -5322,6 +5511,7 @@ async function startVisitCoopDesktop(game: VisitCoopGameId): Promise<void> {
         peerAppearance: peerApp,
         hostCustomParts3D: resolveHostCustomParts3D(),
         peerCustomParts3D: desktopVisit?.getPeerCustomParts3D() ?? null,
+        hostPlazaCharacter: resolveHostCoopPlazaCharacter(),
         isSoundMuted: () => Boolean(settings.soundMuted),
         getSoundVolume: () => normalizeVolume(settings.soundVolume),
         aquariumOpen: Boolean(aquariumState.enabled),
@@ -5670,11 +5860,25 @@ async function ensureDesktopVisitInitialized(): Promise<DesktopVisitManager> {
       syncHostKnittingSuppressionForVisit();
       syncPianoDuetPartnerFromVisit();
       syncActiveVisitCoopAppearances();
-      broadcastSkillHudFromMain({
-        type: 'visit-state-push',
-        skillId: '',
-        payload: { room: desktopVisit?.getSkillVisitRoom() ?? null },
-      });
+      void pushSkillVisitStateSnapshot('', false);
+      clearSkillAvatarRetryTimers();
+      if (_room) {
+        // Re-capture once the peer's skin / independent guest window finishes rendering,
+        // with clean belt-and-suspenders retries for slow cold CDN GLB skins (auto-skips once populated).
+        skillAvatarRefreshTimer = window.setTimeout(() => {
+          skillAvatarRefreshTimer = null;
+          void pushSkillVisitStateSnapshot('', true);
+        }, 550);
+        for (const delayMs of [1600, 3400]) {
+          const tid = window.setTimeout(() => {
+            const cur = desktopVisit?.getSkillVisitRoom();
+            if (cur && !cur.peer.avatarDataUrl) {
+              void pushSkillVisitStateSnapshot('', true);
+            }
+          }, delayMs);
+          skillAvatarRetryTimers.push(tid);
+        }
+      }
     },
     onRemotePluginMessage: (msg) => {
       const pid = typeof msg.pluginId === 'string' ? msg.pluginId : '';
@@ -7967,6 +8171,7 @@ function activateRenderEngine(): void {
       }
       agentCompanion.syncExternalActivityState();
       scheduleAgentBubbleLayout();
+      scheduleHostSkillAvatarRefresh();
       if (treatModeActive) {
         suppressTreatEndSync = true;
         engine.startTreatMode(treatActiveFlavor);
@@ -8071,6 +8276,7 @@ function activateRenderEngine(): void {
       win7ResetFrameCacheFn?.();
       agentCompanion.syncExternalActivityState();
       scheduleAgentBubbleLayout();
+      scheduleHostSkillAvatarRefresh();
       if (treatModeActive) {
         suppressTreatEndSync = true;
         engine3d.startTreatMode(treatActiveFlavor);
@@ -9724,6 +9930,15 @@ async function triggerManualUpdateCheck(): Promise<void> {
 
 async function bootstrap(): Promise<void> {
   try {
+    let localVisitUid: string | null = null;
+    try {
+      const rawVisitUid = localStorage.getItem(VISIT_UID_STORAGE_KEY);
+      if (rawVisitUid && isCanonicalOwnUid(rawVisitUid)) {
+        localVisitUid = rawVisitUid;
+      }
+    } catch {
+      // ignore localStorage read errors
+    }
     const [
       loadedSettings,
       loadedCats,
@@ -9733,6 +9948,7 @@ async function bootstrap(): Promise<void> {
       loadedAdmin,
       loadedFishing,
       loadedKnitting,
+      syncedVisitUid,
     ] = await Promise.all([
       invoke<AppSettings>('get_settings'),
       invoke<CatSkinConfig[]>('get_cats'),
@@ -9745,7 +9961,11 @@ async function bootstrap(): Promise<void> {
       })),
       invoke<unknown>('get_fishing_state').catch(() => null),
       invoke<unknown>('get_knitting_state').catch(() => null),
+      invoke<string>('sync_client_uid', { uid: localVisitUid }).catch(() => ''),
     ]);
+    if (syncedVisitUid && isCanonicalOwnUid(syncedVisitUid) && syncedVisitUid !== localVisitUid) {
+      saveVisitUid(syncedVisitUid);
+    }
     wardrobeState = loadedWardrobe;
     settings = loadedSettings;
     adminStatus = loadedAdmin;
@@ -10966,6 +11186,17 @@ async function bootstrap(): Promise<void> {
           cleanupTreatModeDesktop(true);
           break;
         }
+        if (p.vk === 27 && !p.repeat) {
+          if (skillStageBridge.isStageActive() || skillStageBridge.hasAnyActiveSkillRuntime()) {
+            skillStageBridge.forceRelease('escape');
+            break;
+          }
+          broadcastSkillHudFromMain({
+            type: 'stage-force-released',
+            skillId: '',
+            payload: { reason: 'escape' },
+          });
+        }
         if (tailPickerOpen) {
           if (!p.repeat) {
             const spec = resolveKeyByVk(p.vk, settings.keyboardLayout);
@@ -10995,10 +11226,14 @@ async function bootstrap(): Promise<void> {
         if (!p.repeat && !privacyActive) {
           desktopVisit?.onLocalKeyPulse(p.vk);
           skillStageBridge.emitKeyPulse(p.vk);
+          skillStageBridge.emitRhythmKey(p.vk, true);
         }
         break;
       }
       case 'keyUp':
+        if (!privacyActive) {
+          skillStageBridge.emitRhythmKey(p.vk, false);
+        }
         if (activeVisitCoopGame || visitCoopLoadingGame) {
           if (activeVisitCoopGame && visitCoopModule && !desktopVisit?.isChatInputFocused()) {
             visitCoopModule.onGlobalKeyUp?.(p.vk);
@@ -11249,9 +11484,7 @@ async function bootstrap(): Promise<void> {
     if (treatModeActive) {
       cleanupTreatModeDesktop(true);
     }
-    if (skillStageBridge.isStageActive()) {
-      skillStageBridge.forceRelease('hidden');
-    }
+    skillStageBridge.forceRelease('hidden');
     if (fishingSnapshot.active) {
       stopFishingDesktop();
     }
@@ -11283,8 +11516,16 @@ async function bootstrap(): Promise<void> {
   });
 
   window.addEventListener('keydown', (ev: KeyboardEvent) => {
-    if (ev.key === 'Escape' && skillStageBridge.isStageActive()) {
-      skillStageBridge.forceRelease('escape');
+    if (ev.key === 'Escape') {
+      if (skillStageBridge.isStageActive() || skillStageBridge.hasAnyActiveSkillRuntime()) {
+        skillStageBridge.forceRelease('escape');
+      } else {
+        broadcastSkillHudFromMain({
+          type: 'stage-force-released',
+          skillId: '',
+          payload: { reason: 'escape' },
+        });
+      }
     }
   });
 

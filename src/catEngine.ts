@@ -3153,7 +3153,6 @@ export class KuroCatEngine {
       this.showKeyBubbles = false;
       this.chromaKeyBg = null;
       this.render();
-      this.onAfterRender?.();
       return this.canvas.toDataURL('image/png');
     } catch {
       return null;
@@ -6724,6 +6723,7 @@ export class KuroCatEngine {
 
       // Layer 1: Anime sprite & Live2D eyes (rotated out cleanly from the screen border while peeking)
       ctx.save();
+      this.applySkillPoseTransform2D(ctx);
       if (peekP > 0.004) {
         const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;
         ctx.translate(pivotX + tx, pivotY + ty);
@@ -6764,6 +6764,7 @@ export class KuroCatEngine {
       // Layer 3: Keyboard arms & FX fade smoothly out as character hides on the screen edge
       if (peekP < 0.35) {
         ctx.save();
+        this.applySkillPoseTransform2D(ctx);
         if (peekP > 0.004) {
           const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;
           ctx.translate(pivotX + tx, pivotY + ty);
@@ -6890,6 +6891,7 @@ export class KuroCatEngine {
 
       // Layer 1: Custom sprite body (behind mechanical keyboard)
       ctx.save();
+      this.applySkillPoseTransform2D(ctx);
       if (peekP > 0.004) {
         const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;
         ctx.translate(pivotX + tx, pivotY + ty);
@@ -6930,6 +6932,7 @@ export class KuroCatEngine {
       // Layer 3: Custom sprite paws slapping real keys in front of keyboard
       if (peekP < 0.35) {
         ctx.save();
+        this.applySkillPoseTransform2D(ctx);
         if (peekP > 0.004) {
           const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;
           ctx.translate(pivotX + tx, pivotY + ty);
@@ -7025,15 +7028,8 @@ export class KuroCatEngine {
     if (fishingRc && fishingRc.catShiftY !== 0) {
       ctx.translate(0, fishingRc.catShiftY);
     }
-    if (this.skillPoseBlend.weight > 0.004 && !fishingRc) {
-      const sp = this.skillPoseBlend;
-      const w = sp.weight;
-      const sx = (1 + (sp.scale - 1) * w) * (1 + sp.squash * 0.24 * w - sp.stretchY * 0.12 * w);
-      const sy = (1 + (sp.scale - 1) * w) * (1 - sp.squash * 0.22 * w + sp.stretchY * 0.28 * w);
-      ctx.translate(this.catCenterX + sp.ox * w, this.catBaseY + sp.oy * w);
-      ctx.rotate(sp.roll * w);
-      ctx.scale(sx, sy);
-      ctx.translate(-this.catCenterX, -this.catBaseY);
+    if (!fishingRc) {
+      this.applySkillPoseTransform2D(ctx);
     }
     if (peekP > 0.004 && !fishingRc) {
       const { tx, ty, rot, pivotX, pivotY } = this.peekTransform;
@@ -7156,6 +7152,18 @@ export class KuroCatEngine {
     }
 
     ctx.restore();
+  }
+
+  private applySkillPoseTransform2D(ctx: CanvasRenderingContext2D): void {
+    if (this.skillPoseBlend.weight <= 0.004) return;
+    const sp = this.skillPoseBlend;
+    const w = sp.weight;
+    const sx = (1 + (sp.scale - 1) * w) * (1 + sp.squash * 0.24 * w - sp.stretchY * 0.12 * w);
+    const sy = (1 + (sp.scale - 1) * w) * (1 - sp.squash * 0.22 * w + sp.stretchY * 0.28 * w);
+    ctx.translate(this.catCenterX + sp.ox * w, this.catBaseY + sp.oy * w);
+    ctx.rotate(sp.roll * w);
+    ctx.scale(sx, sy);
+    ctx.translate(-this.catCenterX, -this.catBaseY);
   }
 
   private onTailDeskSlam(now: number): void {

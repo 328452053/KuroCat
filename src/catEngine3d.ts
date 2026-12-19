@@ -27,7 +27,11 @@ import siameseYowl from './handoverLite/yowl.json';
 import { HandoverStage, type HandoverStageHost } from './handoverStage';
 import { TREAT_FLAVORS, type TreatFlavor, type TreatPhase, type TreatStatusSnapshot } from './treatTypes';
 import { computeAnchoredScreenGaze, type ScreenGazeAnchorPoint } from './obsEyeAnchor';
-import { TeaserWandPoseDriver, type TeaserWandPose3D } from './teaserWandPose';
+import {
+  createNeutralTeaserWandPose,
+  TeaserWandPoseDriver,
+  type TeaserWandPose3D,
+} from './teaserWandPose';
 import type { TeaserWandVisualState } from './teaserWandTypes';
 import {
   FurShaderSystem,
@@ -4861,6 +4865,7 @@ export class KuroCatEngine3D {
       this.tailYowlAmt > 0.02 ||
       this.tailRecoil > 0.02 ||
       this.teaserWandVisualActive ||
+      this.skillPoseOverride !== null ||
       this.teaserWandEyeCrossAmt > 0.01 ||
       this.teaserWandPose.pose.weight > 0.01 ||
       this.isHandoverActive() ||
@@ -5228,9 +5233,13 @@ export class KuroCatEngine3D {
     return `sprite2d:${spec.id}:${s.animeChibi?.enabled ? 'chibi' : 'std'}:${layerSig}`;
   }
 
-  public setPlazaCustomCharacter(spec: CustomCharacter3DInput | null): void {
+  public setPlazaCustomCharacter(
+    spec: CustomCharacter3DInput | null,
+    options?: { onError?: (err: unknown) => void },
+  ): void {
     const nextSig = this.computePlazaCustomSig(spec);
-    if (nextSig === this.plazaCustomSig) {
+    const existingFailed = Boolean(this.plazaCustomAdapter?.hasFailed?.());
+    if (nextSig === this.plazaCustomSig && !existingFailed) {
       this.plazaCustomInput = spec;
       if (this.plazaCustomAdapter && this.currentSkin?.id !== 'naiwa') {
         if (this.activeCustomAdapter && this.activeCustomAdapter !== this.plazaCustomAdapter) {
@@ -5301,20 +5310,31 @@ export class KuroCatEngine3D {
       void spriteModPromise
         .then(({ Sprite2DCharacter3DAdapter }) => {
           if (this.disposed || token !== this.plazaCustomLoadToken) return;
-          const created = new Sprite2DCharacter3DAdapter(spec, () => {
-            if (this.disposed || token !== this.plazaCustomLoadToken) return;
-            if (this.activeCustomAdapter === created) {
-              this.setSeatedCatVisible(false);
-              this.syncCrownMount();
-              this.syncSantaHatMount();
-              this.syncDeskFloorShadows();
-            }
-            this.wakeRendering();
-            this.onCustomCharacterLoaded?.();
-          });
+          const created = new Sprite2DCharacter3DAdapter(
+            spec,
+            () => {
+              if (this.disposed || token !== this.plazaCustomLoadToken) return;
+              if (this.activeCustomAdapter === created) {
+                this.setSeatedCatVisible(false);
+                this.syncCrownMount();
+                this.syncSantaHatMount();
+                this.syncDeskFloorShadows();
+              }
+              this.wakeRendering();
+              this.onCustomCharacterLoaded?.();
+            },
+            (err) => {
+              if (this.disposed || token !== this.plazaCustomLoadToken) return;
+              options?.onError?.(err);
+            },
+          );
           mountCreated(created);
         })
         .catch((err) => {
+          if (!this.disposed && token === this.plazaCustomLoadToken) {
+            this.plazaCustomSig = '';
+            options?.onError?.(err);
+          }
           console.warn('[KuroCat-3D] failed to lazy-load 2D standee character:', spec.id, err);
         });
       return;
@@ -5328,21 +5348,33 @@ export class KuroCatEngine3D {
         if (spec.kind === 'procedural_3d') {
           created = new PlazaProcedural3DAdapter(spec.id, spec.procedural3d);
         } else {
-          created = new PlazaGlb3DAdapter(spec.id, spec.glb3d, () => {
-            if (this.disposed || token !== this.plazaCustomLoadToken) return;
-            if (this.activeCustomAdapter === created) {
-              this.setSeatedCatVisible(false);
-              this.syncCrownMount();
-              this.syncSantaHatMount();
-              this.syncDeskFloorShadows();
-            }
-            this.wakeRendering();
-            this.onCustomCharacterLoaded?.();
-          });
+          created = new PlazaGlb3DAdapter(
+            spec.id,
+            spec.glb3d,
+            () => {
+              if (this.disposed || token !== this.plazaCustomLoadToken) return;
+              if (this.activeCustomAdapter === created) {
+                this.setSeatedCatVisible(false);
+                this.syncCrownMount();
+                this.syncSantaHatMount();
+                this.syncDeskFloorShadows();
+              }
+              this.wakeRendering();
+              this.onCustomCharacterLoaded?.();
+            },
+            (err) => {
+              if (this.disposed || token !== this.plazaCustomLoadToken) return;
+              options?.onError?.(err);
+            },
+          );
         }
         mountCreated(created);
       })
       .catch((err) => {
+        if (!this.disposed && token === this.plazaCustomLoadToken) {
+          this.plazaCustomSig = '';
+          options?.onError?.(err);
+        }
         console.warn('[KuroCat-3D] failed to lazy-load Plaza 3D character:', spec.id, err);
       });
   }
@@ -6609,6 +6641,7 @@ export class KuroCatEngine3D {
 
     const savedSceneVis = this.scene.children.map((child) => ({ child, vis: child.visible }));
     const keepSet = new Set<THREE.Object3D>([arm.limb.fill.mesh, arm.paw, ...arm.limb.caps]);
+    const prevBg = this.scene.background;
 
     try {
       for (const entry of savedSceneVis) {
@@ -6644,11 +6677,19 @@ export class KuroCatEngine3D {
       orthoCam.lookAt(0, -0.01, 0);
       orthoCam.updateProjectionMatrix();
 
+      this.scene.background = null;
+      this.renderer.setClearColor(0x000000, 0);
       this.renderer.render(this.scene, orthoCam);
       return this.canvas.toDataURL('image/png');
     } catch {
       return null;
     } finally {
+      this.scene.background = prevBg;
+      if (this.chromaKeyBg) {
+        this.renderer.setClearColor(new THREE.Color(this.chromaKeyBg), 1);
+      } else {
+        this.renderer.setClearColor(0x000000, 0);
+      }
       (posAttr.array as Float32Array).set(savedPos);
       posAttr.needsUpdate = true;
       (normAttr.array as Float32Array).set(savedNorm);
@@ -9766,14 +9807,47 @@ export class KuroCatEngine3D {
     const layoutId = this.desk.getLayoutId();
     const tabletPad = this.desk.isTabletActive() ? 1 : 0;
     const padVisible = this.desk.pad.enabled && !this.desk.isTabletActive() && !this.desk.isGamepadActive();
-    const camKey = `${padVisible ? 1 : 0}|${effAz.toFixed(4)}|${el.toFixed(4)}|${layoutId}|${tabletPad}|${this.camera.aspect.toFixed(4)}|${this.renderScale.toFixed(3)}|${this.appliedApronLeft}|${this.appliedApronRight}|${this.apronBaseW}`;
+
+    // Auto-fit wide / tall Plaza 3D skins (e.g. winged GLB characters) inside the desktop viewport
+    // without touching native window geometry; standard cats and compact skins stay 100% unchanged.
+    let customReqHalfW = 0;
+    let customMinDist = 0;
+    const activeAdapter = this.activeCustomAdapter;
+    if (
+      activeAdapter &&
+      activeAdapter.isReady?.() !== false &&
+      !this.film &&
+      !this.externalRenderHook
+    ) {
+      const fb = activeAdapter.getFramingBounds?.();
+      if (fb) {
+        const rootScale = 0.90;
+        const worldLeft = this.homePos.x - 0.11 - fb.leftExtent * rootScale;
+        const worldRight = this.homePos.x + fb.rightExtent * rootScale;
+        const maxAnchorSpan = Math.max(this.camAnchor.x - worldLeft, worldRight - this.camAnchor.x);
+        // Character plane sits slightly behind camAnchor.z (z ≈ -0.02 vs +0.36), giving ~4% natural perspective relief
+        customReqHalfW = clamp(maxAnchorSpan * 0.96 + 0.03, 0, 3.4);
+
+        const worldTop = this.homePos.y + fb.topY * rootScale;
+        const tanHalfFov = Math.tan((this.camera.fov * Math.PI) / 360);
+        const topCamY =
+          (worldTop - this.camAnchor.y) * Math.cos(el) -
+          (this.homePos.z - this.camAnchor.z) * Math.sin(el);
+        if (topCamY > 0.1 && tanHalfFov > 1e-4) {
+          customMinDist = clamp(topCamY / (0.94 * tanHalfFov) - 0.30, 0, 16);
+        }
+      }
+    }
+
+    const camKey = `${padVisible ? 1 : 0}|${effAz.toFixed(4)}|${el.toFixed(4)}|${layoutId}|${tabletPad}|${this.camera.aspect.toFixed(4)}|${this.renderScale.toFixed(3)}|${this.appliedApronLeft}|${this.appliedApronRight}|${this.apronBaseW}|${customReqHalfW.toFixed(3)}|${customMinDist.toFixed(2)}`;
     if (camKey !== this.lastCamKey) {
       this.lastCamKey = camKey;
       const baseDist = layoutId === '108' ? 9.7 : layoutId === '98' ? 8.95 : 8.1;
-      const reqHalfW = (layoutId === '108' ? 1.98 : layoutId === '98' ? 1.79 : 1.56) + tabletPad * 0.12;
+      const deskReqHalfW = (layoutId === '108' ? 1.98 : layoutId === '98' ? 1.79 : 1.56) + tabletPad * 0.12;
+      const reqHalfW = Math.max(deskReqHalfW, customReqHalfW);
       const tanHalfFov = Math.tan((this.camera.fov * Math.PI) / 360);
       const aspectFitDist = reqHalfW / (tanHalfFov * Math.max(0.55, this.camera.aspect));
-      const dist = Math.max(baseDist, aspectFitDist) / Math.max(0.25, this.renderScale);
+      const dist = Math.max(baseDist, aspectFitDist, customMinDist) / Math.max(0.25, this.renderScale);
       this.camera.position.set(
         this.camAnchor.x + Math.sin(effAz) * Math.cos(el) * dist,
         this.camAnchor.y + Math.sin(el) * dist,
@@ -9789,7 +9863,7 @@ export class KuroCatEngine3D {
           this.apronBaseH > 16;
         if (padVisible) {
           const aspect = this.camera.aspect;
-          const margin = 0.20 / reqHalfW;
+          const margin = 0.20 / deskReqHalfW;
           const baseX0 = -aspect * margin;
           const baseW0 = aspect * (1 + margin);
           if (hasApron) {
@@ -10410,6 +10484,9 @@ export class KuroCatEngine3D {
       const blend = approach(16, dt);
       const targetWeight = typeof ov.weight === 'number' ? ov.weight : 1;
       twPose.weight += (targetWeight - twPose.weight) * blend;
+      if (!this.teaserWandState) {
+        twPose.pawActive = Boolean(ov.pawActive);
+      }
       for (const key of Object.keys(ov) as Array<keyof TeaserWandPose3D>) {
         if (key === 'weight') continue;
         const val = ov[key];
@@ -10419,6 +10496,12 @@ export class KuroCatEngine3D {
         } else if (typeof val === 'boolean') {
           (twPose as unknown as Record<string, boolean>)[key] = val;
         }
+      }
+    } else if (!this.teaserWandState && twPose.weight > 0.001) {
+      twPose.weight += (0 - twPose.weight) * approach(16, dt);
+      twPose.pawActive = false;
+      if (twPose.weight < 0.002) {
+        Object.assign(twPose, createNeutralTeaserWandPose());
       }
     }
     const twW = twPose.weight * (1 - peek);
