@@ -2243,7 +2243,7 @@ export function apply(ctx, config = {{}}) {{
   }}, HEARTBEAT_MS);
   heartbeat.unref?.();
 
-  ctx.on('dispose', () => {{
+  const cleanup = () => {{
     clearInterval(heartbeat);
     offEvent?.();
     offDisposed?.();
@@ -2254,7 +2254,15 @@ export function apply(ctx, config = {{}}) {{
       }}
     }}
     sessions.clear();
-  }});
+  }};
+
+  // Run cleanup when the plugin unloads. Cordis 4 has no 'dispose' event; `ctx.effect`
+  // (Cordis 3 and 4) calls the function we return on unload. Very old builds lack `effect`.
+  if (typeof ctx.effect === 'function') {{
+    ctx.effect(() => cleanup);
+  }} else {{
+    ctx.on('dispose', cleanup);
+  }}
 }}
 "#,
         ver = SERVER_VERSION,
@@ -5051,6 +5059,8 @@ mod tests {
             "cacheWriteTokens",
             "inputTokens",
             "outputTokens",
+            // Cordis 4 has no 'dispose' event: cleanup must be registered via ctx.effect
+            "ctx.effect(() => cleanup)",
         ] {
             assert!(idx.contains(needle), "dsh-kurocat index.js missing {needle}");
         }
