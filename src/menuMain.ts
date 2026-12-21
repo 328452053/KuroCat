@@ -58,6 +58,7 @@ import {
   checkInlineSkillUpdates,
   clearSkillWorkflowActive,
   getEnabledPublicCoopSkills,
+  setCoopSkillLiveRooms,
   hasLoadedInlineSkills,
   initInlineSkills,
   isSkillTextInputFocused,
@@ -5893,9 +5894,9 @@ function resolveMenuMatchVibeOption(vibe: VisitMatchVibe): MenuMatchVibeOption {
 function getMenuMatchVibeCounts(
   vibe: VisitMatchVibe,
   snap: VisitPublicSnapshot | null,
-): { playing: number; waiting: number } {
+): { playing: number; waiting: number; rooms: number } {
   const stats = snap?.matchLobbyStats;
-  if (!stats) return { playing: 0, waiting: 0 };
+  if (!stats) return { playing: 0, waiting: 0, rooms: 0 };
   if (vibe === 'any' || vibe === 'chill') {
     const pluginsSum = Object.values(stats.playing.plugins || {}).reduce(
       (acc, n) => acc + (Number.isFinite(n) && n > 0 ? n : 0),
@@ -5909,25 +5910,32 @@ function getMenuMatchVibeCounts(
     return {
       playing: Math.max(0, (stats.playing.any || 0) - gamesSum),
       waiting: stats.waiting.any || 0,
+      rooms: 0,
     };
   }
   if (vibe === 'fishing') {
-    return { playing: stats.playing.fishing || 0, waiting: stats.waiting.fishing || 0 };
+    const pl = stats.playing.fishing || 0;
+    return { playing: pl, waiting: stats.waiting.fishing || 0, rooms: Math.floor(pl / 2) };
   }
   if (vibe === 'cafe') {
-    return { playing: stats.playing.cafe || 0, waiting: stats.waiting.cafe || 0 };
+    const pl = stats.playing.cafe || 0;
+    return { playing: pl, waiting: stats.waiting.cafe || 0, rooms: Math.floor(pl / 2) };
   }
   if (vibe === 'piano') {
-    return { playing: stats.playing.piano || 0, waiting: stats.waiting.piano || 0 };
+    const pl = stats.playing.piano || 0;
+    return { playing: pl, waiting: stats.waiting.piano || 0, rooms: Math.floor(pl / 2) };
   }
   if (vibe.startsWith('plugin:')) {
     const pid = vibe.slice('plugin:'.length);
+    const pl = stats.playing.plugins[pid] || 0;
+    const rm = stats.pluginRooms?.[pid] || Math.floor(pl / 2);
     return {
-      playing: stats.playing.plugins[pid] || 0,
+      playing: pl,
       waiting: stats.waiting.plugins[pid] || 0,
+      rooms: rm,
     };
   }
-  return { playing: 0, waiting: 0 };
+  return { playing: 0, waiting: 0, rooms: 0 };
 }
 
 function syncMatchToggleButtonAndHint(snap: VisitPublicSnapshot | null): void {
@@ -6009,13 +6017,15 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
     }
   }
 
+  setCoopSkillLiveRooms(snap?.matchLobbyStats?.pluginRooms);
+
   if (gridEl) {
     const sig =
       `${selectedMenuMatchVibe}|m:${isMatching ? 1 : 0}|` +
       options
         .map((o) => {
           const c = getMenuMatchVibeCounts(o.vibe, snap);
-          return `${o.vibe}:${o.pillLabel}:${c.playing}`;
+          return `${o.vibe}:${o.pillLabel}:${c.playing}:${c.rooms}`;
         })
         .join(',');
 
@@ -6024,7 +6034,8 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
       gridEl.textContent = '';
       for (const opt of options) {
         const isActive = opt.vibe === selectedMenuMatchVibe;
-        const { playing } = getMenuMatchVibeCounts(opt.vibe, snap);
+        const { playing, rooms } = getMenuMatchVibeCounts(opt.vibe, snap);
+        const isPluginVibe = opt.vibe.startsWith('plugin:');
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'visit-vibe-pill';
@@ -6036,11 +6047,13 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
 
         if (isMatching && !isActive) {
           btn.title = '正在匹配中，点上方取消后再切换玩法';
+        } else if (isPluginVibe && rooms > 0) {
+          btn.title = `${opt.fullLabel} · 当前 ${rooms} 房热玩中${playing > 0 ? `（${playing} 猫）` : ''}`;
         } else if (playing > 0) {
           btn.title =
             opt.vibe === 'chill'
               ? `${opt.fullLabel} · 当前 ${playing} 猫正在桌面陪坐`
-              : `${opt.fullLabel} · 当前 ${playing} 猫正在同玩`;
+              : `${opt.fullLabel} · 当前 ${playing} 猫正在同玩${rooms > 0 ? `（${rooms} 房）` : ''}`;
         } else {
           btn.title = opt.fullLabel;
         }
@@ -6056,7 +6069,18 @@ function renderMenuMatchVibeGrid(snap: VisitPublicSnapshot | null): void {
         main.append(emojiEl, labelEl);
         btn.appendChild(main);
 
-        if (playing > 0) {
+        if (isPluginVibe && rooms > 0) {
+          const badge = document.createElement('span');
+          badge.className = 'visit-vibe-badge is-playing';
+          const num = document.createElement('span');
+          num.className = 'visit-vibe-badge-num';
+          num.textContent = formatCompactMatchCount(rooms);
+          const unit = document.createElement('span');
+          unit.className = 'visit-vibe-badge-unit';
+          unit.textContent = '房';
+          badge.append(num, unit);
+          btn.appendChild(badge);
+        } else if (playing > 0) {
           const badge = document.createElement('span');
           badge.className = 'visit-vibe-badge is-playing';
           const num = document.createElement('span');

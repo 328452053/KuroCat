@@ -6545,11 +6545,15 @@ export class DesktopVisitManager {
           (s.name ? Object.values(s.name)[0] : '') ||
           s.code ||
           s.id!;
+        const liveRooms = this.matchLobbyStats?.pluginRooms?.[s.id!] || 0;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'vt-btn accent vt-coop-skill-btn';
-        btn.title = `邀请好友一起玩《${title}》`;
-        btn.textContent = `🎮 ${title.slice(0, 8)}`;
+        btn.title =
+          liveRooms > 0
+            ? `邀请好友一起玩《${title}》· 当前 ${liveRooms} 房热玩中`
+            : `邀请好友一起玩《${title}》`;
+        btn.textContent = liveRooms > 0 ? `🎮 ${title.slice(0, 6)} · ${liveRooms}房` : `🎮 ${title.slice(0, 8)}`;
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           this.toggleToyPopover(false);
