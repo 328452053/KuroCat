@@ -35,6 +35,15 @@ import {
   type VisitPublicSnapshot,
 } from './visit/visitTypes';
 import {
+  VISIT_CHAT_HISTORY_UPDATED_EVENT,
+  clearVisitChatHistory,
+  formatVisitChatTime,
+  listVisitChatHistory,
+  setVisitChatHistoryEnabled,
+  type VisitChatHistoryUpdatedEvent,
+  type VisitChatRecord,
+} from './visit/visitChatHistory';
+import {
   isSkillPinnedToDock,
   setSkillPinnedToDock,
   SKILL_DOCK_EVENT_PIN,
@@ -4474,6 +4483,7 @@ async function bootstrap(): Promise<void> {
         window.clearTimeout(nameTagDebounceTimer);
         nameTagDebounceTimer = null;
       }
+      void refreshMenuChatHistory(viewingChatFriendUid, false);
       nameTagComposing = false;
       if (nameTagInputEl) {
         nameTagInputEl.value = '';
@@ -5728,6 +5738,7 @@ async function bootstrap(): Promise<void> {
         window.clearTimeout(nameTagDebounceTimer);
         nameTagDebounceTimer = null;
       }
+      void refreshMenuChatHistory(viewingChatFriendUid, false);
       if (hkStatus === 'active' || hkStatus === 'conflict' || hkStatus === 'disabled') {
         pauseHotkeyStatus = hkStatus;
       }
@@ -5782,6 +5793,14 @@ let expandedFriendUid: string | null = null;
 let editingFriendUid: string | null = null;
 let confirmDeleteFriendUid: string | null = null;
 let confirmDeleteFriendTimer: number | null = null;
+let viewingChatFriendUid: string | null = null;
+let viewingChatFriendName = '';
+let viewingChatRecords: VisitChatRecord[] = [];
+let menuChatHistoryEnabled = true;
+let menuChatPeerCounts: Record<string, number> = {};
+let menuChatClearConfirmUntil = 0;
+let menuChatClearConfirmTimer: number | null = null;
+let menuChatLoadSeq = 0;
 let visitFriendSearchQuery = '';
 let selectedMenuMatchVibe: VisitMatchVibe = loadLastVisitMatchVibe();
 let visitSubTab: VisitMenuSubTab = loadLastVisitSubtab() ?? 'friends';
@@ -6256,6 +6275,135 @@ function renderMenuIncomingFriendRequests(snap: VisitPublicSnapshot): void {
   }
 }
 
+function resetMenuChatClearConfirm(): void {
+  menuChatClearConfirmUntil = 0;
+  if (menuChatClearConfirmTimer !== null) {
+    window.clearTimeout(menuChatClearConfirmTimer);
+    menuChatClearConfirmTimer = null;
+  }
+  const clearBtn = document.getElementById('btn-vfcp-clear') as HTMLButtonElement | null;
+  if (clearBtn) {
+    clearBtn.classList.remove('is-confirm');
+    clearBtn.textContent = '🗑️';
+  }
+}
+
+function closeMenuFriendChatViewer(): void {
+  viewingChatFriendUid = null;
+  viewingChatFriendName = '';
+  viewingChatRecords = [];
+  resetMenuChatClearConfirm();
+  renderMenuFriendChatPanel(false);
+  if (lastMenuVisitSnap) renderMenuSavedFriendsList(lastMenuVisitSnap);
+}
+
+async function refreshMenuChatHistory(peerUid?: string | null, scrollToBottom = false): Promise<void> {
+  const targetUid = peerUid ?? viewingChatFriendUid;
+  const seq = ++menuChatLoadSeq;
+  const res = await listVisitChatHistory(targetUid);
+  if (seq !== menuChatLoadSeq) return;
+  menuChatHistoryEnabled = res.enabled;
+  menuChatPeerCounts = res.peerCounts;
+  if (targetUid && viewingChatFriendUid === targetUid) {
+    viewingChatRecords = res.records;
+  } else if (!viewingChatFriendUid) {
+    viewingChatRecords = [];
+  }
+  renderMenuFriendChatPanel(scrollToBottom);
+  if (lastMenuVisitSnap) renderMenuSavedFriendsList(lastMenuVisitSnap);
+}
+
+function renderMenuFriendChatPanel(scrollToBottom = false): void {
+  const panel = document.getElementById('visit-friend-chat-panel');
+  const titleEl = document.getElementById('vfcp-title');
+  const privacyEl = document.getElementById('vfcp-privacy');
+  const toggleBtn = document.getElementById('btn-vfcp-save-toggle') as HTMLButtonElement | null;
+  const clearBtn = document.getElementById('btn-vfcp-clear') as HTMLButtonElement | null;
+  const listEl = document.getElementById('vfcp-list');
+  if (!panel || !listEl) return;
+
+  if (!viewingChatFriendUid) {
+    panel.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+  panel.classList.remove('hidden');
+
+  const count = viewingChatRecords.length;
+  if (titleEl) {
+    titleEl.textContent =
+      count > 0
+        ? `💬 ${viewingChatFriendName || viewingChatFriendUid} · ${count}条`
+        : `💬 ${viewingChatFriendName || viewingChatFriendUid}`;
+  }
+  if (privacyEl) {
+    privacyEl.textContent = menuChatHistoryEnabled
+      ? '🔒 仅存本机 · 服务端不留存（保留30天）'
+      : '🫥 阅后即焚已开启 · 新消息不写本机';
+    privacyEl.classList.toggle('is-off', !menuChatHistoryEnabled);
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = menuChatHistoryEnabled ? '💾' : '🫥';
+    toggleBtn.classList.toggle('is-off', !menuChatHistoryEnabled);
+    toggleBtn.title = menuChatHistoryEnabled
+      ? '本机留存已开启（服务端从不存储）；点击切换为阅后即焚'
+      : '当前为阅后即焚（新消息不写硬盘）；点击恢复本机留存';
+  }
+  if (clearBtn) {
+    clearBtn.disabled = count === 0;
+  }
+
+  listEl.innerHTML = '';
+  if (count === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'vfcp-empty';
+    empty.textContent = '暂无与该好友的本机聊天记录\n下次串门发气泡或贴小纸条后会自动留在这里';
+    listEl.appendChild(empty);
+    return;
+  }
+
+  const nowMs = Date.now();
+  const frag = document.createDocumentFragment();
+  for (const rec of viewingChatRecords) {
+    const row = document.createElement('div');
+    row.className = `vfcp-msg-row ${rec.dir === 'self' ? 'is-self' : 'is-peer'}${rec.kind === 'note' ? ' is-note' : ''}`;
+
+    const bubble = document.createElement('button');
+    bubble.type = 'button';
+    bubble.className = 'vfcp-msg-bubble';
+    bubble.title = '点击复制此消息';
+    const prefix = rec.kind === 'note' ? `${rec.gift || '📝'} ` : '';
+    bubble.textContent = `${prefix}${rec.text}`;
+
+    const meta = document.createElement('span');
+    meta.className = 'vfcp-msg-meta';
+    const who = rec.dir === 'self' ? '我' : (rec.senderNick || viewingChatFriendName || viewingChatFriendUid);
+    const timeStr = formatVisitChatTime(rec.ts, nowMs);
+    meta.textContent = timeStr ? `${who} · ${timeStr}` : who;
+
+    bubble.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void copyTextToClipboard(rec.text).then((ok) => {
+        if (!ok) return;
+        bubble.classList.add('is-copied');
+        const prevMeta = meta.textContent;
+        meta.textContent = '✓ 已复制';
+        window.setTimeout(() => {
+          bubble.classList.remove('is-copied');
+          meta.textContent = prevMeta;
+        }, 900);
+      });
+    });
+
+    row.append(bubble, meta);
+    frag.appendChild(row);
+  }
+  listEl.appendChild(frag);
+  if (scrollToBottom) {
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+}
+
 function renderMenuSavedFriendsList(snap: VisitPublicSnapshot): void {
   const sec = document.getElementById('visit-friends-section');
   const emptyEl = document.getElementById('visit-empty-friends');
@@ -6376,6 +6524,32 @@ function renderMenuSavedFriendsList(snap: VisitPublicSnapshot): void {
       });
     }
 
+    const chatCount = menuChatPeerCounts[f.uid] ?? 0;
+    const isViewingChat = viewingChatFriendUid === f.uid;
+    const chatBtn = document.createElement('button');
+    chatBtn.type = 'button';
+    chatBtn.className = `vf-btn chat${isViewingChat ? ' active' : ''}${chatCount > 0 ? ' has-history' : ''}`;
+    chatBtn.textContent = '💬';
+    chatBtn.title =
+      chatCount > 0
+        ? `查看与 ${displayName} 的本机聊天记录（共 ${chatCount} 条，离线可看）`
+        : `查看与 ${displayName} 的本机聊天记录（离线可看，仅存本机）`;
+    chatBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (viewingChatFriendUid === f.uid) {
+        closeMenuFriendChatViewer();
+        return;
+      }
+      viewingChatFriendUid = f.uid;
+      viewingChatFriendName = displayName;
+      resetMenuChatClearConfirm();
+      renderMenuSavedFriendsList(snap);
+      void refreshMenuChatHistory(f.uid, true).then(() => {
+        const panelEl = document.getElementById('visit-friend-chat-panel');
+        panelEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    });
+
     const moreBtn = document.createElement('button');
     moreBtn.type = 'button';
     moreBtn.className = `vf-btn more${isExpanded ? ' active' : ''}`;
@@ -6395,7 +6569,7 @@ function renderMenuSavedFriendsList(snap: VisitPublicSnapshot): void {
       renderMenuSavedFriendsList(snap);
     });
 
-    acts.append(knockBtn, moreBtn);
+    acts.append(knockBtn, chatBtn, moreBtn);
     mainRow.appendChild(acts);
     card.appendChild(mainRow);
 
@@ -6473,6 +6647,9 @@ function renderMenuSavedFriendsList(snap: VisitPublicSnapshot): void {
           }
           confirmDeleteFriendUid = null;
           expandedFriendUid = null;
+          if (viewingChatFriendUid === f.uid) {
+            closeMenuFriendChatViewer();
+          }
           const nextList = removeSavedFriend(f.uid);
           void sendVisitMenuCmd({ action: 'delete-friend', uid: f.uid });
           showMenuVisitBanner(`🗑️ 已移除好友「${displayName}」`, 'info', false);
@@ -6885,6 +7062,51 @@ async function initMenuVisitDrawer(inTauri: boolean): Promise<void> {
     if (lastMenuVisitSnap) renderMenuSavedFriendsList(lastMenuVisitSnap);
   });
 
+  document.getElementById('btn-vfcp-close')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeMenuFriendChatViewer();
+  });
+  document.getElementById('btn-vfcp-save-toggle')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void setVisitChatHistoryEnabled(!menuChatHistoryEnabled).then((next) => {
+      menuChatHistoryEnabled = next;
+      renderMenuFriendChatPanel(false);
+      showMenuVisitBanner(
+        next ? '💾 已开启本机留存（仅存本机，服务端不留存）' : '🫥 已开启阅后即焚（新消息不写入本机）',
+        'info',
+        false,
+      );
+    });
+  });
+  document.getElementById('btn-vfcp-clear')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!viewingChatFriendUid || viewingChatRecords.length === 0) return;
+    const now = Date.now();
+    if (now > menuChatClearConfirmUntil) {
+      menuChatClearConfirmUntil = now + 3500;
+      const clearBtn = document.getElementById('btn-vfcp-clear') as HTMLButtonElement | null;
+      if (clearBtn) {
+        clearBtn.classList.add('is-confirm');
+        clearBtn.textContent = '确认?';
+      }
+      if (menuChatClearConfirmTimer !== null) window.clearTimeout(menuChatClearConfirmTimer);
+      menuChatClearConfirmTimer = window.setTimeout(() => {
+        resetMenuChatClearConfirm();
+      }, 3550);
+      return;
+    }
+    const targetUid = viewingChatFriendUid;
+    const targetName = viewingChatFriendName || targetUid;
+    resetMenuChatClearConfirm();
+    void clearVisitChatHistory(targetUid).then(() => {
+      viewingChatRecords = [];
+      delete menuChatPeerCounts[targetUid];
+      renderMenuFriendChatPanel(false);
+      if (lastMenuVisitSnap) renderMenuSavedFriendsList(lastMenuVisitSnap);
+      showMenuVisitBanner(`🗑️ 已清空与「${targetName}」的本机聊天记录`, 'info', false);
+    });
+  });
+
   const bubbleInput = document.getElementById('visit-bubble-input') as HTMLInputElement | null;
   bubbleInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -6901,10 +7123,18 @@ async function initMenuVisitDrawer(inTauri: boolean): Promise<void> {
       await listen<VisitPublicSnapshot>(VISIT_EVENT_STATE, (ev) => {
         if (ev.payload) renderMenuVisitSnapshot(ev.payload);
       });
+      await listen<VisitChatHistoryUpdatedEvent>(VISIT_CHAT_HISTORY_UPDATED_EVENT, (ev) => {
+        const payload = ev.payload;
+        if (payload) {
+          menuChatHistoryEnabled = payload.enabled !== false;
+        }
+        void refreshMenuChatHistory(viewingChatFriendUid, Boolean(viewingChatFriendUid));
+      });
     } catch {
       // ignore listener registration failure in non-Tauri / fallback environments
     }
   }
+  void refreshMenuChatHistory(null, false);
   if (visitBridgeChannel) {
     visitBridgeChannel.onmessage = (ev) => {
       const msg = ev.data as { type?: string; payload?: VisitPublicSnapshot } | null;

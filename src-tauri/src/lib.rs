@@ -2,6 +2,7 @@
 
 mod activity_stats;
 mod aquarium_window;
+mod visit_chat_history;
 mod visit_guest_window;
 mod bubble_headroom;
 mod cats;
@@ -4002,6 +4003,94 @@ fn piano_history_clear(app: AppHandle) -> Result<(), String> {
     piano_history::clear_records()?;
     let _ = app.emit(piano_history::HISTORY_CHANGED_EVENT, 0usize);
     Ok(())
+}
+
+#[tauri::command]
+fn visit_chat_history_list(
+    peer_uid: Option<String>,
+) -> visit_chat_history::VisitChatHistoryListResult {
+    visit_chat_history::list_history(peer_uid.as_deref())
+}
+
+#[tauri::command]
+fn visit_chat_history_append(
+    app: AppHandle,
+    peer_uid: String,
+    record: visit_chat_history::VisitChatRecord,
+) -> Result<Option<visit_chat_history::VisitChatRecord>, String> {
+    let (saved, enabled) = visit_chat_history::append_record(&peer_uid, record)?;
+    if saved.is_some() {
+        let _ = app.emit(
+            visit_chat_history::CHAT_HISTORY_UPDATED_EVENT,
+            visit_chat_history::VisitChatHistoryUpdatedEvent {
+                peer_uid: Some(peer_uid),
+                enabled,
+            },
+        );
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+fn visit_chat_history_append_batch(
+    app: AppHandle,
+    peer_uid: String,
+    records: Vec<visit_chat_history::VisitChatRecord>,
+) -> Result<usize, String> {
+    let (added, enabled) = visit_chat_history::append_batch(&peer_uid, records)?;
+    if added > 0 {
+        let _ = app.emit(
+            visit_chat_history::CHAT_HISTORY_UPDATED_EVENT,
+            visit_chat_history::VisitChatHistoryUpdatedEvent {
+                peer_uid: Some(peer_uid),
+                enabled,
+            },
+        );
+    }
+    Ok(added)
+}
+
+#[tauri::command]
+fn visit_chat_history_update_text(
+    app: AppHandle,
+    peer_uid: String,
+    record_id: String,
+    text: String,
+) -> Result<bool, String> {
+    let (updated, enabled) = visit_chat_history::update_record_text(&peer_uid, &record_id, &text)?;
+    if updated {
+        let _ = app.emit(
+            visit_chat_history::CHAT_HISTORY_UPDATED_EVENT,
+            visit_chat_history::VisitChatHistoryUpdatedEvent {
+                peer_uid: Some(peer_uid),
+                enabled,
+            },
+        );
+    }
+    Ok(updated)
+}
+
+#[tauri::command]
+fn visit_chat_history_clear(app: AppHandle, peer_uid: Option<String>) -> Result<(), String> {
+    let enabled = visit_chat_history::clear_history(peer_uid.as_deref())?;
+    let _ = app.emit(
+        visit_chat_history::CHAT_HISTORY_UPDATED_EVENT,
+        visit_chat_history::VisitChatHistoryUpdatedEvent { peer_uid, enabled },
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn visit_chat_history_set_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let next = visit_chat_history::set_enabled(enabled)?;
+    let _ = app.emit(
+        visit_chat_history::CHAT_HISTORY_UPDATED_EVENT,
+        visit_chat_history::VisitChatHistoryUpdatedEvent {
+            peer_uid: None,
+            enabled: next,
+        },
+    );
+    Ok(next)
 }
 
 #[tauri::command]
@@ -14026,6 +14115,12 @@ pub fn run() {
             piano_history_add,
             piano_history_delete,
             piano_history_clear,
+            visit_chat_history_list,
+            visit_chat_history_append,
+            visit_chat_history_append_batch,
+            visit_chat_history_update_text,
+            visit_chat_history_clear,
+            visit_chat_history_set_enabled,
             reposition_piano_menu,
             get_wardrobe_state,
             get_wardrobe_skin_assets,
