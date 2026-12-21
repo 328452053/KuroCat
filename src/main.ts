@@ -3326,18 +3326,9 @@ let fishingIdleDisposeTimer: number | null = null;
 let fishingPostTrimTimer: number | null = null;
 
 // Peer exclusive interactive mode: Teaser Wand (mutually exclusive with Fishing, Treat, Cafe & Piano)
-const TEASER_WAND_HIDE_HUD_KEY = 'kurocat_teaser_wand_hide_hud';
-function loadTeaserWandHideHud(): boolean {
-  try {
-    return window.localStorage.getItem(TEASER_WAND_HIDE_HUD_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-let teaserWandHideHud = loadTeaserWandHideHud();
 let teaserWandSnapshot: TeaserWandSnapshot = {
   ...createDefaultTeaserWandSnapshot(),
-  hideHud: teaserWandHideHud,
+  hideHud: true,
 };
 let teaserWandController: TeaserWandController | null = null;
 
@@ -3426,7 +3417,6 @@ async function startTeaserWandDesktop(): Promise<void> {
     });
   }
 
-  teaserWandController.setHideHud(teaserWandHideHud);
   applyTeaserWandPeripheralsHidden(true);
   await teaserWandController.start();
   if (isMultiplayerVisitBlockingSolo()) {
@@ -3455,18 +3445,6 @@ function handleTeaserWandMenuCommand(cmd: TeaserWandMenuCommand): void {
       }
       break;
     case 'set-hide-hud':
-      teaserWandHideHud = Boolean(cmd.hideHud);
-      try {
-        window.localStorage.setItem(TEASER_WAND_HIDE_HUD_KEY, teaserWandHideHud ? '1' : '0');
-      } catch {
-        // ignore storage errors
-      }
-      teaserWandSnapshot = { ...teaserWandSnapshot, hideHud: teaserWandHideHud };
-      if (teaserWandController) {
-        teaserWandController.setHideHud(teaserWandHideHud);
-      } else {
-        syncTeaserWandSnapshotToBackend();
-      }
       break;
   }
 }
