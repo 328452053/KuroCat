@@ -4369,6 +4369,22 @@ fn piano_list_scores() -> piano_scores::PianoScoreStore {
 }
 
 #[tauri::command]
+fn piano_save_score(
+    app: AppHandle,
+    id: Option<String>,
+    title: String,
+    composer: String,
+    kind: String,
+    payload: String,
+    source: Option<String>,
+) -> Result<piano_scores::StoredPianoScore, String> {
+    let (entry, store) =
+        piano_scores::save_local_piano_score(id, title, composer, kind, payload, source)?;
+    let _ = app.emit("kuro-piano-scores-updated", &store);
+    Ok(entry)
+}
+
+#[tauri::command]
 fn piano_delete_score(app: AppHandle, id: String) -> Result<piano_scores::PianoScoreStore, String> {
     let store = piano_scores::delete_piano_score(&id)?;
     let _ = app.emit("kuro-piano-scores-updated", &store);
@@ -14028,6 +14044,7 @@ pub fn run() {
             open_plaza_url,
             skills_list,
             piano_list_scores,
+            piano_save_score,
             piano_delete_score,
             skills_install,
             skills_get_cached_updates,

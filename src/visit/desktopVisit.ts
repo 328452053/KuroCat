@@ -431,9 +431,9 @@ function buildPianoPickerCatalog(backendPieces: readonly ImportedPianoPiece[] = 
     items.push({
       key: bp.customId,
       title: (bp.title || bp.customId).trim(),
-      sub: (bp.composer || '我的曲库乐谱').trim(),
+      sub: (bp.composer || (bp.backendSource === 'local' ? '本地导入乐谱' : '我的曲库乐谱')).trim(),
       isCustom: true,
-      sourceKind: 'mcp',
+      sourceKind: bp.backendSource === 'local' ? 'local' : 'mcp',
     });
   }
   const customPieces = loadStoredCustomPianoPieces();
@@ -4369,7 +4369,8 @@ export class DesktopVisitManager {
     const ordered: ImportedPianoPiece[] = [];
     for (const item of stored || []) {
       if (!item || typeof item.id !== 'string' || typeof item.payload !== 'string') continue;
-      const sig = `${item.id}|${item.kind}|${item.title}|${item.composer}|${item.createdAt ?? 0}|${item.payload.length}`;
+      const sourceTag: 'local' | 'mcp' = item.source === 'local' ? 'local' : 'mcp';
+      const sig = `${item.id}|${item.kind}|${item.title}|${item.composer}|${sourceTag}|${item.createdAt ?? 0}|${item.payload.length}`;
       const cached = this.backendCustomPianoPieces.get(item.id);
       if (cached && this.backendScoreSignatures.get(item.id) === sig) {
         nextIds.add(item.id);
@@ -4385,6 +4386,7 @@ export class DesktopVisitManager {
           piece = mod.parseKcScoreJson(item.payload, item.title || item.id);
         }
         piece.customId = item.id;
+        piece.backendSource = sourceTag;
         if (item.title?.trim()) piece.title = item.title.trim();
         if (item.composer?.trim()) piece.composer = item.composer.trim();
         this.backendCustomPianoPieces.set(item.id, piece);
