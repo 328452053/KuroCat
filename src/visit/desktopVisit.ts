@@ -6152,7 +6152,7 @@ export class DesktopVisitManager {
             this.onStageLayoutUpdated();
             requestAnimationFrame(() => {
               if (seq !== this.guestPeekBuildSeq || this.phase !== 'peeking') return;
-              this.guestCanvasEl.style.opacity = '1';
+              this.guestCanvasEl.style.opacity = '';
               this.startKnockHopLoop();
             });
           });

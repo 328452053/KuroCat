@@ -8697,6 +8697,7 @@ function applyPetOpacity(opacityVal: number | undefined): void {
   const cssOpacity = isWin7Ulw ? '1' : effective.toFixed(3);
   canvas.style.opacity = cssOpacity;
   canvas3d.style.opacity = cssOpacity;
+  document.documentElement.style.setProperty('--pet-canvas-opacity', cssOpacity);
   if (skillDockEl) {
     const insideOverhead = Boolean(overheadStackEl && skillDockEl.parentElement === overheadStackEl);
     const dockOpacity =

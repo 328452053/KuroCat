@@ -2830,6 +2830,7 @@ function replaceVisitGuestCanvas(): HTMLCanvasElement | null {
   const fresh = document.createElement('canvas');
   fresh.id = 'visit-guest-canvas';
   fresh.className = old.className;
+  fresh.style.opacity = old.style.opacity;
   old.replaceWith(fresh);
   visitGuestCanvasEl = fresh;
   return fresh;
@@ -3855,6 +3856,9 @@ function applySettings(payload: AndroidSettingsPayload): void {
     const opacityStr = clampedOpacity >= 0.999 ? '' : String(clampedOpacity);
     canvas.style.opacity = opacityStr;
     canvas3d.style.opacity = opacityStr;
+    if (visitGuestCanvasEl) {
+      visitGuestCanvasEl.style.opacity = opacityStr;
+    }
   }
   if (typeof payload.showKeyBubbles === 'boolean') {
     currentShowBubbles = payload.showKeyBubbles;
