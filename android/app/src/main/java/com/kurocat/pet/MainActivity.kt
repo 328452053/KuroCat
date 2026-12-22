@@ -220,6 +220,7 @@ class MainActivity : AppCompatActivity(), KuroPetListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KuroFirstRunTelemetry.initAndMaybeReport(this)
         KuroSkillsStore.init(this)
         KuroVisitManager.init(this)
         setContentView(buildUi())
