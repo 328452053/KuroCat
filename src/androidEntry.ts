@@ -126,6 +126,7 @@ interface AndroidSettingsPayload {
 const canvas = document.getElementById('pet-canvas') as HTMLCanvasElement;
 let canvas3d = document.getElementById('pet-canvas-3d') as HTMLCanvasElement;
 const petStageEl = document.getElementById('pet-stage') as HTMLDivElement | null;
+const visitHostLayerEl = document.getElementById('visit-host-layer') as HTMLDivElement | null;
 const fishingHudCanvasEl = document.getElementById('fishing-hud-canvas') as HTMLCanvasElement | null;
 const fishingTopBarEl = document.getElementById('fishing-top-bar') as HTMLElement | null;
 const fishingCrownChoiceEl = document.getElementById('fishing-crown-choice') as HTMLElement | null;
@@ -2851,6 +2852,12 @@ function leaveVisitRoomAndroid(): void {
   visitHostBubbleEl?.classList.add('hidden');
   if (active3d && engine3d) engine3d.resize();
   else engine?.resize();
+  if (androidNightLampLit) positionAndroidNightLampClosePill();
+  window.requestAnimationFrame(() => {
+    if (active3d && engine3d) engine3d.resize();
+    else engine?.resize();
+    if (androidNightLampLit) positionAndroidNightLampClosePill();
+  });
   syncSantaHatBubbleUI();
 }
 
@@ -2868,6 +2875,12 @@ async function enterVisitRoomAndroid(room: AndroidVisitRoomPayload): Promise<voi
   visitGuestLayerEl.classList.remove('hidden');
   if (active3d && engine3d) engine3d.resize();
   else engine?.resize();
+  if (androidNightLampLit) positionAndroidNightLampClosePill();
+  window.requestAnimationFrame(() => {
+    if (active3d && engine3d) engine3d.resize();
+    else engine?.resize();
+    if (androidNightLampLit) positionAndroidNightLampClosePill();
+  });
   syncSantaHatBubbleUI();
 
   if (visitGuestController) {
@@ -5000,6 +5013,7 @@ const ro = new ResizeObserver(() => {
   }
 });
 ro.observe(document.documentElement);
+if (visitHostLayerEl) ro.observe(visitHostLayerEl);
 
 // Standalone browser fallback: if native Android never pushes setSettings() within 900ms,
 // bootstrap the default 2D engine so opening android-web.html directly still previews the cat.
