@@ -6873,15 +6873,18 @@ function renderMenuVisitSnapshot(snap: VisitPublicSnapshot): void {
   renderMenuMatchVibeGrid(snap);
 
   if (activeBox && activeLabel && peekActions && roomControls) {
-    if (snap.phase === 'peeking' && snap.pendingKnock) {
+    if (snap.pendingKnock) {
       const disp = resolveFriendDisplayName(snap.pendingKnock.fromUid, snap.pendingKnock.fromNick, savedFriends);
       activeBox.classList.remove('hidden');
       peekActions.classList.remove('hidden');
-      roomControls.classList.add('hidden');
+      roomControls.classList.toggle('hidden', !(snap.phase === 'visiting' && snap.room));
       savePeerBtn?.classList.add('hidden');
       reqFriendBtn?.classList.add('hidden');
       friendReqBar?.classList.add('hidden');
-      activeLabel.textContent = `🚪 ${disp} (${snap.pendingKnock.fromUid}) 正在桌面探头敲门！`;
+      activeLabel.textContent =
+        snap.phase === 'visiting' && snap.room
+          ? `🚪 ${disp} (${snap.pendingKnock.fromUid}) 来敲门啦（开门将切换串门对象）`
+          : `🚪 ${disp} (${snap.pendingKnock.fromUid}) 正在桌面探头敲门！`;
     } else if (snap.phase === 'visiting' && snap.room) {
       const isAnon = Boolean(snap.room.anonymous);
       const freeUnlocked = snap.room.freeChatUnlocked !== false;
