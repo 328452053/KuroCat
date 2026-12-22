@@ -6348,15 +6348,24 @@ fn run_windows_native_drag(app: AppHandle, initial_cursor: Option<(i32, i32)>) -
         win7_layered::release_fishing_capture();
     }
 
-    let ins = bubble_headroom::sanitize_insets_for_window(
+    let mut ins = bubble_headroom::sanitize_insets_for_window(
         bubble_headroom::insets_phys(&app),
         f64::from(win_w),
         f64::from(win_h),
     );
-    let pet_win_w = (win_w - ins.left - ins.right).max(1);
-    let pet_win_h = (win_h - ins.top).max(1);
-    let offset_x = start_cx - start_wx;
-    let offset_y = start_cy - start_wy;
+    let mut pet_win_w = (win_w - ins.left - ins.right).max(1);
+    let mut pet_win_h = (win_h - ins.top).max(1);
+    let mut offset_x = start_cx - start_wx;
+    let mut offset_y = start_cy - start_wy;
+    let mut drag_sf = if is_win7 {
+        1.0
+    } else {
+        win_window_scale_factor_fast(hwnd_raw as windows_sys::Win32::Foundation::HWND)
+            .or_else(|| win.scale_factor().ok())
+            .unwrap_or(1.0)
+            .max(0.1)
+    };
+    let mut dpi_changed_during_drag = false;
 
     let (dragging_flag, paused_guard, peek_edge_state, peek_preview_state, fishing_active_state) = {
         let state = app.state::<AppState>();
@@ -6428,7 +6437,7 @@ fn run_windows_native_drag(app: AppHandle, initial_cursor: Option<(i32, i32)>) -
     let mut emitted_preview: &'static str = "none";
     let mut suppress_edge: &'static str = pulled_from_edge;
     let hwnd = hwnd_raw as windows_sys::Win32::Foundation::HWND;
-    let guest_follower = if is_win7 {
+    let mut guest_follower = if is_win7 {
         None
     } else {
         let f = visit_guest_window::HostDragFollower::begin(&app, start_wx, start_wy);
@@ -6462,6 +6471,28 @@ fn run_windows_native_drag(app: AppHandle, initial_cursor: Option<(i32, i32)>) -
 
         let mut pt = POINT { x: 0, y: 0 };
         if unsafe { GetCursorPos(&mut pt) } != 0 {
+            if !is_win7 {
+                if let Some(cur_sf) = win_window_scale_factor_fast(hwnd) {
+                    if (cur_sf - drag_sf).abs() > 0.01 {
+                        // Rescale cursor anchor & window metrics proportionally across mixed-DPI
+                        // monitor seams so the pet stays glued under the cursor instead of
+                        // snapping back across the border and ping-ponging `WM_DPICHANGED`.
+                        let ratio = cur_sf / drag_sf;
+                        offset_x = (f64::from(offset_x) * ratio).round() as i32;
+                        offset_y = (f64::from(offset_y) * ratio).round() as i32;
+                        ins.top = (f64::from(ins.top) * ratio).round() as i32;
+                        ins.left = (f64::from(ins.left) * ratio).round() as i32;
+                        ins.right = (f64::from(ins.right) * ratio).round() as i32;
+                        pet_win_w = (f64::from(pet_win_w) * ratio).round().max(1.0) as i32;
+                        pet_win_h = (f64::from(pet_win_h) * ratio).round().max(1.0) as i32;
+                        if let Some(ref mut gf) = guest_follower {
+                            gf.on_host_dpi_changed(ratio);
+                        }
+                        drag_sf = cur_sf;
+                        dpi_changed_during_drag = true;
+                    }
+                }
+            }
             let (v_left, v_top, v_w, v_h) = unsafe {
                 (
                     GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -6598,16 +6629,18 @@ fn run_windows_native_drag(app: AppHandle, initial_cursor: Option<(i32, i32)>) -
     if from_fallback {
         let _ = finalize_peek_edge_for_app(&app);
         WIN_FALLBACK_FINALIZED.store(true, Ordering::Release);
-    } else if ins.is_active() {
+    } else if bubble_headroom::is_active(&app) || ins.is_active() {
         let will_peek = !fishing_active_state.load(Ordering::Relaxed)
             && (emitted_preview == "left" || emitted_preview == "right");
         if will_peek {
             bubble_headroom::collapse(&app);
         } else {
             // Re-clamp top/left/right bubble aprons to the new monitor & screen edges
-            // without collapsing to 0 first (#232).
+            // without collapsing to 0 first (#232), and heal any mixed-DPI stage drift.
             bubble_headroom::reclamp_after_drag(&app);
         }
+    } else if dpi_changed_during_drag {
+        bubble_headroom::ensure_canonical_size_after_dpi(&app);
     }
     drop(guard);
     if let Some(gf) = guest_follower {
@@ -8654,7 +8687,7 @@ fn win_is_click_through_hwnd(hwnd: windows_sys::Win32::Foundation::HWND) -> Opti
 /// marshaling onto Tauri's main UI thread. Returns `None` on Win7/8/8.1 so callers fall back
 /// cleanly to a cached `win.scale_factor()`.
 #[cfg(windows)]
-fn win_window_scale_factor_fast(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<f64> {
+pub(crate) fn win_window_scale_factor_fast(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<f64> {
     use std::sync::OnceLock;
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -13596,10 +13629,8 @@ pub fn run() {
                         if let Ok(mut g) = macos_window_geom_cache().lock() {
                             g.update_scale_factor(*scale_factor);
                         }
-                        #[cfg(not(target_os = "macos"))]
-                        let _ = scale_factor;
                         handover_stage::dpi_changed(&stage_handle);
-                        bubble_headroom::dpi_changed(&stage_handle);
+                        bubble_headroom::dpi_changed(&stage_handle, *scale_factor);
                         let _ = aquarium_window::sync_if_docked(&stage_handle, None);
                         let _ = visit_guest_window::sync_if_docked(&stage_handle, None);
                         reposition_piano_menu_if_open(&stage_handle);
