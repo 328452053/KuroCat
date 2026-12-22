@@ -217,6 +217,7 @@ interface AppSettings {
   whiteKeyboard?: boolean;
   keyboardOrientation: KeyboardOrientation;
   privacyPasswordGuard: boolean;
+  hideFromCapture?: boolean;
   tailKeyMode: TailKeyMode;
   tailKeyIds: string[];
   obsEnabled?: boolean;
@@ -381,6 +382,7 @@ let settings: AppSettings = {
   whiteKeyboard: false,
   keyboardOrientation: 'cat',
   privacyPasswordGuard: true,
+  hideFromCapture: false,
   tailKeyMode: 'smart',
   tailKeyIds: [...DEFAULT_TAIL_KEY_IDS],
   obsEyeAnchor: 'center',
@@ -8868,7 +8870,10 @@ function setHoverFadeState(nextActive: boolean, immediateRestore = false): void 
   }
 }
 
-let adminStatus: { supported: boolean; elevated: boolean } = { supported: false, elevated: false };
+let adminStatus: { supported: boolean; elevated: boolean; captureExclusionSupported?: boolean } = {
+  supported: false,
+  elevated: false,
+};
 
 function syncMenuUI(): void {
   setActiveLocale(settings.language, resolvedBackendLocale);
@@ -8951,6 +8956,15 @@ function syncMenuUI(): void {
       if (el) el.textContent = on ? '✓' : '';
     };
     setCheck('chk-privacy', settings.privacyPasswordGuard !== false);
+    setCheck('chk-hide-from-capture', Boolean(settings.hideFromCapture));
+    const btnHideFromCapture = document.getElementById('btn-hide-from-capture') as HTMLButtonElement | null;
+    if (btnHideFromCapture) {
+      const captureHideSupported =
+        adminStatus.captureExclusionSupported !== undefined
+          ? adminStatus.captureExclusionSupported
+          : isWindowsPlatform() || isMacPlatform();
+      btnHideFromCapture.classList.toggle('hidden', !captureHideSupported);
+    }
     setCheck('chk-bubbles', settings.showKeyBubbles);
     setCheck('chk-lock', settings.clickThroughLocked);
     setCheck('chk-sound', settings.soundEnabled);
@@ -9988,7 +10002,7 @@ async function bootstrap(): Promise<void> {
       invoke<WardrobeState>('get_wardrobe_state').catch(() => wardrobeState),
       invoke<string>('get_app_version'),
       invoke<string>('get_resolved_locale').catch(() => ''),
-      invoke<{ supported: boolean; elevated: boolean }>('get_admin_status').catch(() => ({
+      invoke<{ supported: boolean; elevated: boolean; captureExclusionSupported?: boolean }>('get_admin_status').catch(() => ({
         supported: false,
         elevated: false,
       })),
@@ -13028,6 +13042,9 @@ async function bootstrap(): Promise<void> {
         break;
       case 'toggle-privacy':
         void applySettingsPatch({ privacyPasswordGuard: !(settings.privacyPasswordGuard !== false) });
+        break;
+      case 'toggle-hide-from-capture':
+        void applySettingsPatch({ hideFromCapture: !settings.hideFromCapture });
         break;
       case 'toggle-bubbles':
         void applySettingsPatch({ showKeyBubbles: !settings.showKeyBubbles });

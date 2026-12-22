@@ -1637,12 +1637,15 @@ pub fn sync_visibility(app: &AppHandle, visible: bool) {
         if visible {
             let _ = sync_if_docked(app, None);
             let _ = win.show();
-            let (on_top, yield_fs) = state
+            let (on_top, yield_fs, hide_from_capture) = state
                 .settings
                 .lock()
-                .map(|s| (s.always_on_top, s.yield_on_fullscreen))
-                .unwrap_or((true, false));
+                .map(|s| (s.always_on_top, s.yield_on_fullscreen, s.hide_from_capture))
+                .unwrap_or((true, false, false));
             sync_always_on_top(app, on_top, yield_fs);
+            if hide_from_capture {
+                crate::apply_window_capture_exclusion(&win, true);
+            }
         } else {
             GUEST_INTERACTIVE_UI_ACTIVE.store(false, Ordering::Release);
             GUEST_CHAT_FOCUSED.store(false, Ordering::Release);
@@ -1716,11 +1719,11 @@ pub async fn open_visit_guest_window(
         return Err("visit-guest geometry unavailable (main window not ready)".into());
     };
 
-    let (on_top, yield_fs) = state
+    let (on_top, yield_fs, hide_from_capture) = state
         .settings
         .lock()
-        .map(|s| (s.always_on_top, s.yield_on_fullscreen))
-        .unwrap_or((true, false));
+        .map(|s| (s.always_on_top, s.yield_on_fullscreen, s.hide_from_capture))
+        .unwrap_or((true, false, false));
 
     let guest_win = if let Some(existing) = app.get_webview_window(VISIT_GUEST_WINDOW_LABEL) {
         existing
@@ -1856,6 +1859,7 @@ pub async fn open_visit_guest_window(
             apply_stack_z_order(&app, &mode);
         }
     }
+    crate::apply_window_capture_exclusion(&guest_win, hide_from_capture);
 
     let info = build_dock_info(&app, &mode, out_side, target_x, target_y);
     record_and_emit_dock(&app, &info, true);
