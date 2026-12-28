@@ -67,11 +67,6 @@
 > **💡 夸克网盘全平台分流**：[**打开「KuroCat 谦一_官方」→**](https://pan.quark.cn/s/673684ea4103)（口令 `/~f3813cZv6O~:/`），点开即免费支持开源！  
 > 🚨 **谨防假冒木马站 `kurocat.net`！** 唯一官方：[**kurocat.org**](https://kurocat.org/) · [GitHub](https://github.com/qianyiai/KuroCat) · [**安全公告**](https://kurocat.org/security/) · [`SECURITY.md`](./.github/SECURITY.md)
 
-<p>
-  <a href="https://qwenwork.cn/download?utm_source=rentuibang&amp;utm_content=banner2425" target="_blank" rel="noopener sponsored">
-    <img src="docs/qwenwork-promo-banner.svg" alt="千问办公 PC 端 · 阿里千问大模型 × 钉钉生态 · 不止于对话，更注重交付（一句话自动生成可编辑文档、表格、PPT 与网页）" width="100%" />
-  </a>
-</p>
 
 <p>
   <a href="https://kurocat.org/go/aliyun/" target="_blank" rel="noopener sponsored">
