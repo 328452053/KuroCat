@@ -45,8 +45,6 @@
   </p>
 </div>
 
-> 🚨 **偽サイト `kurocat.net` 厳禁！** 公式：[**kurocat.org**](https://kurocat.org/ja/) · [GitHub](https://github.com/qianyiai/KuroCat) · [**偽サイト警告**](https://kurocat.org/ja/security/) · [`SECURITY.md`](../../.github/SECURITY.md)
-
 ## 🎬 実機デモ &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/ja/" target="_blank" rel="noopener">

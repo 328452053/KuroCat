@@ -3,7 +3,7 @@
   <h1>KuroCat — 開源 3D 桌面打字小黑貓 &amp; AI 伴侶</h1>
   <p>
     <strong>免費開源的 3D / 2D 透明置頂桌面打字小黑貓 &amp; AI 程式開發伴侶</strong><br />
-    <sub>輕量 Rust + Tauri v2 打造 · 謹防假冒木馬站 kurocat.net · 一張照片把毛孩放上桌 · 即時顯示 AI Agent 任務進度 · 輸密碼自動遮眼 · OBS 免去背</sub>
+    <sub>輕量 Rust + Tauri v2 打造 · 一張照片把毛孩放上桌 · 即時顯示 AI Agent 任務進度 · 輸密碼自動遮眼 · OBS 免去背</sub>
   </p>
 
   <p>
@@ -46,8 +46,7 @@
   </p>
 </div>
 
-> **💡 夸克網盤全平台分流**：[**開啟「KuroCat 谦一_官方」→**](https://pan.quark.cn/s/673684ea4103)（口令 `/~f3813cZv6O~:/`），點開即免費支持開源！  
-> 🚨 **謹防假冒木馬站 `kurocat.net`！** 唯一官方：[**kurocat.org**](https://kurocat.org/zh-tw/) · [GitHub](https://github.com/qianyiai/KuroCat) · [**安全公告**](https://kurocat.org/zh-tw/security/) · [`SECURITY.md`](../../.github/SECURITY.md)
+> **💡 夸克網盤全平台分流**：[**開啟「KuroCat 谦一_官方」→**](https://pan.quark.cn/s/673684ea4103)（口令 `/~f3813cZv6O~:/`），點開即免費支持開源！
 
 ## 🎬 實機展示 &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 

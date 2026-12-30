@@ -3,7 +3,7 @@
   <h1>KuroCat — Open-Source 3D Desktop Typing Cat &amp; AI Companion</h1>
   <p>
     <strong>Free Open-Source 3D / 2D Transparent Desktop Typing Cat &amp; AI Coding Companion · Official Site: <a href="https://kurocat.org/en/">kurocat.org</a></strong><br />
-    <sub>Rust + Tauri v2 · Beware fake site kurocat.net · One photo to put your pet on desk · Live AI Agent task progress · Password eye-cover · OBS Alpha</sub>
+    <sub>Rust + Tauri v2 · One photo to put your pet on desk · Live AI Agent task progress · Password eye-cover · OBS Alpha</sub>
   </p>
 
   <p>
@@ -46,8 +46,6 @@
 </div>
 
 **KuroCat** is a free, open-source **3D / 2D desktop typing black cat pet & AI coding companion** (official website: **[kurocat.org](https://kurocat.org/en/)**, a modern Bongo Cat alternative). Built with lightweight Rust + Tauri v2, it sits on a transparent keyboard mirroring every keystroke and mouse action in real time, with 7 built-in characters, community Skins & Open Skills Plazas, native OBS transparent overlay, automatic password eye-cover privacy guard, and a built-in MCP server for Claude Code, Cursor, and Codex across Windows, macOS, Linux, and Android.
-
-> 🚨 **Beware fake malware site `kurocat.net`!** Official only: [**kurocat.org**](https://kurocat.org/en/) · [GitHub](https://github.com/qianyiai/KuroCat) · [**Security**](https://kurocat.org/en/security/) · [`SECURITY.md`](../../.github/SECURITY.md)
 
 ## 🎬 Live Demos &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
