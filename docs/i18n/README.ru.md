@@ -48,7 +48,7 @@
 ## 🎬 Живые Демо &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/ru/" target="_blank" rel="noopener">
-  <img src="../hero-demo-en.webp" alt="Живое демо KuroCat: 3D чёрный кот + BigFish" width="100%" />
+  <img src="../hero-demo-en.webp" alt="Живое демо KuroCat: прогресс AI-агентов в реальном времени + бесшовная смена 7 3D/2D скинов и автозащита при вводе пароля" width="100%" />
 </a>
 
 <p align="center">
@@ -67,7 +67,6 @@
 
 ### 📡 Живой Прогресс Задач Агента прямо на Рабочем Столе (Нативные Hooks без Траты Токенов)
 
-<img src="../ai-companion-demo-en.webp" alt="KuroCat AI Coding Companion: live Agent task progress" width="100%" />
 
 - **Стек нескольких сессий**: Отображает до 4 параллельных статусных пузырей прямо над головой кота (`💻 Код` · `🧠 Думает` · `⏳ Ждёт` · `✅ Готово` · `❌ Ошибка`), не перекрывая питомца.
 - **Ни одно подтверждение не потеряется**: Кот сам печатает, пока ИИ пишет код, и мгновенно подсвечивает янтарный статус со звуком, когда агент ждёт вашего одобрения или завершил задачу.

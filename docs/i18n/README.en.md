@@ -50,7 +50,7 @@
 ## 🎬 Live Demos &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/en/" target="_blank" rel="noopener">
-  <img src="../hero-demo-en.webp" alt="KuroCat Live Demo: 3D Black Cat nap/grumpy/purr + BigFish whale-girl typing, tail-Enter & password eye-cover" width="100%" />
+  <img src="../hero-demo-en.webp" alt="KuroCat Live Demo: Zero-Token AI Agent Task Progress Feed + Seamless Live Skin Swapping across 7 3D/2D Characters (Classic Black Cat, Gentleman Tom, Mecha Greymon, Nile Cat, Tillie, Thanos, BigFish) & Password Eye-Cover Privacy" width="100%" />
 </a>
 
 <p align="center">
@@ -69,7 +69,6 @@
 
 ### 📡 Live Agent Task Progress on Your Desktop (Zero-Token Native Hooks)
 
-<img src="../ai-companion-demo-en.webp" alt="KuroCat AI Coding Companion: live multi-session Agent task progress bubbles" width="100%" />
 
 - **Multi-session live stack**: Displays up to 4 concurrent agent progress pills right above the cat (`💻 Coding` · `🧠 Thinking` · `⏳ Waiting` · `✅ Done` · `❌ Error`) without covering the pet.
 - **Never miss an approval**: KuroCat auto-types while your AI writes code, taps Enter with its tail on shell commands, and flashes an amber pill + gentle chime the moment an agent waits for confirmation or finishes.

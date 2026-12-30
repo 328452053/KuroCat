@@ -50,7 +50,7 @@
 ## 🎬 Demo Trực Tiếp &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/vi/" target="_blank" rel="noopener">
-  <img src="../hero-demo-en.webp" alt="KuroCat Live Demo: Mèo Đen 3D ngủ gật/cáu kỉnh/gừ gừ + cô bé cá voi BigFish gõ phím, quẫy đuôi nhấn Enter & che mắt khi nhập mật khẩu" width="100%" />
+  <img src="../hero-demo-en.webp" alt="Demo trực tiếp KuroCat: Tiến độ tác vụ AI Agent theo thời gian thực + đổi mượt 7 skin 3D/2D khi gõ phím & tự che mắt khi nhập mật khẩu" width="100%" />
 </a>
 
 <p align="center">
@@ -69,7 +69,6 @@
 
 ### 📡 Tiến Độ Tác Vụ Agent Trực Tiếp Trên Desktop (Native Hooks Không Tốn Token)
 
-<img src="../ai-companion-demo-en.webp" alt="KuroCat AI Coding Companion: bong bóng tiến độ tác vụ Agent đa phiên trực tiếp" width="100%" />
 
 - **Hiển thị đa phiên trực tiếp**: Hiển thị tối đa 4 thẻ tiến độ Agent chạy song song ngay phía trên mèo (`💻 Coding` · `🧠 Thinking` · `⏳ Waiting` · `✅ Done` · `❌ Error`) mà không che khuất thú cưng.
 - **Không bao giờ bỏ lỡ bước xác nhận**: KuroCat tự động gõ phím khi AI viết code, quẫy đuôi gõ Enter khi chạy lệnh shell, và nhấp nháy thẻ màu hổ phách + chuông báo nhẹ ngay khi Agent chờ bạn phê duyệt hoặc hoàn tất.

@@ -50,7 +50,7 @@
 ## 🎬 ตัวอย่างการใช้งานจริง &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/th/" target="_blank" rel="noopener">
-  <img src="../hero-demo-en.webp" alt="ตัวอย่าง KuroCat: แมวดำ 3D งีบหลับ/หงุดหงิด/กรนเสียงเพอร์ + สาววาฬ BigFish พิมพ์งาน, หางกด Enter และปิดตาตอนพิมพ์รหัสผ่าน" width="100%" />
+  <img src="../hero-demo-en.webp" alt="ตัวอย่าง KuroCat: แสดงสถานะงาน AI Agent แบบเรียลไทม์ + สลับ 7 สกิน 3D/2D แบบไร้รอยต่อขณะพิมพ์ และปิดตาอัตโนมัติเมื่อพิมพ์รหัสผ่าน" width="100%" />
 </a>
 
 <p align="center">
@@ -69,7 +69,6 @@
 
 ### 📡 สถานะงาน AI Agent แบบเรียลไทม์บนเดสก์ท็อป (Native Hooks ไม่เปลือง Token)
 
-<img src="../ai-companion-demo-en.webp" alt="ผู้ช่วยเขียนโค้ด AI ของ KuroCat: บับเบิลแสดงสถานะงาน Agent หลายเซสชันแบบเรียลไทม์" width="100%" />
 
 - **ซ้อนสถานะหลายเซสชันแบบสด**: แสดงป้ายสถานะ Agent ที่กำลังทำงานพร้อมกันได้สูงสุด 4 งานเหนือหัวแมว (`💻 Coding` · `🧠 Thinking` · `⏳ Waiting` · `✅ Done` · `❌ Error`) โดยไม่บังตัวสัตว์เลี้ยง
 - **ไม่พลาดทุกการอนุมัติ**: KuroCat จะพิมพ์งานอัตโนมัติขณะที่ AI กำลังเขียนโค้ด เอาหางกด Enter เมื่อรันคำสั่งเชลล์ และกะพริบป้ายสีเหลืองอำพันพร้อมเสียงกระดิ่งเบา ๆ ทันทีที่ Agent รอการยืนยันหรือทำงานเสร็จ

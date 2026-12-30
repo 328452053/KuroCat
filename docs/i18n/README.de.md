@@ -48,7 +48,7 @@
 ## 🎬 Live-Demos &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/de/" target="_blank" rel="noopener">
-  <img src="../hero-demo-en.webp" alt="KuroCat Live-Demo: 3D-Katze + BigFish" width="100%" />
+  <img src="../hero-demo-en.webp" alt="KuroCat Live-Demo: KI-Agent-Fortschritt in Echtzeit + nahtloser Skin-Wechsel zwischen 7 3D/2D-Charakteren & Passwort-Sichtschutz" width="100%" />
 </a>
 
 <p align="center">
@@ -67,7 +67,6 @@
 
 ### 📡 Live-Aufgabenfortschritt deiner KI-Agents auf dem Desktop (Zero-Token Native Hooks)
 
-<img src="../ai-companion-demo-en.webp" alt="KuroCat AI Coding Companion: live Agent task progress" width="100%" />
 
 - **Multi-Session-Stapel**: Zeigt bis zu 4 parallele Agent-Statusblasen direkt über der Katze (`💻 Coden` · `🧠 Denken` · `⏳ Wartet` · `✅ Fertig` · `❌ Fehler`), ohne das Tier zu verdecken.
 - **Keine Freigabe mehr verpassen**: KuroCat tippt automatisch mit, während die KI programmiert, und meldet sich per bernsteinfarbener Blase + dezentem Ton, sobald ein Agent auf Bestätigung wartet oder fertig ist.

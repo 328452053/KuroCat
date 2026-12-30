@@ -50,7 +50,7 @@
 ## 🎬 Demo Langsung &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/id/" target="_blank" rel="noopener">
-  <img src="../hero-demo-en.webp" alt="Demo Langsung KuroCat: Kucing Hitam 3D tidur/ngambek/mendengkur + gadis paus BigFish mengetik, ekor tekan Enter & tutup mata saat kata sandi" width="100%" />
+  <img src="../hero-demo-en.webp" alt="Demo Langsung KuroCat: Progres tugas AI Agent real-time + ganti mulus 7 skin 3D/2D saat mengetik & tutup mata otomatis saat kata sandi" width="100%" />
 </a>
 
 <p align="center">
@@ -69,7 +69,6 @@
 
 ### 📡 Progres Tugas Agent Langsung di Desktop Anda (Hook Bawaan Tanpa Token)
 
-<img src="../ai-companion-demo-en.webp" alt="Pendamping Coding AI KuroCat: gelembung progres tugas Agent multi-sesi langsung" width="100%" />
 
 - **Tumpukan langsung multi-sesi**: Menampilkan hingga 4 pil progres agent bersamaan tepat di atas kucing (`💻 Coding` · `🧠 Thinking` · `⏳ Waiting` · `✅ Done` · `❌ Error`) tanpa menutupi peliharaan.
 - **Tak pernah terlewat konfirmasi**: KuroCat otomatis mengetik saat AI Anda menulis kode, menekan Enter dengan ekornya saat perintah shell berjalan, dan menyalakan pil amber + lonceng lembut begitu agent menunggu persetujuan atau selesai.

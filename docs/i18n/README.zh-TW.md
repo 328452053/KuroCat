@@ -51,7 +51,7 @@
 ## 🎬 實機展示 &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/zh-tw/" target="_blank" rel="noopener">
-  <img src="../hero-demo.webp" alt="KuroCat 實機展示：3D 經典小黑貓午睡起床氣摸頭呼嚕 + 大肥魚鼠鍵尾同動與密碼遮眼" width="100%" />
+  <img src="../hero-demo.webp" alt="KuroCat 實機展示：AI 程式即時任務進度直播（零 Token 原生 Hooks）+ 打字無縫切換 7 款 3D/2D 角色皮膚（經典小黑貓、優雅Tom叔、機甲暴龍獸、夜砂尼羅貓、Tillie、滅霸、大肥魚）與輸密碼自動遮眼防偷窺" width="100%" />
 </a>
 
 <p align="center">
@@ -70,7 +70,6 @@
 
 ### 📡 連接 Agent，桌面即時顯示任務進度（零 Token 原生 Hooks）
 
-<img src="../ai-companion-demo.webp" alt="KuroCat AI 程式伴侶：連接 Agent 即時顯示多會話任務進度" width="100%" />
 
 - **多會話並行堆疊**：貓頭正上方最多同時疊顯 4 路 Agent 即時進度氣泡（`💻 寫程式` · `🧠 思考` · `⏳ 等你確認` · `✅ 完工` · `❌ 報錯`），絕不遮擋貓咪。
 - **切出 IDE 也不漏審批**：AI 寫程式時小貓自動狂敲鍵盤、跑指令尾巴敲 Enter；需要你確認操作或任務完工時立刻亮燈 + 輕快提示音提醒。

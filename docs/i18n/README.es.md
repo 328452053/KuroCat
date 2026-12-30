@@ -48,7 +48,7 @@
 ## 🎬 Demos en Vivo &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/es/" target="_blank" rel="noopener">
-  <img src="../hero-demo-en.webp" alt="Demo en vivo de KuroCat: Gato negro 3D + BigFish" width="100%" />
+  <img src="../hero-demo-en.webp" alt="Demo en vivo de KuroCat: Progreso de agentes AI en tiempo real + cambio instantáneo entre 7 skins 3D/2D y privacidad de contraseñas" width="100%" />
 </a>
 
 <p align="center">
@@ -67,7 +67,6 @@
 
 ### 📡 Progreso de Tareas del Agente en Vivo en tu Escritorio (Hooks Nativos sin Tokens)
 
-<img src="../ai-companion-demo-en.webp" alt="KuroCat AI Coding Companion: live Agent task progress" width="100%" />
 
 - **Pila multisesión en vivo**: Muestra hasta 4 burbujas de estado simultáneas sobre el gato (`💻 Programando` · `🧠 Pensando` · `⏳ Esperando` · `✅ Listo` · `❌ Error`) sin tapar a la mascota.
 - **No pierdas ninguna aprobación**: KuroCat teclea automáticamente mientras la IA programa y enciende una alerta ámbar con sonido suave cuando un agente espera tu confirmación o termina.

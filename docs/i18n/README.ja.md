@@ -48,7 +48,7 @@
 ## 🎬 実機デモ &nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=TypeScript" alt="qianyiai/KuroCat | Trendshift" width="155" height="34" align="absmiddle" /></a>&nbsp;<a href="https://trendshift.io/repositories/372353?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-372353" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/372353/daily?language=Rust" alt="qianyiai/KuroCat | Trendshift Rust #8" width="155" height="34" align="absmiddle" /></a>
 
 <a href="https://kurocat.org/ja/" target="_blank" rel="noopener">
-  <img src="../hero-demo-en.webp" alt="KuroCat 実機デモ：3D 黒猫＋クジラ娘（大肥魚）リアルタイム連動" width="100%" />
+  <img src="../hero-demo-en.webp" alt="KuroCat 実機デモ：AI エージェントのタスク進捗リアルタイム表示＋7 キャラクターのシームレス着せ替え（黒猫・3D コミュニティスキン・大肥魚）＆パスワード入力時オート目隠し" width="100%" />
 </a>
 
 <p align="center">
@@ -67,7 +67,6 @@
 
 ### 📡 エージェント連携・タスク進捗をデスクトップにリアルタイム表示（トークン消費ゼロ）
 
-<img src="../ai-companion-demo-en.webp" alt="KuroCat AI Coding Companion: live Agent task progress" width="100%" />
 
 - **マルチセッション同時表示**：猫の頭上に最大 4 件の Agent 進捗バブル（`💻 実装中` · `🧠 思考中` · `⏳ 承認待ち` · `✅ 完了` · `❌ エラー`）を上方向に自動スタック表示。
 - **別ウィンドウ作業中でも承認を見逃さない**：コーディング中は猫が自動でタイピング、承認待ちや完了時はカラー点灯＆通知音でお知らせします。
