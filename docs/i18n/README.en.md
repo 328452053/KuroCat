@@ -65,70 +65,6 @@
 
 ---
 
-<a id="skills"></a>
-
-## 🧩 Open Skills Plaza (1-Click Skill Codes · Zero-Network Sandbox · AI Co-Creation)
-
-<a href="https://kurocat.org/skills/?lang=en" target="_blank" rel="noopener">
-  <img src="../skills-demo-en.webp" alt="KuroCat Open Skills Live Demo: ☕ Cat Café Barista transparent 3D pour-over counter & interactive latte art + 📊 Daily Typing Report 24h rhythm chart & shareable pet card" width="100%" />
-</a>
-
-- **1-Click Skill Code Install · Adapts to Your Active Cat**: Right-click your pet → **Interact → Skills**, paste any `KCS-` skill code to install on demand (zero pre-installed bloat), and every skill renders live with your current cat—including community skins and accessories.
-- **2 Flagship Official Skills at Launch**: ☕ **Cat Café Barista (`KCS-CAT-CAFE`)** (transparent 3D café counter with idle pour-over, 5 interactive hand-drawn latte arts &amp; 3 clickable cups to sip) and 📊 **Daily Typing Report (`KCS-DAILY-STATS`)** (24h productivity curve, clock-out reminders &amp; 1080×1440 shareable pet summary cards).
-- **100% Open Source · Strict Offline Sandbox**: Every skill is open-source, verified by SHA-256 on install, and locked to `connect-src 'none'` with zero network requests at runtime; automatically pauses during password entry and never logs keystrokes.
-- **Craft New Skills with Any AI · Open PR Submissions**: Copy the built-in AI skill prompt straight from Skills Plaza to build new skills in minutes, and submit a PR via [GitHub (`qianyiai/KuroCat-Skills`)](https://github.com/qianyiai/KuroCat-Skills) or [Tencent Cloud CNB](https://cnb.cool/kurocat/KuroCat/-/tree/skills-mirror) to share with everyone!
-
-<p align="center">
-  <strong>🎬 <a href="https://kurocat.org/media/skills-v523-18s-en.mp4">Watch 18s Cat Café &amp; Typing Report 1080P 60fps Video →</a></strong> &nbsp;·&nbsp;
-  <strong>🧩 <a href="https://kurocat.org/skills/?lang=en">Open Skills Plaza (kurocat.org/skills) →</a></strong><br />
-  <a href="https://github.com/qianyiai/KuroCat-Skills/tree/main/skills/cat-cafe">☕ Cat Café Barista</a> &nbsp;·&nbsp;
-  <a href="https://github.com/qianyiai/KuroCat-Skills/tree/main/skills/daily-typing-report">📊 Daily Typing Report</a> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/skills/?lang=en">✦ Submit Your Skill</a> &nbsp;·&nbsp;
-  <a href="https://github.com/qianyiai/KuroCat-Skills">📦 Skills Repo</a>
-</p>
-
----
-
-<a id="skins"></a>
-
-## 🎨 Community Skin &amp; Character Plaza (Free Adopt · Cat Studio · AI Creator)
-
-<a href="https://kurocat.org/skins/?lang=en" target="_blank" rel="noopener">
-  <img src="../skins-plaza-demo-en.webp" alt="KuroCat Community Skin & Character Plaza: adopt free 3D/2D community pets, accessories library, in-browser Cat Studio & AI submission" width="100%" />
-</a>
-
-- **More Than Cats — Adopt Community Pets Free**: Browse **3D / 2D parametric cats** and **open characters** (`sprite_2d` / `procedural_3d` / `glb_3d` — Shiba Inu, cyber cats, anime characters &amp; more), copy any `KC-` adoption code, and import directly into your desktop app.
-- **Mix &amp; Match Accessories (Head / Face / Neck)**: Layer halos, top hats, pixel shades, bowties &amp; custom stickers with live 3D bone tracking and 2D vector sync, saved per skin.
-- **In-Browser Cat Studio &amp; Zero-Code AI Submission**: Sculpt fur, eyes &amp; accessories straight in your browser, or send a photo/idea to `Claude / Cursor / DeepSeek / Doubao` to craft and publish a custom desktop pet with creator credit.
-
-<p align="center">
-  <strong>🎨 <a href="https://kurocat.org/skins/?lang=en">Explore KuroCat Skin Plaza Free (kurocat.org/skins) →</a></strong> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/skins/?tab=accessories&amp;lang=en">🎩 Accessories</a> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/skins/?tab=studio&amp;lang=en">🖌️ Cat Studio</a> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/skins/?tab=api&amp;lang=en">✦ Submit with AI</a>
-</p>
-
----
-
-<a id="fishing"></a>
-
-## ⛵ 3D / 2D Desktop Sailboat Fishing &amp; Fresh Fish Treats (New in `v5.1.9`)
-
-<a href="https://kurocat.org/en/#fishing-demo" target="_blank" rel="noopener">
-  <img src="../fishing-demo-en.webp" alt="KuroCat v5.1.9 Sailboat Fishing Demo: Auto & Manual green-bar fishing, Fresh Fish Cat Treats with Lucky Boost, and hidden Mystery Easter Egg" width="100%" />
-</a>
-
-- **Type to Earn Casts**: Every **500 keystrokes** earns 1 fishing cast—right-click your pet to set sail in a **3D / 2D sailboat** right on your desktop with splash and reel audio.
-- **Auto &amp; Manual Dual Modes**: Let KuroCat auto-fish hands-free while you work, or hold to control the **green tension bar minigame** and reel in big catches yourself.
-- **Catch-to-Treat Lucky Boost &amp; Mystery Eggs**: Feed your catch as **Fresh Salmon / Lobster Cat Treats** for a **3-cast Lucky Drop Boost**, with rare hidden mystery collectibles waiting to be uncovered!
-
-<p align="center">
-  <strong>🎬 <a href="https://kurocat.org/media/fishing-v519-18s-en.mp4">Watch 18s 1080P 60fps Fishing Video with Audio →</a></strong> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/en/#fishing-demo">⛵ View on kurocat.org</a>
-</p>
-
----
-
 <a id="mcp"></a>
 
 ## <img src="../icon-ai-companion.svg" width="24" height="24" align="absmiddle" alt="" /> AI Coding Companion &amp; One-Prompt Custom Pet &nbsp;[![KuroCat MCP server on Glama](https://glama.ai/mcp/servers/qianyiai/KuroCat/badges/score.svg)](https://glama.ai/mcp/servers/qianyiai/KuroCat)
@@ -203,6 +139,70 @@ Please look at this photo of my pet and sculpt a custom KuroCat desktop pet base
 Custom skins are stored in `%APPDATA%\kuro-cat-pet\cats.json` (Windows) or `~/Library/Application Support/kuro-cat-pet/cats.json` (macOS) with live hot-reload.
 
 </details>
+
+---
+
+<a id="skills"></a>
+
+## 🧩 Open Skills Plaza (1-Click Skill Codes · Zero-Network Sandbox · AI Co-Creation)
+
+<a href="https://kurocat.org/skills/?lang=en" target="_blank" rel="noopener">
+  <img src="../skills-demo-en.webp" alt="KuroCat Open Skills Live Demo: ☕ Cat Café Barista transparent 3D pour-over counter & interactive latte art + 📊 Daily Typing Report 24h rhythm chart & shareable pet card" width="100%" />
+</a>
+
+- **1-Click Skill Code Install · Adapts to Your Active Cat**: Right-click your pet → **Interact → Skills**, paste any `KCS-` skill code to install on demand (zero pre-installed bloat), and every skill renders live with your current cat—including community skins and accessories.
+- **2 Flagship Official Skills at Launch**: ☕ **Cat Café Barista (`KCS-CAT-CAFE`)** (transparent 3D café counter with idle pour-over, 5 interactive hand-drawn latte arts &amp; 3 clickable cups to sip) and 📊 **Daily Typing Report (`KCS-DAILY-STATS`)** (24h productivity curve, clock-out reminders &amp; 1080×1440 shareable pet summary cards).
+- **100% Open Source · Strict Offline Sandbox**: Every skill is open-source, verified by SHA-256 on install, and locked to `connect-src 'none'` with zero network requests at runtime; automatically pauses during password entry and never logs keystrokes.
+- **Craft New Skills with Any AI · Open PR Submissions**: Copy the built-in AI skill prompt straight from Skills Plaza to build new skills in minutes, and submit a PR via [GitHub (`qianyiai/KuroCat-Skills`)](https://github.com/qianyiai/KuroCat-Skills) or [Tencent Cloud CNB](https://cnb.cool/kurocat/KuroCat/-/tree/skills-mirror) to share with everyone!
+
+<p align="center">
+  <strong>🎬 <a href="https://kurocat.org/media/skills-v523-18s-en.mp4">Watch 18s Cat Café &amp; Typing Report 1080P 60fps Video →</a></strong> &nbsp;·&nbsp;
+  <strong>🧩 <a href="https://kurocat.org/skills/?lang=en">Open Skills Plaza (kurocat.org/skills) →</a></strong><br />
+  <a href="https://github.com/qianyiai/KuroCat-Skills/tree/main/skills/cat-cafe">☕ Cat Café Barista</a> &nbsp;·&nbsp;
+  <a href="https://github.com/qianyiai/KuroCat-Skills/tree/main/skills/daily-typing-report">📊 Daily Typing Report</a> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/skills/?lang=en">✦ Submit Your Skill</a> &nbsp;·&nbsp;
+  <a href="https://github.com/qianyiai/KuroCat-Skills">📦 Skills Repo</a>
+</p>
+
+---
+
+<a id="skins"></a>
+
+## 🎨 Community Skin &amp; Character Plaza (Free Adopt · Cat Studio · AI Creator)
+
+<a href="https://kurocat.org/skins/?lang=en" target="_blank" rel="noopener">
+  <img src="../skins-plaza-demo-en.webp" alt="KuroCat Community Skin & Character Plaza: adopt free 3D/2D community pets, accessories library, in-browser Cat Studio & AI submission" width="100%" />
+</a>
+
+- **More Than Cats — Adopt Community Pets Free**: Browse **3D / 2D parametric cats** and **open characters** (`sprite_2d` / `procedural_3d` / `glb_3d` — Shiba Inu, cyber cats, anime characters &amp; more), copy any `KC-` adoption code, and import directly into your desktop app.
+- **Mix &amp; Match Accessories (Head / Face / Neck)**: Layer halos, top hats, pixel shades, bowties &amp; custom stickers with live 3D bone tracking and 2D vector sync, saved per skin.
+- **In-Browser Cat Studio &amp; Zero-Code AI Submission**: Sculpt fur, eyes &amp; accessories straight in your browser, or send a photo/idea to `Claude / Cursor / DeepSeek / Doubao` to craft and publish a custom desktop pet with creator credit.
+
+<p align="center">
+  <strong>🎨 <a href="https://kurocat.org/skins/?lang=en">Explore KuroCat Skin Plaza Free (kurocat.org/skins) →</a></strong> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/skins/?tab=accessories&amp;lang=en">🎩 Accessories</a> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/skins/?tab=studio&amp;lang=en">🖌️ Cat Studio</a> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/skins/?tab=api&amp;lang=en">✦ Submit with AI</a>
+</p>
+
+---
+
+<a id="fishing"></a>
+
+## ⛵ 3D / 2D Desktop Sailboat Fishing &amp; Fresh Fish Treats (New in `v5.1.9`)
+
+<a href="https://kurocat.org/en/#fishing-demo" target="_blank" rel="noopener">
+  <img src="../fishing-demo-en.webp" alt="KuroCat v5.1.9 Sailboat Fishing Demo: Auto & Manual green-bar fishing, Fresh Fish Cat Treats with Lucky Boost, and hidden Mystery Easter Egg" width="100%" />
+</a>
+
+- **Type to Earn Casts**: Every **500 keystrokes** earns 1 fishing cast—right-click your pet to set sail in a **3D / 2D sailboat** right on your desktop with splash and reel audio.
+- **Auto &amp; Manual Dual Modes**: Let KuroCat auto-fish hands-free while you work, or hold to control the **green tension bar minigame** and reel in big catches yourself.
+- **Catch-to-Treat Lucky Boost &amp; Mystery Eggs**: Feed your catch as **Fresh Salmon / Lobster Cat Treats** for a **3-cast Lucky Drop Boost**, with rare hidden mystery collectibles waiting to be uncovered!
+
+<p align="center">
+  <strong>🎬 <a href="https://kurocat.org/media/fishing-v519-18s-en.mp4">Watch 18s 1080P 60fps Fishing Video with Audio →</a></strong> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/en/#fishing-demo">⛵ View on kurocat.org</a>
+</p>
 
 ---
 

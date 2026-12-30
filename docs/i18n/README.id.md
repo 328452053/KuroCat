@@ -65,70 +65,6 @@
 
 ---
 
-<a id="skills"></a>
-
-## 🧩 Plaza Keterampilan Terbuka (Kode Skill 1-Klik · Sandbox Tanpa Jaringan · Ko-Kreasi AI)
-
-<a href="https://kurocat.org/skills/?lang=id" target="_blank" rel="noopener">
-  <img src="../skills-demo-en.webp" alt="Demo Langsung Keterampilan Terbuka KuroCat: ☕ Barista Kafe Kucing meja pour-over 3D transparan & latte art interaktif + 📊 Laporan Mengetik Harian grafik ritme 24 jam & kartu ringkasan yang dapat dibagikan" width="100%" />
-</a>
-
-- **Pasang Kode Skill 1-Klik · Menyesuaikan Kucing Aktif Anda**: Klik kanan peliharaan Anda → **Interaksi → Keterampilan**, tempel kode skill `KCS-` mana saja untuk memasang sesuai kebutuhan (nol bloat bawaan), dan setiap skill dirender langsung dengan kucing Anda saat ini—termasuk skin dan aksesori komunitas.
-- **2 Skill Resmi Unggulan Saat Peluncuran**: ☕ **Barista Kafe Kucing (`KCS-CAT-CAFE`)** (meja kafe 3D transparan dengan seduhan pour-over saat idle, 5 latte art gambar tangan interaktif &amp; 3 cangkir yang bisa diklik untuk diseruput) dan 📊 **Laporan Mengetik Harian (`KCS-DAILY-STATS`)** (kurva produktivitas 24 jam, pengingat pulang kerja &amp; kartu ringkasan peliharaan 1080×1440 yang bisa dibagikan).
-- **100% Sumber Terbuka · Sandbox Offline Ketat**: Setiap skill bersifat sumber terbuka, diverifikasi dengan SHA-256 saat pemasangan, dan dikunci ke `connect-src 'none'` tanpa permintaan jaringan saat berjalan; otomatis menjeda saat pengisian kata sandi dan tidak pernah mencatat ketukan tombol.
-- **Buat Skill Baru dengan AI Apa Saja · Pengajuan PR Terbuka**: Salin prompt skill AI bawaan langsung dari Plaza Keterampilan untuk membuat skill baru dalam hitungan menit, lalu ajukan PR lewat [GitHub (`qianyiai/KuroCat-Skills`)](https://github.com/qianyiai/KuroCat-Skills) atau [Tencent Cloud CNB](https://cnb.cool/kurocat/KuroCat/-/tree/skills-mirror) untuk dibagikan kepada semua orang!
-
-<p align="center">
-  <strong>🎬 <a href="https://kurocat.org/media/skills-v523-18s-en.mp4">Tonton Video 18 dtk Kafe Kucing &amp; Laporan Mengetik 1080P 60fps →</a></strong> &nbsp;·&nbsp;
-  <strong>🧩 <a href="https://kurocat.org/skills/?lang=id">Buka Plaza Keterampilan (kurocat.org/skills) →</a></strong><br />
-  <a href="https://github.com/qianyiai/KuroCat-Skills/tree/main/skills/cat-cafe">☕ Barista Kafe Kucing</a> &nbsp;·&nbsp;
-  <a href="https://github.com/qianyiai/KuroCat-Skills/tree/main/skills/daily-typing-report">📊 Laporan Mengetik Harian</a> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/skills/?lang=id">✦ Ajukan Skill Anda</a> &nbsp;·&nbsp;
-  <a href="https://github.com/qianyiai/KuroCat-Skills">📦 Repositori Skills</a>
-</p>
-
----
-
-<a id="skins"></a>
-
-## 🎨 Plaza Skin &amp; Karakter Komunitas (Adopsi Gratis · Studio Kucing · Kreator AI)
-
-<a href="https://kurocat.org/skins/?lang=id" target="_blank" rel="noopener">
-  <img src="../skins-plaza-demo-en.webp" alt="Plaza Skin & Karakter Komunitas KuroCat: adopsi peliharaan komunitas 3D/2D gratis, pustaka aksesori, Studio Kucing di browser & pengajuan AI" width="100%" />
-</a>
-
-- **Lebih dari Sekadar Kucing — Adopsi Peliharaan Komunitas Gratis**: Jelajahi **kucing parametrik 3D / 2D** dan **karakter terbuka** (`sprite_2d` / `procedural_3d` / `glb_3d` — Shiba Inu, kucing siber, karakter anime &amp; lainnya), salin kode adopsi `KC-`, lalu impor langsung ke aplikasi desktop Anda.
-- **Padu Padan Aksesori (Kepala / Wajah / Leher)**: Pasang halo, topi pesulap, kacamata piksel, dasi kupu-kupu &amp; stiker kustom dengan pelacakan tulang 3D langsung dan sinkronisasi vektor 2D, tersimpan per skin.
-- **Studio Kucing di Browser &amp; Pengajuan AI Tanpa Kode**: Bentuk bulu, mata &amp; aksesori langsung di browser Anda, atau kirimkan foto/ide ke `Claude / Cursor / DeepSeek / Doubao` untuk membuat dan menerbitkan peliharaan desktop kustom lengkap dengan kredit kreator.
-
-<p align="center">
-  <strong>🎨 <a href="https://kurocat.org/skins/?lang=id">Jelajahi Plaza Skin KuroCat Gratis (kurocat.org/skins) →</a></strong> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/skins/?tab=accessories&amp;lang=id">🎩 Aksesori</a> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/skins/?tab=studio&amp;lang=id">🖌️ Studio Kucing</a> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/skins/?tab=api&amp;lang=id">✦ Ajukan dengan AI</a>
-</p>
-
----
-
-<a id="fishing"></a>
-
-## ⛵ Memancing Perahu Layar Desktop 3D / 2D &amp; Camilan Ikan Segar (Baru di `v5.1.9`)
-
-<a href="https://kurocat.org/id/#fishing-demo" target="_blank" rel="noopener">
-  <img src="../fishing-demo-en.webp" alt="Demo Memancing Perahu Layar KuroCat v5.1.9: Memancing Otomatis & Manual bilah hijau, Camilan Kucing Ikan Segar dengan Bonus Keberuntungan, dan Easter Egg Misteri tersembunyi" width="100%" />
-</a>
-
-- **Mengetik untuk Dapat Lemparan**: Setiap **500 ketukan tombol** memberi 1 kali lemparan pancing—klik kanan peliharaan Anda untuk berlayar dengan **perahu layar 3D / 2D** langsung di desktop lengkap dengan suara cipratan air dan gulungan senar.
-- **Mode Ganda Otomatis &amp; Manual**: Biarkan KuroCat memancing otomatis tanpa repot saat Anda bekerja, atau tahan tombol untuk mengendalikan **minigame bilah ketegangan hijau** dan tarik tangkapan besar sendiri.
-- **Bonus Keberuntungan dari Tangkapan &amp; Telur Misteri**: Berikan hasil tangkapan sebagai **Camilan Kucing Salmon / Lobster Segar** untuk **Bonus Drop Keberuntungan 3-lemparan**, dengan koleksi misteri langka tersembunyi yang menanti untuk ditemukan!
-
-<p align="center">
-  <strong>🎬 <a href="https://kurocat.org/media/fishing-v519-18s-en.mp4">Tonton Video Memancing 18 dtk 1080P 60fps dengan Audio →</a></strong> &nbsp;·&nbsp;
-  <a href="https://kurocat.org/id/#fishing-demo">⛵ Lihat di kurocat.org</a>
-</p>
-
----
-
 <a id="mcp"></a>
 
 ## <img src="../icon-ai-companion.svg" width="24" height="24" align="absmiddle" alt="" /> Pendamping Coding AI &amp; Kucing Kustom Satu Prompt &nbsp;[![Server MCP KuroCat di Glama](https://glama.ai/mcp/servers/qianyiai/KuroCat/badges/score.svg)](https://glama.ai/mcp/servers/qianyiai/KuroCat)
@@ -203,6 +139,70 @@ Tolong lihat foto hewan peliharaan saya ini dan buatlah peliharaan desktop KuroC
 Skin kustom disimpan di `%APPDATA%\kuro-cat-pet\cats.json` (Windows) atau `~/Library/Application Support/kuro-cat-pet/cats.json` (macOS) dengan hot-reload langsung.
 
 </details>
+
+---
+
+<a id="skills"></a>
+
+## 🧩 Plaza Keterampilan Terbuka (Kode Skill 1-Klik · Sandbox Tanpa Jaringan · Ko-Kreasi AI)
+
+<a href="https://kurocat.org/skills/?lang=id" target="_blank" rel="noopener">
+  <img src="../skills-demo-en.webp" alt="Demo Langsung Keterampilan Terbuka KuroCat: ☕ Barista Kafe Kucing meja pour-over 3D transparan & latte art interaktif + 📊 Laporan Mengetik Harian grafik ritme 24 jam & kartu ringkasan yang dapat dibagikan" width="100%" />
+</a>
+
+- **Pasang Kode Skill 1-Klik · Menyesuaikan Kucing Aktif Anda**: Klik kanan peliharaan Anda → **Interaksi → Keterampilan**, tempel kode skill `KCS-` mana saja untuk memasang sesuai kebutuhan (nol bloat bawaan), dan setiap skill dirender langsung dengan kucing Anda saat ini—termasuk skin dan aksesori komunitas.
+- **2 Skill Resmi Unggulan Saat Peluncuran**: ☕ **Barista Kafe Kucing (`KCS-CAT-CAFE`)** (meja kafe 3D transparan dengan seduhan pour-over saat idle, 5 latte art gambar tangan interaktif &amp; 3 cangkir yang bisa diklik untuk diseruput) dan 📊 **Laporan Mengetik Harian (`KCS-DAILY-STATS`)** (kurva produktivitas 24 jam, pengingat pulang kerja &amp; kartu ringkasan peliharaan 1080×1440 yang bisa dibagikan).
+- **100% Sumber Terbuka · Sandbox Offline Ketat**: Setiap skill bersifat sumber terbuka, diverifikasi dengan SHA-256 saat pemasangan, dan dikunci ke `connect-src 'none'` tanpa permintaan jaringan saat berjalan; otomatis menjeda saat pengisian kata sandi dan tidak pernah mencatat ketukan tombol.
+- **Buat Skill Baru dengan AI Apa Saja · Pengajuan PR Terbuka**: Salin prompt skill AI bawaan langsung dari Plaza Keterampilan untuk membuat skill baru dalam hitungan menit, lalu ajukan PR lewat [GitHub (`qianyiai/KuroCat-Skills`)](https://github.com/qianyiai/KuroCat-Skills) atau [Tencent Cloud CNB](https://cnb.cool/kurocat/KuroCat/-/tree/skills-mirror) untuk dibagikan kepada semua orang!
+
+<p align="center">
+  <strong>🎬 <a href="https://kurocat.org/media/skills-v523-18s-en.mp4">Tonton Video 18 dtk Kafe Kucing &amp; Laporan Mengetik 1080P 60fps →</a></strong> &nbsp;·&nbsp;
+  <strong>🧩 <a href="https://kurocat.org/skills/?lang=id">Buka Plaza Keterampilan (kurocat.org/skills) →</a></strong><br />
+  <a href="https://github.com/qianyiai/KuroCat-Skills/tree/main/skills/cat-cafe">☕ Barista Kafe Kucing</a> &nbsp;·&nbsp;
+  <a href="https://github.com/qianyiai/KuroCat-Skills/tree/main/skills/daily-typing-report">📊 Laporan Mengetik Harian</a> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/skills/?lang=id">✦ Ajukan Skill Anda</a> &nbsp;·&nbsp;
+  <a href="https://github.com/qianyiai/KuroCat-Skills">📦 Repositori Skills</a>
+</p>
+
+---
+
+<a id="skins"></a>
+
+## 🎨 Plaza Skin &amp; Karakter Komunitas (Adopsi Gratis · Studio Kucing · Kreator AI)
+
+<a href="https://kurocat.org/skins/?lang=id" target="_blank" rel="noopener">
+  <img src="../skins-plaza-demo-en.webp" alt="Plaza Skin & Karakter Komunitas KuroCat: adopsi peliharaan komunitas 3D/2D gratis, pustaka aksesori, Studio Kucing di browser & pengajuan AI" width="100%" />
+</a>
+
+- **Lebih dari Sekadar Kucing — Adopsi Peliharaan Komunitas Gratis**: Jelajahi **kucing parametrik 3D / 2D** dan **karakter terbuka** (`sprite_2d` / `procedural_3d` / `glb_3d` — Shiba Inu, kucing siber, karakter anime &amp; lainnya), salin kode adopsi `KC-`, lalu impor langsung ke aplikasi desktop Anda.
+- **Padu Padan Aksesori (Kepala / Wajah / Leher)**: Pasang halo, topi pesulap, kacamata piksel, dasi kupu-kupu &amp; stiker kustom dengan pelacakan tulang 3D langsung dan sinkronisasi vektor 2D, tersimpan per skin.
+- **Studio Kucing di Browser &amp; Pengajuan AI Tanpa Kode**: Bentuk bulu, mata &amp; aksesori langsung di browser Anda, atau kirimkan foto/ide ke `Claude / Cursor / DeepSeek / Doubao` untuk membuat dan menerbitkan peliharaan desktop kustom lengkap dengan kredit kreator.
+
+<p align="center">
+  <strong>🎨 <a href="https://kurocat.org/skins/?lang=id">Jelajahi Plaza Skin KuroCat Gratis (kurocat.org/skins) →</a></strong> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/skins/?tab=accessories&amp;lang=id">🎩 Aksesori</a> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/skins/?tab=studio&amp;lang=id">🖌️ Studio Kucing</a> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/skins/?tab=api&amp;lang=id">✦ Ajukan dengan AI</a>
+</p>
+
+---
+
+<a id="fishing"></a>
+
+## ⛵ Memancing Perahu Layar Desktop 3D / 2D &amp; Camilan Ikan Segar (Baru di `v5.1.9`)
+
+<a href="https://kurocat.org/id/#fishing-demo" target="_blank" rel="noopener">
+  <img src="../fishing-demo-en.webp" alt="Demo Memancing Perahu Layar KuroCat v5.1.9: Memancing Otomatis & Manual bilah hijau, Camilan Kucing Ikan Segar dengan Bonus Keberuntungan, dan Easter Egg Misteri tersembunyi" width="100%" />
+</a>
+
+- **Mengetik untuk Dapat Lemparan**: Setiap **500 ketukan tombol** memberi 1 kali lemparan pancing—klik kanan peliharaan Anda untuk berlayar dengan **perahu layar 3D / 2D** langsung di desktop lengkap dengan suara cipratan air dan gulungan senar.
+- **Mode Ganda Otomatis &amp; Manual**: Biarkan KuroCat memancing otomatis tanpa repot saat Anda bekerja, atau tahan tombol untuk mengendalikan **minigame bilah ketegangan hijau** dan tarik tangkapan besar sendiri.
+- **Bonus Keberuntungan dari Tangkapan &amp; Telur Misteri**: Berikan hasil tangkapan sebagai **Camilan Kucing Salmon / Lobster Segar** untuk **Bonus Drop Keberuntungan 3-lemparan**, dengan koleksi misteri langka tersembunyi yang menanti untuk ditemukan!
+
+<p align="center">
+  <strong>🎬 <a href="https://kurocat.org/media/fishing-v519-18s-en.mp4">Tonton Video Memancing 18 dtk 1080P 60fps dengan Audio →</a></strong> &nbsp;·&nbsp;
+  <a href="https://kurocat.org/id/#fishing-demo">⛵ Lihat di kurocat.org</a>
+</p>
 
 ---
 
