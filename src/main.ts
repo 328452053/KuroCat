@@ -8714,7 +8714,6 @@ function isHoverFadeSuppressedLocally(): boolean {
   const draggingNow =
     canvas.classList.contains('pet-dragging') || canvas3d.classList.contains('pet-dragging');
   return (
-    privacyActive ||
     treatModeActive ||
     isPianoRhythmActiveNow() ||
     tailPickerOpen ||
@@ -11559,7 +11558,6 @@ async function bootstrap(): Promise<void> {
     privacyActive = Boolean(ev.payload);
     if (privacyActive) {
       exclusiveModeLaunchSeq += 1;
-      setHoverFadeState(false, true);
       releaseVirtualKey(true);
       syncKeyboardHoverCursor(false);
       pianoKeyDownByCode.clear();
